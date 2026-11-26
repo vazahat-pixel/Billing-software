@@ -1,10 +1,10 @@
 {
   "name": "billing-software-root",
-  "version": "1.0.15",
+  "version": "1.0.20",
   "private": true,
   "scripts": {
     "test": "npm --prefix backend test",
-    "build": "cd frontend && npm install && npm run build && cd ..",
+    "build": "node init && cd frontend && npm install && npm run build && cd ..",
     "install:backend": "cd backend && npm install && cd ..",
     "desktop:start": "cd desktop && npm start",
     "desktop:ui": "cd desktop && npm run build:ui",
