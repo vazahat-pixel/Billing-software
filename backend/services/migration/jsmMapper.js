@@ -326,12 +326,18 @@ function buildPlan(tables, { companyId }) {
     const taxable = num(h.TAXABLE_AMT) || num(h.SUB_TOT);
     const net = num(h.NET_TOT);
     const supplierNo = str(h.NCBILL_NO);
+    const grossItems = items.reduce((s, it) => s + (num(it.amount) || num(it.rate) * num(it.mts) || 0), 0);
+    const discAmt = num(h.DISC_AMT) || (grossItems > taxable + 0.5 ? r2(grossItems - taxable) : 0);
+    const discPer = num(h.DISC_PER) || (grossItems > 0 && discAmt > 0 ? r2((discAmt / grossItems) * 100) : 0);
+    const rawBillNo = String(num(h.SRAL_NO) || num(h.ENT_NO));
     const doc = {
       _id: id, companyId, supplierId: supplier.partyId,
-      invoiceNo: uniqueNo(String(num(h.SRAL_NO) || num(h.ENT_NO)), purchaseNos, [str(h.TR_CODE), path]),
+      billNo: rawBillNo,
+      invoiceNo: uniqueNo(rawBillNo, purchaseNos, [str(h.TR_CODE), path]),
       supplierInvoiceNo: supplierNo ? uniqueNo(`${supplier.partyId}|${supplierNo}`, purchaseSupplierNos, [path]).split('|')[1] : undefined,
       date: at, bookId: bookName(h.TR_CODE), items, taxableAmount: r2(taxable), gstType: igst > 0 ? 'IGST' : (cg + sg > 0 ? 'CGST+SGST' : 'Exempt'),
       cgst: cg, sgst: sg, igst, gstAmount: r2(cg + sg + igst), netAmount: r2(net), roundOff: num(h.ROUND_OFF), tdsAmount: num(h.T_TDS_AMT) || num(h.TDS_AMT),
+      discountAmt: discAmt > 0 ? discAmt : undefined, discountPercent: discPer > 0 ? discPer : undefined,
       tcsAmt: num(h.TCS_AMT), tcsRate: num(h.TCS_PER), reverseCharge: /^y/i.test(str(h.RVRS_CHRG_YN)) ? 'Yes' : 'No', itcEligibility: str(h.ITC_ELIGI), challanNo: str(h.CHLN_NO),
       challanDate: date(h.CHLN_DATE), lrNo: str(h.LR_NO), transport: '', paidAmount: 0, status: 'active', createdAt: at, updatedAt: at,
     };

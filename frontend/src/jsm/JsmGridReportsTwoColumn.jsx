@@ -11,7 +11,7 @@ import { accel } from './winforms';
  * generic grouped-table engine produces, so, unlike every other rebuilt report, there is no
  * captured STP_REPORT layout or jcGrid column set behind them.
  */
-function SideTable({ side, sideKey, selected, onSelect, onOpenLedger }) {
+function SideTable({ side, sideKey, selected, onSelect, onOpenLedger, collapsedGroups, onToggleGroup }) {
   return (
     <table className="jsmg-side-table">
       <thead>
@@ -22,22 +22,58 @@ function SideTable({ side, sideKey, selected, onSelect, onOpenLedger }) {
       </thead>
       <tbody>
         {side.lines.map((l, i) => {
-          const isClickable = l.type === 'detail' && (l.ledgerId || l.label);
+          const groupName = l.group || (l.type === 'header' ? l.label : '');
+          const isGroupCollapsed = groupName && collapsedGroups.has(groupName);
+
+          // If group is collapsed, hide detail and subtotal rows
+          if (isGroupCollapsed && (l.type === 'detail' || l.type === 'total')) {
+            return null;
+          }
+
+          const isHeader = l.type === 'header';
+          const isClickable = (l.type === 'detail' && (l.ledgerId || l.label)) || isHeader;
           const isSelected = selected.side === sideKey && selected.index === i;
+          const showHeaderTotal = isHeader && isGroupCollapsed && l.value !== undefined && l.value !== null;
+
           return (
             <tr
               key={i}
               className={`${l.type}${isClickable ? ' clickable' : ''}${isSelected ? ' is-selected' : ''}`}
               onClick={() => {
                 onSelect(sideKey, i);
-                if (isClickable && onOpenLedger) {
+                if (isHeader && onToggleGroup) {
+                  onToggleGroup(groupName);
+                } else if (l.type === 'detail' && onOpenLedger) {
                   onOpenLedger({ ledgerId: l.ledgerId, name: l.label });
                 }
               }}
-              title={isClickable ? `Click to view Ledger for ${l.label} (Enter)` : undefined}
+              title={
+                isHeader
+                  ? `${isGroupCollapsed ? 'Expand' : 'Collapse'} group ${l.label} (Click/Enter)`
+                  : isClickable
+                  ? `Click to view Ledger for ${l.label} (Enter)`
+                  : undefined
+              }
+              style={isHeader ? { cursor: 'pointer', userSelect: 'none' } : undefined}
             >
-              <td>{l.label}</td>
-              <td className="is-num">{l.value === undefined || l.value === null ? '' : formatNumber(l.value, 2)}</td>
+              <td>
+                {isHeader ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+                    <span style={{ fontSize: 11, color: '#2563eb' }}>{isGroupCollapsed ? '▶' : '▼'}</span>
+                    {l.label}
+                    {l.count > 0 && <span style={{ fontSize: 11, fontWeight: 'normal', color: '#64748b' }}>({l.count})</span>}
+                  </span>
+                ) : (
+                  l.label
+                )}
+              </td>
+              <td className="is-num">
+                {showHeaderTotal
+                  ? formatNumber(l.value, 2)
+                  : l.value === undefined || l.value === null
+                  ? ''
+                  : formatNumber(l.value, 2)}
+              </td>
             </tr>
           );
         })}
@@ -52,14 +88,48 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
   const { text, index } = accel('E&xit');
   const rootRef = useRef(null);
 
-  const firstDetailIdx = (s) => {
-    const idx = (s?.lines || []).findIndex((l) => l.type === 'detail');
-    return idx >= 0 ? idx : 0;
+  // Collect all group names from headers
+  const allGroups = useRef(new Set());
+  useEffect(() => {
+    const s = new Set();
+    [...(left?.lines || []), ...(right?.lines || [])].forEach((l) => {
+      if (l.type === 'header' && l.label) s.add(l.label);
+    });
+    allGroups.current = s;
+  }, [left, right]);
+
+  const [collapsedGroups, setCollapsedGroups] = useState(new Set());
+
+  const toggleGroup = (grp) => {
+    if (!grp) return;
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(grp)) next.delete(grp);
+      else next.add(grp);
+      return next;
+    });
+  };
+
+  const collapseAll = () => {
+    setCollapsedGroups(new Set(allGroups.current));
+  };
+
+  const expandAll = () => {
+    setCollapsedGroups(new Set());
+  };
+
+  const firstVisibleIdx = (s) => {
+    const lines = s?.lines || [];
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.type === 'header' || l.type === 'detail') return i;
+    }
+    return 0;
   };
 
   const [selected, setSelected] = useState({
     side: 'left',
-    index: firstDetailIdx(left),
+    index: firstVisibleIdx(left),
   });
 
   useEffect(() => {
@@ -74,6 +144,15 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
     setSelected({ side, index });
   };
 
+  const isLineVisible = (l) => {
+    if (!l) return false;
+    const groupName = l.group || (l.type === 'header' ? l.label : '');
+    if (groupName && collapsedGroups.has(groupName) && (l.type === 'detail' || l.type === 'total')) {
+      return false;
+    }
+    return true;
+  };
+
   const onKey = (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -84,7 +163,8 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       for (let i = selected.index + 1; i < curLines.length; i++) {
-        if (curLines[i].type === 'detail') {
+        const l = curLines[i];
+        if (isLineVisible(l) && (l.type === 'detail' || l.type === 'header')) {
           setSelected((prev) => ({ ...prev, index: i }));
           return;
         }
@@ -95,7 +175,8 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       for (let i = selected.index - 1; i >= 0; i--) {
-        if (curLines[i].type === 'detail') {
+        const l = curLines[i];
+        if (isLineVisible(l) && (l.type === 'detail' || l.type === 'header')) {
           setSelected((prev) => ({ ...prev, index: i }));
           return;
         }
@@ -121,10 +202,15 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
       return;
     }
 
-    if (e.key === 'Enter') {
-      if (curLine && curLine.type === 'detail' && onOpenLedger) {
-        e.preventDefault();
-        onOpenLedger({ ledgerId: curLine.ledgerId, name: curLine.label });
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (curLine) {
+        if (curLine.type === 'header') {
+          e.preventDefault();
+          toggleGroup(curLine.label || curLine.group);
+        } else if (curLine.type === 'detail' && onOpenLedger) {
+          e.preventDefault();
+          onOpenLedger({ ledgerId: curLine.ledgerId, name: curLine.label });
+        }
       }
       return;
     }
@@ -138,18 +224,31 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
       onKeyDown={onKey}
       style={{ outline: 'none', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
-      <div className="jsmg-print-head">
+      <div className="jsmg-print-head" style={{ position: 'relative' }}>
         <div className="jsmg-print-company">{companyName}</div>
-        <div>{title}</div>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>
         <div>{period}</div>
+
+        <div style={{ position: 'absolute', right: 12, top: 8, display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            className="jsmg-button"
+            style={{ padding: '3px 8px', height: 'auto', fontSize: 11, background: collapsedGroups.size > 0 ? '#dbeafe' : '#f1f5f9' }}
+            onClick={collapsedGroups.size === allGroups.current.size ? expandAll : collapseAll}
+          >
+            {collapsedGroups.size === allGroups.current.size ? '📂 Detailed View' : '📁 Group-Wise (Condensed)'}
+          </button>
+        </div>
       </div>
-      <div className="jsmg-two-col" style={{ flex: 1, minHeight: 0 }}>
+      <div className="jsmg-two-col" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <SideTable
           side={left}
           sideKey="left"
           selected={selected}
           onSelect={handleSelect}
           onOpenLedger={onOpenLedger}
+          collapsedGroups={collapsedGroups}
+          onToggleGroup={toggleGroup}
         />
         <SideTable
           side={right}
@@ -157,6 +256,8 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
           selected={selected}
           onSelect={handleSelect}
           onOpenLedger={onOpenLedger}
+          collapsedGroups={collapsedGroups}
+          onToggleGroup={toggleGroup}
         />
       </div>
       <div
@@ -171,20 +272,38 @@ export default function JsmGridReportsTwoColumn({ result, companyName, onClose, 
           fontSize: 12,
         }}
       >
-        <div style={{ color: '#475569', display: 'flex', gap: 14 }}>
-          <span>💡 <strong>Click</strong> or <strong>Enter</strong> on any account to view Zoom Ledger</span>
+        <div style={{ color: '#475569', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+          <span>💡 <strong>Click / Enter</strong> on Account $\rightarrow$ Zoom Ledger | on Group $\rightarrow$ Expand/Collapse</span>
           <span><strong>↑ / ↓</strong> Navigate</span>
           <span><strong>← / →</strong> Switch Side</span>
           <span><strong>Esc</strong> Exit</span>
         </div>
-        <button
-          type="button"
-          className="jsmg-button"
-          style={{ width: 78, height: 26, position: 'static' }}
-          onClick={onClose}
-        >
-          {text.slice(0, index)}<u>{text[index]}</u>{text.slice(index + 1)}
-        </button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="jsmg-button"
+            style={{ padding: '2px 8px', height: 26, fontSize: 11 }}
+            onClick={collapseAll}
+          >
+            Collapse All Groups
+          </button>
+          <button
+            type="button"
+            className="jsmg-button"
+            style={{ padding: '2px 8px', height: 26, fontSize: 11 }}
+            onClick={expandAll}
+          >
+            Expand All
+          </button>
+          <button
+            type="button"
+            className="jsmg-button"
+            style={{ width: 78, height: 26, position: 'static' }}
+            onClick={onClose}
+          >
+            {text.slice(0, index)}<u>{text[index]}</u>{text.slice(index + 1)}
+          </button>
+        </div>
       </div>
     </div>
   );

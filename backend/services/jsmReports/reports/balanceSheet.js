@@ -25,22 +25,26 @@ function sideGroups(groups, want) {
   return groups.filter((g) => g.balanceType === want && g.lines.length > 0);
 }
 
-function buildLines(groups, want, ticked = null) {
+function buildLines(groups, want, ticked = null, condensed = false) {
   const lines = [];
   let total = 0;
   for (const g of groups) {
     const matchingLines = ticked ? g.lines.filter((l) => ticked.has(l.name)) : g.lines;
     if (matchingLines.length === 0) continue;
-    lines.push({ type: 'header', label: g.name });
     let groupTotal = 0;
+    const detailLines = [];
     for (const l of matchingLines) {
       // signed on the group's own side: a debit ledger inside a credit group is shown as a minus, not dropped
       const v = round2(want === 'Cr' ? l.credit - l.debit : l.debit - l.credit);
-      lines.push({ type: 'detail', label: l.name, value: v, ledgerId: l.ledgerId, group: g.name });
+      detailLines.push({ type: 'detail', label: l.name, value: v, ledgerId: l.ledgerId, group: g.name });
       groupTotal += v;
     }
     const gt = round2(groupTotal);
-    lines.push({ type: 'total', label: '', value: gt });
+    lines.push({ type: 'header', label: g.name, group: g.name, value: gt, count: detailLines.length });
+    if (!condensed) {
+      lines.push(...detailLines);
+      lines.push({ type: 'total', label: '', value: gt, group: g.name });
+    }
     total += gt;
   }
   return { lines, total: round2(total) };
@@ -75,8 +79,9 @@ async function run(companyId, p = {}) {
       const net = round2(lines.reduce((s, l) => s + (l.debit || 0) - (l.credit || 0), 0));
       return { ...g, lines, balanceType: net >= 0 ? 'Dr' : 'Cr' };
     });
-  const liab = buildLines(sideGroups(tb.groups, 'Cr'), 'Cr', ticked);
-  const asset = buildLines(sideGroups(tb.groups, 'Dr'), 'Dr', ticked);
+  const isCondensed = p.condensed === true || p.condensed === 'true' || p.detail === false || p.summary === true;
+  const liab = buildLines(sideGroups(tb.groups, 'Cr'), 'Cr', ticked, isCondensed);
+  const asset = buildLines(sideGroups(tb.groups, 'Dr'), 'Dr', ticked, isCondensed);
   const netProfit = pl.netProfit;
   const netProfitSide = netProfit >= 0 ? 'left' : 'right';
   const netProfitLabel = netProfit >= 0 ? 'NET PROFIT' : 'NET LOSS';

@@ -20,7 +20,7 @@ function categorizeLedger(ledger, partyType) {
 
   if (accountType === 'Bank') return 'BANK BALANCE';
   if (accountType === 'Cash') return 'CASH-IN-HAND';
-  if (accountType === 'Tax') return 'DUTIES & TAXES';
+  if (accountType === 'Tax' || (accountType !== 'Party' && (name.startsWith('TDS') || name.includes('TDS ') || name.includes(' TDS') || name.startsWith('GST') || name.includes('GST ') || name.includes(' GST')))) return 'DUTIES & TAXES';
 
   if (accountType === 'Party') {
     // JSM keeps Broker (jobwork bill dalali) and Job Worker/Mill (process bill) apart from

@@ -300,9 +300,11 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   // Job Receive is against the Job Worker/mill you sent material to — Customers, plain
   // Suppliers-of-goods etc. showing up here was the exact confusion this list should avoid.
   const partyOptions = useMemo(() => {
-    const list = (parties || []).filter(
-      (p) => ['Job Worker', 'Both', 'Supplier'].includes(p.type) || (p.group || '').toUpperCase().includes('JOB')
-    );
+    const list = (parties || []).filter((p) => {
+      const group = String(p.group || '').toUpperCase();
+      const type = String(p.type || '');
+      return group.includes('JOB') || type === 'Job Worker';
+    });
     const partyIds = new Set(list.map((p) => String(p._id || p.id)));
     (jobWorkEntries || []).forEach((j) => {
       if (j.workerId) {

@@ -228,11 +228,10 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         const type = String(p.type || '');
         const group = String(p.group || '').toUpperCase();
         return (
+          group.includes('PROCESS') ||
+          group.includes('MILL') ||
           type === 'Job Worker' ||
-          type === 'Both' ||
-          group.includes('JOB') ||
-          group.includes('WORKER') ||
-          group.includes('MILL')
+          type === 'Both'
         );
       }),
     [parties]

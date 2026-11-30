@@ -62,9 +62,23 @@ function statementReport(spec) {
 
     // The bill's own taxable and GST, keyed the way both sides name a bill.
     const register = deps.register || await spec.load(companyId);
+    const norm = (s) => String(s ?? '').trim().replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
     const billOf = new Map();
     for (const r of register) {
-      billOf.set(`${String(r.NCBILL_NO ?? '').trim()}|${String(r.PARTY ?? '').trim()}`, r);
+      const p = String(r.PARTY ?? '').trim().toLowerCase();
+      const b = String(r.NCBILL_NO ?? '').trim().toLowerCase();
+      billOf.set(`${b}|${p}`, r);
+      billOf.set(`${norm(b)}|${p}`, r);
+      if (!billOf.has(b)) billOf.set(b, r);
+    }
+
+    const Party = require('../../../models/Party');
+    const brokerParties = await Party.find({ companyId, $or: [{ type: 'Broker' }, { group: /broker/i }] })
+      .select('name commi brokeragePer commissionPer').lean();
+    const brokerCommiMap = new Map();
+    for (const bp of brokerParties) {
+      const rate = Number(bp.commi || bp.brokeragePer || bp.commissionPer || 0);
+      if (rate > 0 && bp.name) brokerCommiMap.set(bp.name.trim().toLowerCase(), rate);
     }
 
     // Rec. / Paid Date Wise dates a bill by when the money came, as JSM's R condition does.
@@ -74,7 +88,9 @@ function statementReport(spec) {
     for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
 
     const priced = rows.map((r) => {
-      const bill = billOf.get(`${String(r.NCBILL_NO ?? '').trim()}|${String(r.PARTY ?? '').trim()}`);
+      const bKey = String(r.NCBILL_NO ?? '').trim().toLowerCase();
+      const pKey = String(r.PARTY ?? '').trim().toLowerCase();
+      const bill = billOf.get(`${bKey}|${pKey}`) || billOf.get(`${norm(bKey)}|${pKey}`) || billOf.get(bKey);
       const taxable = bill ? Number(bill.TAXABLE_AMT || 0) : 0;
       const gst = bill ? Number(bill.GST_AMT || 0) : 0;
       const withTax = { ...r, TAXABLE_AMT: taxable, GST_AMT: gst };
@@ -83,7 +99,8 @@ function statementReport(spec) {
       // "GstAmt Less" takes the tax out of the base before the commission is worked out.
       if (p.gstLess && base !== 'taxable') amount = round(amount - gst);
 
-      const brokerage = round(amount * commissionPer / 100);
+      const brokerRate = (r.BROKER && brokerCommiMap.get(r.BROKER.trim().toLowerCase())) || commissionPer;
+      const brokerage = round(amount * brokerRate / 100);
       const tds = round(brokerage * tdsPer / 100);
       return {
         BROKER: r.BROKER || '',

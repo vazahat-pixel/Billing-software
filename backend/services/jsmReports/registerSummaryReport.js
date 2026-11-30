@@ -86,7 +86,7 @@ function registerSummaryReport(spec) {
         rows: orderRows(out, ['ZGROUP1', 'BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
         grid: {
           layout: spec.views.bills,
-          variant: 1,
+          variant: p.variant ? Number(p.variant) : (by1.name === 'Party' ? 4 : 3),
           groupColumns: ['ZGROUP1'],
           groupDisplays: [by1.name],
           captions: {},

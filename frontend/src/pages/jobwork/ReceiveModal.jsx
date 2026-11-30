@@ -549,7 +549,11 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const jobPartyOptions = useMemo(() => {
       const uniqueParties = {};
       (parties || []).forEach((p) => {
-         uniqueParties[String(p._id || p.id)] = p.name;
+         const type = String(p.type || '');
+         const group = String(p.group || '').toUpperCase();
+         if (group.includes('PROCESS') || group.includes('MILL') || type === 'Job Worker' || type === 'Both') {
+            uniqueParties[String(p._id || p.id)] = p.name;
+         }
       });
       pendingJobs.forEach(j => {
          if (j.workerId) {
