@@ -50,26 +50,54 @@ async function setState(key, patch) {
 const snapshotState = () => getState('mirror:snapshot', { state: 'pending' });
 
 /**
- * A mirrored desktop holds ONE company (group). Signing in here with another company's account made
- * this PC create that company's default ledgers and settings on its own; the cloud already had them
- * under other ids, so they could never upload and blocked the sync. Refuse it with a clear message.
+ * Desktop company check:
+ * A mirrored desktop tracks one company group at a time offline.
+ * If a user signs in with a different company:
+ * - If there are unsaved local offline changes (dirty operations) from the previous company,
+ *   block switching until those changes are uploaded to avoid data loss.
+ * - If local state is clean (dirtyCount === 0), allow switching: update the snapshot state so
+ *   the desktop cleanly downloads the new company's data from the cloud.
  */
 async function assertThisPcCompany(companyId) {
   const snap = await snapshotState();
   const ids = (snap.companyIds || []).map(String);
   if (!ids.length || !companyId || ids.includes(String(companyId))) return;
-  let name = '';
+
+  // Check if there are unpushed offline changes for the current company
+  let dirtyCount = 0;
   try {
-    const co = await db().collection('companies').findOne({ _id: new mongoose.Types.ObjectId(ids[0]) }, { projection: { name: 1 } });
-    name = co?.name || '';
-  } catch { /* message without the name */ }
-  const err = new Error(
-    `This computer is set up for ${name ? `"${name}"` : 'another company'}. Sign in here with that company's account. ` +
-    'For any other company, use the website (app.dealingindia.com) or another computer.'
-  );
-  err.status = 403;
-  err.code = 'OTHER_COMPANY_ON_THIS_PC';
-  throw err;
+    dirtyCount = await db().collection(DIRTY).countDocuments();
+  } catch {
+    dirtyCount = 0;
+  }
+
+  if (dirtyCount > 0) {
+    let name = '';
+    try {
+      const co = await db().collection('companies').findOne({ _id: new mongoose.Types.ObjectId(ids[0]) }, { projection: { name: 1 } });
+      name = co?.name || '';
+    } catch { /* message without the name */ }
+    const err = new Error(
+      `This computer has ${dirtyCount} unsaved offline changes for ${name ? `"${name}"` : 'the active company'}. ` +
+      'Please connect to the internet and sync those changes before switching companies on this PC.'
+    );
+    err.status = 403;
+    err.code = 'OTHER_COMPANY_ON_THIS_PC';
+    throw err;
+  }
+
+  // Local state is clean: allow switching to the new company
+  console.log(`[desktopSync] Switching PC company mirror from [${ids.join(', ')}] to [${companyId}]`);
+  await setState('mirror:snapshot', {
+    state: 'pending',
+    done: 0,
+    total: 0,
+    error: null,
+    companyIds: [String(companyId)],
+    switchedAt: new Date().toISOString(),
+  });
+  await db().collection(STATE).deleteOne({ key: 'mirror:resume' }).catch(() => {});
+  await db().collection(STATE).deleteOne({ key: 'mirror:pull' }).catch(() => {});
 }
 const isSnapshotDone = async () => (await snapshotState()).state === 'done';
 
