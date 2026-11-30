@@ -101,6 +101,14 @@ export default function useErpWindow(isOpen, options = {}) {
       if (e.detail?.id === id) {
         setMode((m) => (m === 'minimized' ? (defaultMode === 'maximized' ? 'maximized' : 'normal') : m));
         raise();
+        setTimeout(() => {
+          const el = document.querySelector(`[data-erp-window-id="${id}"]`) || document.getElementById(`window-${id}`);
+          if (el) {
+            const focusable = el.querySelector('input:not([disabled]), button:not([disabled]), [tabindex="0"], table');
+            if (focusable) focusable.focus();
+            else el.focus?.();
+          }
+        }, 50);
       }
     };
     const onMin = (e) => {

@@ -484,10 +484,23 @@ class SalesService {
   }
 
   async getSaleById(id, companyId) {
-    const sale = await Sales.findOne({ _id: id, companyId })
-      .populate('customerId', 'name gstin state city station brokerId transport')
-      .populate('brokerId', 'name mobile')
-      .populate('items.itemId', 'name hsnCode gstRate unit');
+    let sale = null;
+    if (id && mongoose.Types.ObjectId.isValid(id)) {
+      sale = await Sales.findOne({ _id: id, companyId })
+        .populate('customerId', 'name gstin state city station brokerId transport')
+        .populate('brokerId', 'name mobile')
+        .populate('items.itemId', 'name hsnCode gstRate unit');
+    }
+    if (!sale && id) {
+      const clean = String(id).trim();
+      sale = await Sales.findOne({
+        companyId,
+        $or: [{ invoiceNo: clean }, { billNo: clean }]
+      })
+        .populate('customerId', 'name gstin state city station brokerId transport')
+        .populate('brokerId', 'name mobile')
+        .populate('items.itemId', 'name hsnCode gstRate unit');
+    }
     if (!sale) throw new Error('Sale not found');
     return sale;
   }

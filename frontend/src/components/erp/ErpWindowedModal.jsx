@@ -43,6 +43,8 @@ export default function ErpWindowedModal({
       {...modalProps}
     >
       <div
+        data-erp-window-id={id}
+        tabIndex={-1}
         className="flex flex-col h-full min-h-0 overflow-hidden bg-[var(--bg-card)] erp-bill-window-shell relative"
         onPointerDown={win.onShellPointerDown}
       >

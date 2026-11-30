@@ -529,12 +529,25 @@ class PurchaseService {
   }
 
   async getPurchaseById(id, companyId) {
-    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
-      throw AppError.notFound('Purchase not found');
+    let purchase = null;
+    if (id && mongoose.Types.ObjectId.isValid(id)) {
+      purchase = await Purchase.findOne({ _id: id, companyId })
+        .populate('supplierId', 'name gstin state city')
+        .populate('items.itemId', 'name hsnCode gstRate unit');
     }
-    const purchase = await Purchase.findOne({ _id: id, companyId })
-      .populate('supplierId', 'name gstin state city')
-      .populate('items.itemId', 'name hsnCode gstRate unit');
+    if (!purchase && id) {
+      const clean = String(id).trim();
+      purchase = await Purchase.findOne({
+        companyId,
+        $or: [
+          { invoiceNo: clean },
+          { billNo: clean },
+          { supplierInvoiceNo: clean }
+        ]
+      })
+        .populate('supplierId', 'name gstin state city')
+        .populate('items.itemId', 'name hsnCode gstRate unit');
+    }
     if (!purchase) throw AppError.notFound('Purchase not found');
     return purchase;
   }

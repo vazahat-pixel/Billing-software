@@ -1,6 +1,6 @@
 {
   "name": "billing-software-root",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "private": true,
   "scripts": {
     "test": "npm --prefix backend test",

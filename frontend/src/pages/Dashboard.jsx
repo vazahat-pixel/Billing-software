@@ -204,32 +204,34 @@ const idOf = (value) => {
 const ledgerRefId = (row) => idOf(row?.refId);
 
 async function resolveSaleDoc(sales, refId, docNo) {
+   const cleanDoc = String(docNo || '').trim();
    const found = (sales || []).find((s) =>
       (refId && idOf(s._id || s.id) === refId) ||
-      (docNo && (s.invoiceNo === docNo || s.billNo === docNo))
+      (cleanDoc && (s.invoiceNo === cleanDoc || s.billNo === cleanDoc))
    );
    if (Array.isArray(found?.items) && found.items.length) return found;
-   const id = idOf(found?._id || found?.id) || refId;
+   const id = idOf(found?._id || found?.id) || refId || cleanDoc;
    if (!id) return null;
    try {
       const full = await salesApi.get(id);
-      return Array.isArray(full?.items) ? full : null;
+      return Array.isArray(full?.items) ? full : (found || null);
    } catch {
       return Array.isArray(found?.items) ? found : null;
    }
 }
 
 async function resolvePurchaseDoc(purchases, refId, docNo) {
+   const cleanDoc = String(docNo || '').trim();
    const found = (purchases || []).find((p) =>
       (refId && idOf(p._id || p.id) === refId) ||
-      (docNo && (p.invoiceNo === docNo || p.billNo === docNo || p.supplierInvoiceNo === docNo))
+      (cleanDoc && (p.invoiceNo === cleanDoc || p.billNo === cleanDoc || p.supplierInvoiceNo === cleanDoc))
    );
    if (Array.isArray(found?.items) && found.items.length) return found;
-   const id = idOf(found?._id || found?.id) || refId;
+   const id = idOf(found?._id || found?.id) || refId || cleanDoc;
    if (!id) return null;
    try {
       const full = await purchasesApi.get(id);
-      return Array.isArray(full?.items) ? full : null;
+      return Array.isArray(full?.items) ? full : (found || null);
    } catch {
       return Array.isArray(found?.items) ? found : null;
    }
@@ -2375,7 +2377,7 @@ const Dashboard = () => {
 
          <CashBankBookModal
             isOpen={modals.cashBook}
-            onClose={() => { setVoucherInitialId(null); toggleModal('cashBook', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('cashBook', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="cash"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2384,7 +2386,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.bankBook}
-            onClose={() => { setVoucherInitialId(null); toggleModal('bankBook', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('bankBook', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="bank"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2393,7 +2395,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.receipt}
-            onClose={() => { setVoucherInitialId(null); toggleModal('receipt', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('receipt', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="bank"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2402,7 +2404,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.payment}
-            onClose={() => { setVoucherInitialId(null); toggleModal('payment', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('payment', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="bank"
             initialType="Payment"
             initialVoucherId={voucherInitialId}
@@ -2411,7 +2413,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.cashPayment}
-            onClose={() => { setVoucherInitialId(null); toggleModal('cashPayment', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('cashPayment', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="cash"
             initialType="Payment"
             initialVoucherId={voucherInitialId}
@@ -2420,7 +2422,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.cashReceipt}
-            onClose={() => { setVoucherInitialId(null); toggleModal('cashReceipt', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('cashReceipt', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="cash"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2431,14 +2433,13 @@ const Dashboard = () => {
             isOpen={modals.millIssue}
             onClose={() => {
                setMillIssueInitialData(null);
-               toggleModal('millIssue', false);
-            }}
+               toggleModal('millIssue', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.millIssue?.name}
             initialData={millIssueInitialData}
          />
          <ReceiveModal
             isOpen={modals.millRec}
-            onClose={() => { setJobInitialId(null); toggleModal('millRec', false); }}
+            onClose={() => { setJobInitialId(null); toggleModal('millRec', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.millRec?.name}
             initialJobId={jobInitialId}
             onOpenPayment={(partyId) => {
@@ -2450,14 +2451,13 @@ const Dashboard = () => {
             isOpen={modals.jobIssue}
             onClose={() => {
                setJobIssueInitialData(null);
-               toggleModal('jobIssue', false);
-            }}
+               toggleModal('jobIssue', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.jobIssue?.name}
             initialData={jobIssueInitialData}
          />
          <JobReceiptModal
             isOpen={modals.jobRec}
-            onClose={() => { setJobInitialId(null); toggleModal('jobRec', false); }}
+            onClose={() => { setJobInitialId(null); toggleModal('jobRec', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.jobRec?.name}
             initialJobId={jobInitialId}
             onOpenPayment={(partyId) => {
@@ -2476,17 +2476,16 @@ const Dashboard = () => {
             initialAccountText={ledgerOpenSeed?.name || ''}
             autoRun
             onOpenJournal={() => {
-               minimizeErpWindow('ledger');
-               openModalDirect('journal');
-            }}
+                openModalDirect('journal');
+                focusErpWindow('journal');
+             }}
             onOpenPayment={(data) => {
                const docNo = data?.voucherNo || data?.docNo || data?.row?.billVoucherNo || '';
                const refId = ledgerRefId(data?.row);
                const found = (vouchers || []).find(v => (refId && idOf(v._id || v.id) === refId) || (docNo && (v.voucherNo === docNo || v.billNo === docNo)));
                const vId = found?._id || refId || null;
                setVoucherInitialId(vId);
-               minimizeErpWindow('ledger');
-               const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CPV') || (found && found.bookKind === 'cash');
+                              const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CPV') || (found && found.bookKind === 'cash');
                if (isCash) {
                   openModalDirect('cashPayment');
                   focusErpWindow('cashbank-cash-Payment');
@@ -2507,8 +2506,8 @@ const Dashboard = () => {
                }
                const isJobWork = String(found.processType || '') === 'Job Work';
                setJobInitialId(idOf(found._id || found.id));
-               minimizeErpWindow('ledger');
                openModalDirect(isJobWork ? 'jobRec' : 'millRec');
+                focusErpWindow(isJobWork ? 'jobRec' : 'millRec');
             }}
             onOpenReceipt={(data) => {
                const docNo = data?.voucherNo || data?.docNo || data?.row?.billVoucherNo || '';
@@ -2516,8 +2515,7 @@ const Dashboard = () => {
                const found = (vouchers || []).find(v => (refId && idOf(v._id || v.id) === refId) || (docNo && (v.voucherNo === docNo || v.billNo === docNo)));
                const vId = found?._id || refId || null;
                setVoucherInitialId(vId);
-               minimizeErpWindow('ledger');
-               const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CRV') || (found && found.bookKind === 'cash');
+                              const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CRV') || (found && found.bookKind === 'cash');
                if (isCash) {
                   openModalDirect('cashReceipt');
                   focusErpWindow('cashbank-cash-Receipt');
@@ -2534,8 +2532,7 @@ const Dashboard = () => {
                   toast.error('Sales bill could not be opened');
                   return;
                }
-               minimizeErpWindow('ledger');
-               setSalesInitialData(found);
+                              setSalesInitialData(found);
                openModalDirect('sales');
                focusErpWindow('sales');
             }}
@@ -2547,8 +2544,7 @@ const Dashboard = () => {
                   toast.error('Purchase bill could not be opened');
                   return;
                }
-               minimizeErpWindow('ledger');
-               setPurchaseInitialData(found);
+                              setPurchaseInitialData(found);
                openModalDirect('purchase');
                focusErpWindow('purchase');
             }}

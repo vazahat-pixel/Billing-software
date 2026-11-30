@@ -42,7 +42,7 @@ async function run(companyId, p = {}) {
   if (closingStock > 0.001) tradeInc.push({ type: 'detail', label: 'CLOSING STOCK', value: round2(closingStock) });
 
   const tradeExpTotal = round2(tradeExp.reduce((s, l) => s + l.value, 0));
-  const tradeIncTotal = round2(tradeInc.reduce((s, l) => s + l.value, 0) );
+  const tradeIncTotal = round2(tradeInc.reduce((s, l) => s + l.value, 0));
   const gross = round2(pl.grossProfit + closingStock); // grossProfit already Income-direct minus Expense-direct
   const grossSide = gross >= 0 ? 'left' : 'right'; // a GROSS LOSS plugs Expenditure's shortfall into Income's column (JSM's own layout)
   // JSM's print puts GROSS LOSS on the Income side (reducing it to balance) when Expenditure > Income.

@@ -1,3 +1,7 @@
+- v1.0.21:
+  - Source Document Drilldown: clicking or pressing Enter on any transaction row in Zoom Ledger or Reports directly opens the exact source bill/voucher (Sale Invoice, Purchase Bill, Receipt/Payment, Mill Receive, Job Receive).
+  - Search by Bill/Invoice No in Sales & Purchases: resolving documents from ledgers or reports seamlessly finds bills by invoice number, bill number, or supplier invoice number even across historical/imported records.
+  - Return on Esc: closing any opened bill or voucher (Esc or Exit) instantly restores view and keyboard focus to the parent Zoom Ledger. Closing the Ledger restores view and keyboard focus to the underlying Balance Sheet or Report Control grid.
 - v1.0.20:
   - Account Master: typing a new broker name or clicking + in the Broker field now opens the full Broker Account Master (A/c Head: CREDITORS FOR BROKERAGE, Code: 132) with all standard fields; saving it immediately selects the new broker on the account.
   - Balance Sheet: all liability and asset account entries are now clickable (and navigable with arrow keys + Enter) to directly open the Zoom Ledger for that account, and exiting the ledger returns directly to the Balance Sheet.
