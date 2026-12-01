@@ -17,6 +17,10 @@ const billSrc = require('../sources/billRegister');
 const mrSrc = require('../sources/millReceipt');
 
 const normStr = (v) => String(v ?? '').trim().toUpperCase();
+const dmy = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || ''));
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v || '');
+};
 const digitsOnly = (v) => String(v ?? '').replace(/\D+/g, '');
 
 const STATUS_ALIASES = {
@@ -92,7 +96,21 @@ async function loadSalesForMatch(companyId, p, deps) {
   return out;
 }
 
-async function loadPurchasesForMatch(companyId, p, deps) {
+/**
+ * JSM 2B Matching New: "With PreviousData" also brings the bills of earlier months not reconciled yet
+ * (R_CON_DATE IS NULL AND BILL_DATE < From) — from the year's start; "With PreviousYear" from earlier years too.
+ */
+function purchaseFrom(p) {
+  if (!p.from || p.withPreviousYear) return p.withPreviousYear ? null : p.from;
+  if (!p.withPreviousData) return p.from;
+  const [y, m] = String(p.from).slice(0, 7).split('-').map(Number);
+  return `${m >= 4 ? y : y - 1}-04-01`;
+}
+
+async function loadPurchasesForMatch(companyId, p0, deps) {
+  // reconciled bills (R_CON_DATE set) of earlier months stay out; only the unreconciled ones come back
+  const p = { ...p0, from: purchaseFrom(p0) };
+  const notReconciledEarlier = (r) => !r.R_CON_DATE || !p0.from || String(r.BILL_DATE).slice(0, 10) >= String(p0.from).slice(0, 10);
   const [pu, puRtn, mill, job] = await Promise.all([
     deps.purchases || billSrc.loadPurchaseRegisterRows(companyId),
     deps.purchaseRtn || billSrc.loadReturnRegisterRows(companyId, 'Purchase'),
@@ -101,16 +119,32 @@ async function loadPurchasesForMatch(companyId, p, deps) {
   ]);
   let notes = deps.purchaseNotes;
   if (!notes) {
+    // JSM (XRUNTIME_2B): the purchase GST journal only — EXP_INC D = DBNOTE (minus, bill no "D"+voucher),
+    // C = CRNOTE ("C"+voucher), E = expense with GST (EXP); the party and its GSTIN are the note's party.
     const DebitCreditNote = require('../../../models/DebitCreditNote');
-    const docs = await DebitCreditNote.find({ companyId, noteType: 'Debit' }).lean();
-    notes = docs.map((n) => ({
-      ENT_NO: String(n._id), CO_PATH: '', BILL_DATE: n.date, NCBILL_NO: `D${n.vNo || n.billNo || ''}`,
-      MATCH_NO: `DN-${n.vNo || n.billNo || ''}`, BOOK: n.accountHeadName || 'DEBIT NOTE',
-      PARTY: n.partyName || '', GSTIN_NO: n.partyGstin || '', TAX_RATE: round(n.gstRate || 0),
-      BILL_AMT: -round(n.netAmount ?? n.amount ?? 0), TAXABLE_AMT: -round(n.taxableAmount || 0),
-      SGST_AMT: -round(n.sgst || 0), CGST_AMT: -round(n.cgst || 0), IGST_AMT: -round(n.igst || 0),
-      PU_TYPE: 'DBNOTE', INV_TYPE: 'CDNR', RVRS_CHRG_YN: n.reverseCharge ? 'Yes' : 'No',
-    }));
+    const Party = require('../../../models/Party');
+    const docs = await DebitCreditNote.find({
+      companyId,
+      isDeleted: { $ne: true },
+      $or: [{ noteSide: 'Purchase' }, { noteSide: { $in: [null, undefined] }, noteType: 'Debit' }, { expInc: 'E' }],
+    }).lean();
+    const partyIds = [...new Set(docs.map((n) => n.partyId).filter(Boolean).map(String))];
+    const gstinOf = new Map((partyIds.length ? await Party.find({ _id: { $in: partyIds } }).select('gstin').lean() : []).map((x) => [String(x._id), x.gstin || '']));
+    notes = docs.flatMap((n) => {
+      const kind = String(n.expInc || '').toUpperCase() || (n.noteType === 'Credit' ? 'C' : 'D');
+      if (!['D', 'C', 'E'].includes(kind)) return [];
+      const sign = kind === 'D' ? -1 : 1;
+      const vno = n.vNo || n.billNo || '';
+      const prefix = kind === 'E' ? '' : kind;
+      return [{
+        ENT_NO: String(n._id), CO_PATH: '', BILL_DATE: n.date, NCBILL_NO: kind === 'E' ? (n.billNo || vno) : `${prefix}${vno}`,
+        MATCH_NO: kind === 'E' ? `PU-${n.billNo || vno}` : `${kind === 'D' ? 'DN' : 'CN'}-${vno}`, BOOK: n.accountHeadName || (kind === 'E' ? 'EXPENSE' : kind === 'D' ? 'DEBIT NOTE' : 'CREDIT NOTE'),
+        PARTY: n.partyName || '', GSTIN_NO: n.partyGstin || gstinOf.get(String(n.partyId)) || '', TAX_RATE: round(n.gstRate || 0),
+        BILL_AMT: sign * round(n.netAmount ?? n.amount ?? 0), TAXABLE_AMT: sign * round(n.taxableAmount || 0),
+        SGST_AMT: sign * round(n.sgst || 0), CGST_AMT: sign * round(n.cgst || 0), IGST_AMT: sign * round(n.igst || 0),
+        PU_TYPE: kind === 'D' ? 'DBNOTE' : kind === 'C' ? 'CRNOTE' : 'EXP', INV_TYPE: kind === 'E' ? 'B2B' : 'CDNR', RVRS_CHRG_YN: n.reverseCharge ? 'Yes' : 'No',
+      }];
+    });
   }
   const hasGst = (r) => Math.abs(Number(r.SGST_AMT || 0)) + Math.abs(Number(r.CGST_AMT || 0)) + Math.abs(Number(r.IGST_AMT || 0)) > 0.004;
   const rows = [
@@ -144,7 +178,8 @@ async function loadPurchasesForMatch(companyId, p, deps) {
     })),
     ...inDateRange(notes, 'BILL_DATE', p.from, p.to).filter(hasGst),
   ];
-  return p.withRcm ? rows : rows.filter((r) => r.RVRS_CHRG_YN !== 'Yes');
+  const kept = rows.filter(notReconciledEarlier);
+  return p.withRcm ? kept : kept.filter((r) => r.RVRS_CHRG_YN !== 'Yes');
 }
 
 function groupByKey(groupByOpt) {
@@ -317,7 +352,8 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
       GSTIN_No: b.GSTIN_NO, Party: b.PARTY, BOOK: b.BOOK,
       Jsm_BillNO: b.NCBILL_NO, Jsm_Bill_Date: b.BILL_DATE, Jsm_Bill_Amt: round(b.BILL_AMT),
       Jsm_Taxable_Amt: round(b.TAXABLE_AMT), Jsm_Igst: round(b.IGST_AMT), Jsm_Sgst: round(b.SGST_AMT), Jsm_Cgst: round(b.CGST_AMT),
-      A2_BillNo: x ? x.INV_NO : '', A2_Bill_Date: x ? (x.INV_DT || b.BILL_DATE) : null,
+      // JSM: ISNULL(X.inv_no,'NULL') and ISNULL(X.INV_DT, a.bill_date) — an unmatched bill shows NULL / its own date
+      A2_BillNo: x ? x.INV_NO : 'NULL', A2_Bill_Date: x ? (x.INV_DT || b.BILL_DATE) : b.BILL_DATE,
       A2_Bill_Amt: x ? round(x.INV_AMT) : 0, A2_Taxable_Amt: x ? round(x.TAX_AMT) : 0,
       A2_Igst: x ? round(x.IGST) : 0, A2_Sgst: x ? round(x.SGST) : 0, A2_Cgst: x ? round(x.CGST) : 0,
       STATUS: status, RCon_date: b.R_CON_DATE, Pu_Type: b.PU_TYPE, RVRS_CHRG_YN: b.RVRS_CHRG_YN,
@@ -343,10 +379,13 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
   return {
     rows: filtered,
     grid: {
-      layout: 'RUNTIME_2A_Compare_RPT', variant: 1,
-      groupColumns: ['ZGROUP'], groupDisplays: ['ZGROUP'], captions: {},
+      // JSM's RUNTIME_2A_Compare_RPT has its columns set in variant 2 only (Gst.No, StatusGst, R.ConDt,
+      // Jsm.BillNo, 2A.BillNo … PuType); variant 1 has none, so the grid came out empty.
+      layout: 'RUNTIME_2A_Compare_RPT', variant: 2,
+      // group lines read "Party - BROKER" / "Party-TOTAL", after the GROUP BY chosen
+      groupColumns: ['ZGROUP'], groupDisplays: [p.groupBy1 || 'GstNo'], captions: {},
       title: `${mode} Matching (Re-Conciliation)`,
-      period: `DATE : FROM ${p.fromText || p.from || ''} TO ${p.toText || p.to || ''}`,
+      period: `DATE : FROM ${p.fromText || dmy(p.from)} TO ${p.toText || dmy(p.to)}`,
       pageWise: false,
       notice: portal.length ? '' : `No ${mode} Excel uploaded — showing JSM purchase/jobwork bills as ${absentLabel} (click Browse to upload portal Excel).`,
     },

@@ -4,6 +4,7 @@ import { accountingApi } from '../../api/accounting.api';
 import useConfigStore from '../../store/useConfigStore';
 import { toast } from '../../store/useToastStore';
 import { exportTableToExcel } from '../../utils/reportExport';
+import { MonthSelect } from '../../jsm/JsmMonthPicker';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 const fyStartISO = () => {
@@ -365,12 +366,44 @@ function GroupFilter({ asOn, setAsOn, withAddress, setWithAddress, withPan, setW
 }
 
 function AccountTable({ rows, onToggle, selected }) {
+  // the account list can be searched (name / code); typing on the list goes to the search box
+  const [q, setQ] = useState('');
+  const searchRef = useRef(null);
+  const needle = q.trim().toLowerCase();
+  const shown = !selected && needle
+    ? rows.filter((a) => String(a.name || '').toLowerCase().includes(needle) || String(a.code || '').toLowerCase().includes(needle))
+    : rows;
   return (
     <div className="jsm-acc-box">
+      {!selected && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 6px', background: '#fff', borderBottom: '1px solid #9ca3af' }}>
+          <span aria-hidden>🔍</span>
+          <input
+            ref={searchRef}
+            type="text"
+            aria-label="Search accounts"
+            data-enter-nav="off"
+            placeholder="Type to search account (name, code)…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.preventDefault(); e.stopPropagation(); setQ(''); } }}
+            style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent' }}
+          />
+          {needle && <span style={{ fontSize: 11, color: '#475569' }}>{shown.length} found</span>}
+        </div>
+      )}
       <div className="jsm-acc-head"><span>Account Name</span><span>Account code</span></div>
-      <div className="jsm-acc-body">
-        {rows.length === 0 && <div className="jsm-empty">{selected ? 'Tick accounts above' : 'No accounts'}</div>}
-        {rows.map((a) => (
+      <div
+        className="jsm-acc-body"
+        onKeyDown={(e) => {
+          if (selected || e.key.length !== 1 || e.key === ' ' || e.ctrlKey || e.altKey || e.metaKey) return;
+          e.preventDefault();
+          setQ((s) => s + e.key);
+          searchRef.current?.focus();
+        }}
+      >
+        {shown.length === 0 && <div className="jsm-empty">{selected ? 'Tick accounts above' : needle ? 'No account matches' : 'No accounts'}</div>}
+        {shown.map((a) => (
           <button type="button" key={a.id} className="jsm-acc-row" onClick={() => onToggle(a.id)}>
             <span><input type="checkbox" readOnly checked={!!selected} /> {a.name}</span>
             <span>{a.code}</span>
@@ -388,6 +421,8 @@ function TrialFilter({ from, setFrom, to, setTo, basis, setBasis, layout, setLay
         <legend>A</legend>
         <label className="jsm-check"><input type="radio" name="tb-basis" checked={basis === 'current'} onChange={() => setBasis('current')} /> X-Current</label>
         <label className="jsm-check"><input type="radio" name="tb-basis" checked={basis === 'opening'} onChange={() => setBasis('opening')} /> Y-Opening</label>
+        <label>Month</label>
+        <MonthSelect className="classic-erp-input" aria-label="Month" from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} />
         <label>From</label>
         <input type="date" className="classic-erp-input" value={from} onChange={(e) => setFrom(e.target.value)} />
         <label>To</label>
@@ -439,6 +474,8 @@ function PlFilter({ from, setFrom, to, setTo, openingStock, setOpeningStock, clo
   return (
     <div className="jsm-pl-filter">
       <div className="jsm-row jsm-center">
+        <label>Month</label>
+        <MonthSelect className="classic-erp-input" aria-label="Month" from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} />
         <label>From Date</label>
         <input type="date" className="classic-erp-input" value={from} onChange={(e) => setFrom(e.target.value)} />
         <label>As On Date</label>
@@ -468,6 +505,7 @@ function BsFilter({ from, setFrom, to, setTo, layout, setLayout, order, setOrder
     <div className="jsm-pl-filter">
       <div className="jsm-row">
         <div>
+          <div className="jsm-row"><label>Month</label><MonthSelect className="classic-erp-input" aria-label="Month" from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} /></div>
           <div className="jsm-row"><label>From Date</label><input type="date" className="classic-erp-input" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div className="jsm-row"><label>As On Date</label><input type="date" className="classic-erp-input" value={to} onChange={(e) => setTo(e.target.value)} /></div>
         </div>

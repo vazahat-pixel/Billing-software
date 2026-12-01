@@ -5,6 +5,7 @@ import { notifyWarning, notifyInfo, notifySuccess } from '../../utils/notify';
 import { downloadCsv, fmtAmt, fmtDate } from '../../utils/reportExport';
 import { ErpBusyOverlay } from '../../components/ui/loaders';
 import { openWhatsAppShare } from '../../utils/invoiceHelpers';
+import { monthOptions } from '../../jsm/JsmMonthPicker';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 const todayDMY = () => {
@@ -129,6 +130,38 @@ const OutstandingReportModal = ({
   const [paidDateFrom, setPaidDateFrom] = useState(fyStartISO());
   const [paidDateTo, setPaidDateTo] = useState(todayISO());
   const [usePaidDate, setUsePaidDate] = useState(false);
+  // GroupBy combos list the months under "None": picking one keeps the grouping at None and sets the
+  // Bill Date From / To to that month (as the other JSM reports).
+  const [groupMonth, setGroupMonth] = useState({});
+  const fyMonths = useMemo(() => {
+    const n = new Date();
+    return monthOptions(n.getMonth() >= 3 ? n.getFullYear() : n.getFullYear() - 1);
+  }, []);
+  const groupSelectProps = (slot, value, setValue) => {
+    const picked = value === 'None' ? fyMonths.find((o) => o.key === groupMonth[slot] && o.from === billDateFrom && o.to === billDateTo) : null;
+    return {
+      value: picked ? `__m:${picked.key}` : value,
+      onChange: (e) => {
+        const v = e.target.value;
+        if (v.startsWith('__m:')) {
+          const o = fyMonths.find((x) => x.key === v.slice(4));
+          if (!o) return;
+          setValue('None');
+          setBillDateFrom(o.from);
+          setBillDateTo(o.to);
+          setGroupMonth((g) => ({ ...g, [slot]: o.key }));
+          return;
+        }
+        setValue(v);
+        setGroupMonth((g) => ({ ...g, [slot]: undefined }));
+      },
+    };
+  };
+  const monthGroupOptions = (
+    <optgroup label="Month (sets Bill Date)">
+      {fyMonths.map((o) => <option key={o.key} value={`__m:${o.key}`}>{o.label}</option>)}
+    </optgroup>
+  );
   const [companyOption, setCompanyOption] = useState('Current');
   const [status, setStatus] = useState('Pending');
   const [newProcess, setNewProcess] = useState(false);
@@ -182,6 +215,7 @@ const OutstandingReportModal = ({
   const [findQuery, setFindQuery] = useState('');
   const findRef = useRef(null);
   const tableRef = useRef(null);
+  const searchRef = useRef(null);
 
   const [rows, setRows] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -360,6 +394,33 @@ const OutstandingReportModal = ({
 
   /* ── Keyboard navigation on table ── */
   const handleTableKeyDown = (e) => {
+    // type on the list = search it (as JSM's list views): the letters go to the search box
+    if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      setQuickFilter((q) => q + e.key);
+      setFocusedRowIndex(0);
+      searchRef.current?.focus();
+      return;
+    }
+    if (e.key === 'Backspace' && quickFilter) {
+      e.preventDefault();
+      setQuickFilter((q) => q.slice(0, -1));
+      setFocusedRowIndex(0);
+      return;
+    }
+    if (e.key === 'Escape' && quickFilter) {
+      // first Esc clears the search, the next one closes the window
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent?.stopImmediatePropagation?.();
+      setQuickFilter('');
+      return;
+    }
+    if (e.key === 'ArrowUp' && (focusedRowIndex === 0 || !activeList.length)) {
+      e.preventDefault();
+      searchRef.current?.focus();
+      return;
+    }
     if (!activeList.length) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -383,11 +444,14 @@ const OutstandingReportModal = ({
     const fn = (e) => {
       if (e.key === 'F3') {
         e.preventDefault();
-        findRef.current?.focus();
-        findRef.current?.select();
+        // the result's Find box, or on the filter screen the list's search box
+        const box = findRef.current || searchRef.current;
+        box?.focus();
+        box?.select();
         return;
       }
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return; // the list's search took this Esc to clear itself
         if (stage === 'result' && !partyDirect) {
           e.preventDefault();
           setStage('filter');
@@ -633,14 +697,6 @@ const OutstandingReportModal = ({
                   className="jsm-input jsm-date-display"
                   title="Current Date"
                 />
-                <input
-                  type="text"
-                  placeholder="Filter name..."
-                  value={quickFilter}
-                  onChange={(e) => setQuickFilter(e.target.value)}
-                  className="jsm-input jsm-quick-search"
-                />
-
                 <div className="jsm-spacer" />
 
                 <span className="jsm-label">Company</span>
@@ -742,6 +798,31 @@ const OutstandingReportModal = ({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Search the list (name / address / city / code): also typing on the list lands here */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 6px', background: '#fff', borderBottom: '1px solid #9ca3af' }}>
+                <span aria-hidden style={{ fontSize: 13 }}>🔍</span>
+                <input
+                  ref={searchRef}
+                  type="text"
+                  aria-label="Search list"
+                  data-enter-nav="off"
+                  placeholder={`Type to search ${TABS.find((t) => t.key === activeTab)?.label || ''} (name, address, city, code)…`}
+                  value={quickFilter}
+                  onChange={(e) => { setQuickFilter(e.target.value); setFocusedRowIndex(0); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); tableRef.current?.focus(); }
+                    else if (e.key === 'Escape' && quickFilter) { e.preventDefault(); e.stopPropagation(); setQuickFilter(''); }
+                  }}
+                  style={{ flex: 1, border: 'none', outline: 'none', fontSize: 13, background: 'transparent' }}
+                />
+                {quickFilter && (
+                  <span style={{ fontSize: 12, color: '#475569' }}>
+                    {activeList.length} found ·{' '}
+                    <button type="button" tabIndex={-1} onClick={() => { setQuickFilter(''); searchRef.current?.focus(); }} style={{ color: '#1d4ed8', textDecoration: 'underline' }}>clear</button>
+                  </span>
+                )}
               </div>
 
               {/* SELECTION TABLE */}
@@ -999,8 +1080,7 @@ const OutstandingReportModal = ({
                   <div className="jsm-ctrl-row">
                     <span className="jsm-ctrl-label">GroupBy 1</span>
                     <select
-                      value={groupBy1}
-                      onChange={(e) => setGroupBy1(e.target.value)}
+                      {...groupSelectProps('g1', groupBy1, setGroupBy1)}
                       className="jsm-select jsm-ctrl-select"
                     >
                       {GROUP_BY_OPTIONS.map((o) => (
@@ -1008,14 +1088,14 @@ const OutstandingReportModal = ({
                           {o.l}
                         </option>
                       ))}
+                      {monthGroupOptions}
                     </select>
                   </div>
 
                   <div className="jsm-ctrl-row">
                     <span className="jsm-ctrl-label">GroupBy 2</span>
                     <select
-                      value={groupBy2}
-                      onChange={(e) => setGroupBy2(e.target.value)}
+                      {...groupSelectProps('g2', groupBy2, setGroupBy2)}
                       className="jsm-select jsm-ctrl-select"
                     >
                       {GROUP_BY_OPTIONS.map((o) => (
@@ -1023,14 +1103,14 @@ const OutstandingReportModal = ({
                           {o.l}
                         </option>
                       ))}
+                      {monthGroupOptions}
                     </select>
                   </div>
 
                   <div className="jsm-ctrl-row">
                     <span className="jsm-ctrl-label">GroupBy 3</span>
                     <select
-                      value={groupBy3}
-                      onChange={(e) => setGroupBy3(e.target.value)}
+                      {...groupSelectProps('g3', groupBy3, setGroupBy3)}
                       className="jsm-select jsm-ctrl-select"
                     >
                       {GROUP_BY_OPTIONS.map((o) => (
@@ -1038,6 +1118,7 @@ const OutstandingReportModal = ({
                           {o.l}
                         </option>
                       ))}
+                      {monthGroupOptions}
                     </select>
                   </div>
 

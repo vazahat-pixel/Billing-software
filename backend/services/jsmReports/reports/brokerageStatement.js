@@ -73,8 +73,12 @@ function statementReport(spec) {
     }
 
     const Party = require('../../../models/Party');
-    const brokerParties = await Party.find({ companyId, $or: [{ type: 'Broker' }, { group: /broker/i }] })
-      .select('name commi brokeragePer commissionPer').lean();
+    const { isValidObjectId } = require('mongoose');
+    // a fixture run (deps, no real company id) brings its own brokers, or none
+    const brokerParties = deps.brokerParties || (isValidObjectId(companyId)
+      ? await Party.find({ companyId, $or: [{ type: 'Broker' }, { group: /broker/i }] })
+        .select('name commi brokeragePer commissionPer').lean()
+      : []);
     const brokerCommiMap = new Map();
     for (const bp of brokerParties) {
       const rate = Number(bp.commi || bp.brokeragePer || bp.commissionPer || 0);

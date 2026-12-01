@@ -1,3 +1,4 @@
+import { MonthSelect } from '../../jsm/JsmMonthPicker';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import Modal from '../../components/ui/Modal';
 import ReportControlPanel from '../../components/reports/ReportControlPanel';
@@ -433,6 +434,10 @@ export default function GstinReportsPage({ isOpen, onClose, initialSection = 'sa
           {/* Simple controls for Error/Reconciliation sections */}
           {(isErrorSection || isReconSection) && (
             <div className="gstin-simple-controls">
+              <div className="rcp-field">
+                <label className="rcp-label">Month</label>
+                <MonthSelect className="rcp-input" aria-label="Month" from={filters.fromDate} to={filters.toDate} onPick={(f, t) => { setFilters((x) => ({ ...x, fromDate: f, toDate: t })); }} />
+              </div>
               <div className="rcp-field">
                 <label className="rcp-label">From Date</label>
                 <input type="date" className="rcp-input" value={filters.fromDate} onChange={(e) => setFilters((f) => ({ ...f, fromDate: e.target.value }))} />

@@ -858,6 +858,15 @@ const Dashboard = () => {
 
    const [jsmReportForm, setJsmReportForm] = useState(null);
    const [jsmGstr1Form, setJsmGstr1Form] = useState(null);
+   // JSM's desk icons open its own report windows: 2B MATCHING = "2B Matching New (Re-Concilation)",
+   // R-1 ERRORCHEK = "Gstr-1 Error Checking" (not the older summary screens)
+   useEffect(() => {
+      const routes = { gst2bMatching: 'Rpt_Match2B_Report_Tejas', gstr1Errorchek: 'Stp_Gst_OutWrad_ErrorCheck' };
+      const open = Object.keys(routes).find((k) => modals[k]);
+      if (!open) return;
+      setModals((prev) => ({ ...prev, [open]: false }));
+      setJsmReportForm(routes[open]);
+   }, [modals.gst2bMatching, modals.gstr1Errorchek]);
    const [gstinJsmKind, setGstinJsmKind] = useState('gstinPurchase');
 
    const openReportLeaf = (leafId) => {

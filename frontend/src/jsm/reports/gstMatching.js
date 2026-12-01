@@ -26,6 +26,9 @@ const commonMatchToParams = (s) => ({
   summary: Boolean(s.CheckBox_Summary),
   withRcm: Boolean(s.Chk_WithRcm),
   removeChar: Boolean(s.CheckBox_RemoveChar),
+  // 2B Matching New: unreconciled bills of earlier months (and earlier years) come along, as in JSM
+  withPreviousData: Boolean(s.ChkBox_WithPreviousMonth),
+  withPreviousYear: Boolean(s.ChkBox_WithPreviousYear),
   portalRows: s.__portalRows || [],
 });
 
@@ -113,7 +116,7 @@ export const GST_MATCHING_REPORTS = [
     browseAccept: '.xlsx,.xlsm,.xls',
     onBrowseFile: fileHandler(parseGstr2bExcel),
     lists: {},
-    defaults: ({ fyFrom, fyTo }) => ({ txt_dt_from: fyFrom, txt_dt_to: fyTo, Cbo_Status: 'ALL', Cbo_OrderBy1: 'GstNo', CheckBox_Summary: false, Chk_WithRcm: false, txt_brows: '' }),
+    defaults: ({ fyFrom, fyTo }) => ({ txt_dt_from: fyFrom, txt_dt_to: fyTo, Cbo_Status: 'ALL', Cbo_OrderBy1: 'GstNo', CheckBox_Summary: false, Chk_WithRcm: false, txt_brows: '', ChkBox_WithPreviousMonth: true, BtnRdo_EpPlus: true }),
     overrides: () => ({ Cbo_OrderBy1: { items: GROUPS } }),
     toParams: commonMatchToParams,
   },

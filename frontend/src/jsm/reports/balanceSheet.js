@@ -22,6 +22,8 @@ export default {
     Txt_AsOnDate: fyTo,
     Rdbtn_GroupWise: true,
     Rdbtn_DoubleSide: true,
+    // JSM opens with this cleared; ticked here so the usual print (NET PROFIT + TOTAL) comes as before
+    CheckBox_WithProfit: true,
   }),
   toParams: (s) => ({
     from: toIsoDate(s.Txt_FromDate),
@@ -30,6 +32,10 @@ export default {
     toText: s.Txt_AsOnDate,
     orderBy: s.Rdbtn_Alphabet ? 'alphabet' : s.Rdbtn_ScheduleWise ? 'schedule' : 'group',
     format: s.Rdbtn_SingleSide ? 'single' : 'double',
+    withProfit: Boolean(s.CheckBox_WithProfit),
+    withStation: Boolean(s.CheckBox_WithStation),
+    provisional: Boolean(s.CheckBox_Provisional),
+    summary: Boolean(s.CheckBox_OnlySummary),
     accounts: s.Dgv1 || [],
   }),
 };

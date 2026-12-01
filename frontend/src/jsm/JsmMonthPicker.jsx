@@ -43,6 +43,8 @@ export function monthOptions(fyStart) {
 export default function JsmMonthPicker({ form, state, onChange }) {
   const pair = monthPickerPair(form);
   if (!pair) return null;
+  // The form already has JSM's own month combo (filled by JsmFormDialog): no second one in the title bar.
+  if ((form?.controls || []).some((c) => /^cbo_?month$/i.test(c.name))) return null;
   const [fromName, toName] = pair;
   const fy = fyStartOf(state?.[fromName]);
   const options = monthOptions(fy);
@@ -64,9 +66,34 @@ export default function JsmMonthPicker({ form, state, onChange }) {
         style={{ height: 20, fontSize: 12, padding: '0 2px', border: '1px solid #7a7a7a', background: '#fff', color: '#000' }}
         title="Choose a month: the From / To dates are set to it"
       >
-        <option value="" disabled>{current ? '' : 'Select…'}</option>
+        <option value="">None</option>
         {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
       </select>
     </label>
+  );
+}
+
+/**
+ * JSM's month combo ("None" + the months of the year) for screens that keep ISO dates (yyyy-mm-dd).
+ * None = the dates as typed; picking a month (or Full Year) calls onPick(from, to).
+ */
+export function MonthSelect({ from, to, onPick, ...rest }) {
+  const d = new Date(`${from}T00:00:00`);
+  const now = new Date();
+  const fy = Number.isNaN(d.getTime())
+    ? (now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1)
+    : (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+  const options = monthOptions(fy);
+  const current = options.find((o) => o.from === from && o.to === to)?.key || '';
+  return (
+    <select
+      {...rest}
+      value={current}
+      title={rest.title || 'Month: fills From / To (None = type the dates)'}
+      onChange={(e) => { const o = options.find((x) => x.key === e.target.value); if (o) onPick?.(o.from, o.to); }}
+    >
+      <option value="">None</option>
+      {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+    </select>
   );
 }

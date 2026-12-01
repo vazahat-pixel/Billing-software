@@ -303,9 +303,9 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
     try {
       let type = 'Customer';
       const g = (formData.group || '').toUpperCase();
-      if (g.includes('CREDITOR')) type = 'Supplier';
-      else if (g.includes('BROKER')) type = 'Broker';
-      else if (g.includes('JOB') || g.includes('WORKER')) type = 'Job Worker';
+      if (g.includes('BROKER')) type = 'Broker';
+      else if (g.includes('PROCESS') || g.includes('JOB') || g.includes('WORKER')) type = 'Job Worker';
+      else if (g.includes('CREDITOR')) type = 'Supplier';
       
       const banks = (formData.banks || [])
         .map((b) => ({
@@ -442,7 +442,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
     setQuickSaving(true);
     try {
       if (kind === 'Broker') {
-        const existing = parties.find((p) => p.type === 'Broker' && String(p.name || '').trim().toUpperCase() === name);
+        const existing = parties.find((p) => (p.type === 'Broker' || /BROKER/i.test(String(p.group || ''))) && String(p.name || '').trim().toUpperCase() === name);
         let id = existing?._id || existing?.id;
         if (!id) {
           const q = quickMaster;
@@ -506,7 +506,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
   }, [subMasters, parties]);
 
   const groupOptions = useMemo(() => {
-    const list = new Set(['SUNDRY DEBTORS', 'SUNDRY CREDITORS', 'EXPENCES', 'INCOME', 'BANK ACCOUNTS', 'BROKER', 'CREDITORS FOR BROKERAGE', 'JOB WORKER', 'CASH-IN-HAND', 'CAPITAL ACCOUNT']);
+    const list = new Set(['SUNDRY DEBTORS', 'SUNDRY CREDITORS', 'CREDITORS FOR PROCESS', 'CREDITORS FOR JOBWORK', 'CREDITORS FOR BROKERAGE', 'EXPENCES', 'INCOME', 'BANK ACCOUNTS', 'BROKER', 'JOB WORKER', 'CASH-IN-HAND', 'CAPITAL ACCOUNT']);
     (subMasters || [])
       .filter((sm) => sm.type === 'AccountGroup')
       .forEach((sm) => { if (sm.name) list.add(sm.name.toUpperCase()); });
@@ -516,7 +516,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
   const brokerOptions = useMemo(
     () => [
       { value: '', label: '- Direct/No Broker -' },
-      ...parties.filter((p) => p.type === 'Broker').map((p) => ({ value: p._id || p.id, label: p.name })),
+      ...parties.filter((p) => (p.type === 'Broker' || /BROKER/i.test(String(p.group || '')))).map((p) => ({ value: p._id || p.id, label: p.name })),
     ],
     [parties]
   );
@@ -560,6 +560,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
         data-form-enter-nav="true"
         data-erp-bill="account-master"
         data-erp-mode={mode}
+        data-erp-keep-focus={initialData && !readOnly ? 'true' : undefined}
         onKeyDown={(e) => {
           if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.altKey && e.key.toLowerCase() === 's')) {
             // the app-wide Ctrl+Enter / Alt+S already pressed this window's Save; don't save a second time

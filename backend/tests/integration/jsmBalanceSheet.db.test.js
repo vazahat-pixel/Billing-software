@@ -82,8 +82,35 @@ test.describe('JSM Balance Sheet on a real database', () => {
     assert.ok(!assetNames.includes('Sales A/c') && !liabNames.includes('Purchase A/c'));
   });
 
-  test('refuses an uncaptured layout rather than guessing it', async () => {
+  test('every layout JSM offers comes out, balanced (Group / Alphabet / Schedule × Double / Single)', async () => {
     const report = jsmReports.get('A_Final_BalanceSheet');
-    await assert.rejects(() => report.run(String(ids.companyId), { format: 'single' }), /not captured/);
+    const cid = String(ids.companyId);
+    const base = { to: '2027-03-31' };
+    const groupDouble = await report.run(cid, { ...base, orderBy: 'group', format: 'double' });
+    const total = (side) => side.lines.find((l) => l.type === 'grand' && l.label === 'TOTAL').value;
+    for (const orderBy of ['alphabet', 'schedule']) {
+      const r = await report.run(cid, { ...base, orderBy, format: 'double' });
+      assert.equal(total(r.left), total(r.right), `${orderBy} double balances`);
+      assert.equal(total(r.left) >= 0, true);
+    }
+    // Alphabet: no group headings, accounts A–Z on each side
+    const alpha = await report.run(cid, { ...base, orderBy: 'alphabet', format: 'double' });
+    assert.equal(alpha.left.lines.some((l) => l.type === 'header'), false);
+    // Schedule: the same group totals as Group Wise, only in another order
+    const sched = await report.run(cid, { ...base, orderBy: 'schedule', format: 'double' });
+    assert.equal(total(sched.left), total(groupDouble.left));
+    // Single: ACCOUNT NAME | LIABILITIES | ASSETS, Grand Total, and Diff Amt = the P&L result
+    for (const orderBy of ['group', 'alphabet', 'schedule']) {
+      const s = await report.run(cid, { ...base, orderBy, format: 'single' });
+      assert.deepEqual(s.single.columns, ['ACCOUNT NAME', 'LIABILITIES', 'ASSETS']);
+      const grand = s.single.lines.find((l) => l.label === 'Grand Total ');
+      const diff = s.single.lines.find((l) => l.label === 'Diff Amt ');
+      const left = grand.liab + (diff ? diff.liab : 0);
+      const right = grand.asset + (diff ? diff.asset : 0);
+      assert.ok(Math.abs(left - right) < 0.01, `${orderBy} single: Diff Amt evens the sides`);
+    }
+    // Without "With Net Profit Show": no NET PROFIT / TOTAL lines (as JSM)
+    const plain = await report.run(cid, { ...base, orderBy: 'group', format: 'double', withProfit: false });
+    assert.equal([...plain.left.lines, ...plain.right.lines].some((l) => l.type === 'grand'), false);
   });
 });

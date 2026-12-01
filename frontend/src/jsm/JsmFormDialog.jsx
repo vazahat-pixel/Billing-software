@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { accel, cssColor, cssFont, lastFill } from './winforms';
+import { accel, cssColor, cssFont, lastFill, toDisplayDate, toIsoDate } from './winforms';
+import { MonthSelect, monthPickerPair, monthOptions } from './JsmMonthPicker';
+import { openPickerOnEnter, pickedFromList, forgetPicker } from '../utils/selectEnterPicker';
 
 /**
  * Renders a JSM parameter screen from its blueprint (positions, captions, colors, fonts as in Jsm_Winsoft.exe).
@@ -76,7 +78,7 @@ export default function JsmFormDialog({
   const isVisible = (c) => {
     const o = overrides[c.name];
     if (o && o.visible !== undefined) return o.visible;
-    if (c.runtime?.visible !== undefined) return c.runtime.visible;
+    if (c.runtime?.visible != null) return c.runtime.visible; // null = not captured
     return c.visible !== false;
   };
   const captionOf = (c) => overrides[c.name]?.text ?? c.runtime?.text ?? c.text ?? '';
@@ -170,6 +172,7 @@ export default function JsmFormDialog({
   // JSM moves to next field on Enter. Up/Down moves vertically.
   const onEnterNext = (e) => {
     if (e.target.tagName === 'BUTTON') return;
+    if (openPickerOnEnter(e)) return; // a combo: Enter opens its list first, as in JSM
     if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
@@ -396,6 +399,68 @@ export default function JsmFormDialog({
     }
     if (COMBO_TYPES.test(c.type)) {
       const items = itemsOf(c);
+      // JSM's month combo ("None" + the months): when no screen fills it, list the months and set the
+      // report's From / To dates to the month picked.
+      const pair = /^cbo_?month$/i.test(c.name) && !items.length ? monthPickerPair(form) : null;
+      if (pair) {
+        const [fromName, toName] = pair;
+        return (
+          <MonthSelect
+            key={c.name}
+            className="jsmf-combo"
+            style={boxStyle(c)}
+            disabled={disabled}
+            onKeyDown={onEnterNext}
+            from={toIsoDate(state[fromName])}
+            to={toIsoDate(state[toName])}
+            onPick={(f, t) => onChange((s) => ({ ...s, [c.name]: f.slice(0, 7), [fromName]: toDisplayDate(f), [toName]: toDisplayDate(t) }))}
+          />
+        );
+      }
+      // An Order By / Group By combo with "None": the months of the year are listed under it. Picking a
+      // month keeps the grouping at None and sets the report's From / To to that month.
+      // (an "as on" report with only a To date gets the month's last day)
+      const groupPair = items.includes('None') && /order|group/i.test(c.name)
+        ? (monthPickerPair(form) || ((form?.controls || []).some((x) => x.name === 'txt_dt_to') ? [null, 'txt_dt_to'] : null))
+        : null;
+      if (groupPair) {
+        const [fromName, toName] = groupPair;
+        const f = fromName ? toIsoDate(state[fromName]) : toIsoDate(state[toName]).slice(0, 8) + '01';
+        const t = toIsoDate(state[toName]);
+        const fd = new Date(`${f}T00:00:00`);
+        const now = new Date();
+        const fy = Number.isNaN(fd.getTime())
+          ? (now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1)
+          : (fd.getMonth() >= 3 ? fd.getFullYear() : fd.getFullYear() - 1);
+        const months = monthOptions(fy);
+        const monthKeyName = `__month_${c.name}`;
+        const cur = state[c.name] ?? items[0] ?? '';
+        const picked = cur === 'None' ? months.find((o) => o.key === state[monthKeyName] && o.from === f && o.to === t) : null;
+        return (
+          <select
+            key={c.name}
+            className="jsmf-combo"
+            style={boxStyle(c)}
+            value={picked ? `__m:${picked.key}` : cur}
+            disabled={disabled}
+            onKeyDown={onEnterNext}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.startsWith('__m:')) {
+                const o = months.find((x) => x.key === v.slice(4));
+                if (o) onChange((st) => ({ ...st, [c.name]: 'None', [monthKeyName]: o.key, ...(fromName ? { [fromName]: toDisplayDate(o.from) } : {}), [toName]: toDisplayDate(o.to) }));
+                return;
+              }
+              onChange((st) => ({ ...st, [c.name]: v, [monthKeyName]: undefined }));
+            }}
+          >
+            {items.map((it) => <option key={it} value={it}>{it}</option>)}
+            <optgroup label="Month (sets From / To)">
+              {months.map((o) => <option key={o.key} value={`__m:${o.key}`}>{o.label}</option>)}
+            </optgroup>
+          </select>
+        );
+      }
       return (
         <select
           key={c.name}
@@ -562,6 +627,17 @@ export default function JsmFormDialog({
     <div
       ref={rootRef}
       data-enter-skip="true"
+      onBlur={(e) => forgetPicker(e.target)}
+      onChange={(e) => {
+        // an item picked from a combo's list (opened by Enter): on to the next box
+        const el = e.target;
+        if (!pickedFromList(el)) return;
+        setTimeout(() => {
+          const { fields, run } = enterChain();
+          const i = fields.indexOf(el);
+          (i > -1 && fields[i + 1] ? fields[i + 1] : run)?.focus();
+        }, 0);
+      }}
       className="jsmf-form"
       style={{
         position: 'relative',

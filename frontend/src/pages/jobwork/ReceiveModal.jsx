@@ -12,6 +12,7 @@ import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { Plus, Trash2 } from 'lucide-react';
 import { lineShortagePct, lineShtgKgs, lineJobAmt, UNIT_PQ } from './millReceiveCalc';
+import { isMillWorkEntry } from '../../utils/jobWorkKind';
 
 const today = () => new Date().toISOString().substring(0, 10);
 
@@ -141,15 +142,21 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const findInputRef = useRef(null);
    const kbRef = useRef({ isEditMode: false, mode: 'View' });
 
+   // Mill Receive only handles Mill/Process challans — never Job Work challans
+   const millJobs = useMemo(
+      () => (jobWorkEntries || []).filter(isMillWorkEntry),
+      [jobWorkEntries]
+   );
+
    const sortedReceivedJobs = useMemo(() => {
-      const list = (jobWorkEntries || []).filter(j => j.status === 'Received' || j.status === 'Partial');
+      const list = millJobs.filter(j => j.status === 'Received' || j.status === 'Partial');
       return list.sort((a, b) => {
          const numA = parseInt(String(a.serialNo || '').replace(/\D/g, ''), 10);
          const numB = parseInt(String(b.serialNo || '').replace(/\D/g, ''), 10);
          if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
          return new Date(a.receiveDate || a.updatedAt || a.createdAt || 0) - new Date(b.receiveDate || b.updatedAt || b.createdAt || 0);
       });
-   }, [jobWorkEntries]);
+   }, [millJobs]);
 
    const receiptBills = useMemo(() => {
       const seen = new Set();
@@ -181,7 +188,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       setShowFindDialog(true);
       setTimeout(() => {
          findInputRef.current?.focus();
-         try { findInputRef.current?.select(); } catch {}
+         try { findInputRef.current?.select(); } catch { }
       }, 50);
    };
 
@@ -257,14 +264,14 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       const firstJob = jobsToLoad[0];
       const lotItemId = firstJob?.lotId?.itemId?._id || firstJob?.lotId?.itemId || firstJob?.itemId;
       const itemName = firstJob?.lotId?.itemId?.name || firstJob?.lotId?.itemName || firstJob?.itemName || '';
-      const masterItem = (items || []).find((it) => 
+      const masterItem = (items || []).find((it) =>
          (lotItemId && String(it._id || it.id) === String(lotItemId)) ||
          (itemName && (it.name || it.itemName || '').trim().toLowerCase() === itemName.trim().toLowerCase())
       );
       const rawGst = firstJob?.gstPercent != null && Number(firstJob.gstPercent) > 0
          ? Number(firstJob.gstPercent)
          : (masterItem?.gstRate != null ? Number(masterItem.gstRate) : 5);
-      
+
       setSgstPercent((rawGst / 2).toString());
       setCgstPercent((rawGst / 2).toString());
       setIgstPercent('0');
@@ -359,7 +366,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       }
       let cancelled = false;
       const state = useStore.getState();
-      const existingJobs = state.jobWorkEntries || [];
+      const existingJobs = (state.jobWorkEntries || []).filter(isMillWorkEntry);
       const hasBasicMasters = (state.parties || []).length > 0 && (state.items || []).length > 0;
 
       if (!hasBasicMasters) {
@@ -400,8 +407,9 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          .then(() => {
             if (cancelled) return;
             const freshState = useStore.getState();
-            if (!list.length && freshState.jobWorkEntries?.length) {
-               const freshList = freshState.jobWorkEntries
+            if (!list.length && (freshState.jobWorkEntries || []).some(isMillWorkEntry)) {
+               const freshList = (freshState.jobWorkEntries || [])
+                  .filter(isMillWorkEntry)
                   .filter((j) => j.status === 'Received' || j.status === 'Partial')
                   .sort((a, b) => {
                      const numA = parseInt(String(a.serialNo || '').replace(/\D/g, ''), 10);
@@ -484,7 +492,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                setTimeout(() => {
                   const d = document.getElementById('mill-rec-date');
                   d?.focus();
-                  try { d?.select(); } catch {}
+                  try { d?.select(); } catch { }
                }, 60);
                return;
             }
@@ -509,7 +517,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    }, [lines, items, sgstPercent, cgstPercent, igstPercent]);
 
    const pendingJobs = useMemo(() => {
-      return (jobWorkEntries || []).filter(j => {
+      return millJobs.filter(j => {
          const s = String(j.status || '').toLowerCase();
          if (s === 'cancelled') return false;
          if (s === 'received') return false; // Fully received — do not show in popup
@@ -518,7 +526,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          if (p.qty > 0.001 || p.pcs > 0) return true;
          return false; // Pending balance is 0 — fully received, hide from popup
       });
-   }, [jobWorkEntries]);
+   }, [millJobs]);
 
    // Check if the current billGpNo is already used in an existing receipt (excluding current receipt in edit mode)
    const duplicateBillInfo = useMemo(() => {
@@ -526,7 +534,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       if (!clean) return null;
       const cleanSerial = String(serialNo || '').trim();
 
-      const match = (jobWorkEntries || []).find(j => {
+      const match = millJobs.find(j => {
          const jBill = String(j.billGpNo || '').trim().toLowerCase();
          if (!jBill || jBill !== clean) return false;
          const jStatus = String(j.status || '').toLowerCase();
@@ -580,7 +588,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    }, [selectedParty]);
 
    const openNewParty = (search = '') => {
-      setAccountModal({ name: search || '', group: 'JOB WORKER' });
+      setAccountModal({ name: search || '', group: 'CREDITORS FOR PROCESS', type: 'Job Worker' });
    };
 
    const handleAccountSuccess = (newAccount) => {
@@ -666,8 +674,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    dropdownSelectIdxRef.current = dropdownSelectIdx;
 
    const receivedJobs = useMemo(() => {
-      return jobWorkEntries.filter(j => j.status === 'Received' || j.status === 'Partial');
-   }, [jobWorkEntries]);
+      return millJobs.filter(j => j.status === 'Received' || j.status === 'Partial');
+   }, [millJobs]);
 
    const setLineField = (idx, key, value) => {
       setLines(prev => {
@@ -726,7 +734,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    };
 
    const getNextSerialNo = React.useCallback(() => {
-      const list = Array.isArray(jobWorkEntries) ? jobWorkEntries : [];
+      const list = millJobs;
       let maxNo = 0;
       list.forEach((j) => {
          const num = parseInt(String(j.serialNo || '').replace(/\D/g, ''), 10);
@@ -739,7 +747,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       const distinctCount = validReceipts.length || 0;
       const nextVal = Math.max(maxNo, distinctCount) + 1;
       return String(nextVal > 0 ? nextVal : 1);
-   }, [jobWorkEntries, receiptBills]);
+   }, [millJobs, receiptBills]);
 
    const addLine = () => setLines(prev => [...prev, { ...blankLine(), srNo: prev.length + 1 }]);
 
@@ -806,14 +814,14 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       // Auto-set GST: Priority 1) Job GST% -> 2) Item Master GST% -> 3) Standard Process Charge 5% (SGST 2.5% + CGST 2.5%)
       const lotItemId = job.lotId?.itemId?._id || job.lotId?.itemId || job.itemId;
       const itemName = job.lotId?.itemId?.name || job.lotId?.itemName || job.itemName || '';
-      const masterItem = (items || []).find((it) => 
+      const masterItem = (items || []).find((it) =>
          (lotItemId && String(it._id || it.id) === String(lotItemId)) ||
          (itemName && (it.name || it.itemName || '').trim().toLowerCase() === itemName.trim().toLowerCase())
       );
       const itemGstRate = masterItem?.gstRate ?? job.lotId?.itemId?.gstRate;
 
       const rawGst = job.gstPercent != null && job.gstPercent !== '' && Number(job.gstPercent) > 0
-         ? Number(job.gstPercent) 
+         ? Number(job.gstPercent)
          : (itemGstRate != null && itemGstRate !== '' && Number(itemGstRate) > 0 ? Number(itemGstRate) : 5);
 
       setSgstPercent(rawGst > 0 ? (rawGst / 2).toString() : '2.5');
@@ -826,7 +834,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          const el = document.getElementById(focusFieldId);
          if (el) {
             el.focus();
-            try { el.select(); } catch {}
+            try { el.select(); } catch { }
          }
       }, 80);
    };
@@ -1202,7 +1210,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          setTimeout(() => {
             const el = document.getElementById('mill-rec-date');
             el?.focus();
-            try { el?.select(); } catch {}
+            try { el?.select(); } catch { }
          }, 50);
       } else {
          setActiveTab('View Mill Rec');
@@ -1334,7 +1342,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
 
          // Stay on Mill Receive form in VIEW mode showing the saved receipt
          await fetchJobs();
-         fetchInventory?.().catch(() => {});
+         fetchInventory?.().catch(() => { });
 
          setActiveTab('Mill Receive');
          setIsEditMode(false);
@@ -1343,14 +1351,14 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          kbRef.current.mode = 'View';
 
          const freshState = useStore.getState();
-         const freshJobs = freshState.jobWorkEntries || [];
+         const freshJobs = (freshState.jobWorkEntries || []).filter(isMillWorkEntry);
          const matchedJob = freshJobs.find(j =>
             (savedJobIds.size > 0 && savedJobIds.has(String(j._id || j.id))) ||
             (savedBillGpNo && String(j.billGpNo || '').trim().toLowerCase() === savedBillGpNo.toLowerCase()) ||
             (savedSerial && String(j.serialNo || '').trim() === String(savedSerial).trim())
          ) || freshJobs.filter(j => j.status === 'Received' || j.status === 'Partial')
-           .slice()
-           .sort((a, b) => new Date(b.updatedAt || b.receiveDate || b.createdAt || 0) - new Date(a.updatedAt || a.receiveDate || a.createdAt || 0))[0];
+            .slice()
+            .sort((a, b) => new Date(b.updatedAt || b.receiveDate || b.createdAt || 0) - new Date(a.updatedAt || a.receiveDate || a.createdAt || 0))[0];
 
          if (matchedJob) {
             handleLoadReceivedJob(matchedJob, { asView: true, jobsList: freshJobs });
@@ -1399,951 +1407,951 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                   <WindowControls />
                </div>
 
-                <div className="flex-1 flex flex-col justify-start overflow-hidden bg-[#d4d0c8]">
-                   {activeTab === 'Mill Receive' ? (
-                      <div className="w-full flex-1 flex flex-col min-h-0 overflow-hidden">
-                         
-                         {/* SCROLLABLE FORM CONTENT */}
-                         <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
+               <div className="flex-1 flex flex-col justify-start overflow-hidden bg-[#d4d0c8]">
+                  {activeTab === 'Mill Receive' ? (
+                     <div className="w-full flex-1 flex flex-col min-h-0 overflow-hidden">
 
-                         {/* Header — exact WinForms JSM Mill Receipt layout */}
-                         <div className="mill-rec-head">
-                            <span className="mill-rec-lab" style={{ gridArea: 'plab' }}>Job Party</span>
-                            <div style={{ gridArea: 'party' }} className="flex items-center gap-1 min-w-0">
-                               <ERPSelect
-                                  id="mill-rec-party"
-                                  className="classic-erp-select mill-rec-in flex-1 min-w-0 bg-white"
-                                  data-enter-order="3"
-                                  value={selectedJobPartyId}
-                                  onChange={(e) => {
-                                     const id = e.target.value;
-                                     setSelectedJobPartyId(id);
-                                     const party = (parties || []).find((p) => String(p._id || p.id) === String(id));
-                                     setGstin(party?.gstin || '');
-                                     setLines([blankLine()]);
-                                  }}
-                                  options={jobPartyOptions}
-                                  placeholder=""
-                                  recentKey="mill-receive-party"
-                                  onCreateNew={(q) => openNewParty(q)}
-                                  createLabel="Party"
-                               />
-                            </div>
-                            <span className="mill-rec-lab" style={{ gridArea: 'gstlab' }}>GSTIN:-</span>
-                            <input style={{ gridArea: 'gstin' }} type="text" className="classic-erp-input mill-rec-in bg-white font-mono" value={gstin} readOnly tabIndex={-1} />
-                            
-                            <span className="mill-rec-lab text-right" style={{ gridArea: 'totlab' }}>Total Process Amt(Party)</span>
-                            <input style={{ gridArea: 'tot' }} type="text" className="classic-erp-input mill-rec-in text-center bg-white font-bold" value={totalProcessAmt} readOnly tabIndex={-1} />
-                            
-                            <span className="mill-rec-lab" style={{ gridArea: 'serlab' }}>Serial No</span>
-                            <input
-                               id="mill-rec-serial"
-                               data-autofocus="true"
-                               data-enter-order="1"
-                               data-enter-nav="off"
-                               style={{ gridArea: 'serial' }}
-                               type="text"
-                               className="classic-erp-input mill-rec-in text-center bg-white font-bold"
-                               value={serialNo || '1'}
-                               onChange={(e) => setSerialNo(e.target.value)}
-                               title={mode === 'View' ? "Press Enter for New Entry · Press + / - to browse receipts" : "Sr No — Enter goes to Date · + / - browse receipts"}
-                               onKeyDown={(e) => {
-                                  const isMinus = e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' || e.code === 'Minus' || e.key === 'PageUp';
-                                  const isPlus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' || e.code === 'Equal' || e.key === 'PageDown';
-                                  if ((isMinus || isPlus) && !e.ctrlKey && !e.altKey) {
-                                     e.preventDefault();
-                                     e.stopPropagation();
-                                     navigateReceipt(isMinus ? -1 : 1);
-                                     return;
-                                  }
-                                  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey) return;
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  if (mode === 'View') {
-                                     handleNew();
-                                     setTimeout(() => {
-                                        const d = document.getElementById('mill-rec-date');
-                                        d?.focus();
-                                        try { d?.select(); } catch {}
-                                     }, 60);
-                                     return;
-                                  }
-                                  const next = document.getElementById('mill-rec-date');
-                                  next?.focus();
-                               }}
-                            />
+                        {/* SCROLLABLE FORM CONTENT */}
+                        <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
 
-                            <div className="mill-rec-addr font-mono" style={{ gridArea: 'addr' }}>{partyAddress || ','}</div>
-                            <span className="mill-rec-lab" style={{ gridArea: 'datelab' }}>Date</span>
-                            <input
-                               id="mill-rec-date"
-                               data-enter-order="2"
-                               data-enter-nav="off"
-                               style={{ gridArea: 'date' }}
-                               type="date"
-                               className="classic-erp-input mill-rec-in bg-white font-mono"
-                               value={receiveDate}
-                               onChange={(e) => setReceiveDate(e.target.value)}
-                               onKeyDown={(e) => {
-                                  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey) return;
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  document.getElementById('mill-rec-party')?.focus();
-                               }}
-                            />
+                           {/* Header — exact WinForms JSM Mill Receipt layout */}
+                           <div className="mill-rec-head">
+                              <span className="mill-rec-lab" style={{ gridArea: 'plab' }}>Job Party</span>
+                              <div style={{ gridArea: 'party' }} className="flex items-center gap-1 min-w-0">
+                                 <ERPSelect
+                                    id="mill-rec-party"
+                                    className="classic-erp-select mill-rec-in flex-1 min-w-0 bg-white"
+                                    data-enter-order="3"
+                                    value={selectedJobPartyId}
+                                    onChange={(e) => {
+                                       const id = e.target.value;
+                                       setSelectedJobPartyId(id);
+                                       const party = (parties || []).find((p) => String(p._id || p.id) === String(id));
+                                       setGstin(party?.gstin || '');
+                                       setLines([blankLine()]);
+                                    }}
+                                    options={jobPartyOptions}
+                                    placeholder=""
+                                    recentKey="mill-receive-party"
+                                    onCreateNew={(q) => openNewParty(q)}
+                                    createLabel="Party"
+                                 />
+                              </div>
+                              <span className="mill-rec-lab" style={{ gridArea: 'gstlab' }}>GSTIN:-</span>
+                              <input style={{ gridArea: 'gstin' }} type="text" className="classic-erp-input mill-rec-in bg-white font-mono" value={gstin} readOnly tabIndex={-1} />
 
-                            <span className="mill-rec-lab" style={{ gridArea: 'revlab' }}>Reverse Charge</span>
-                            <select
-                               data-enter-order="6"
-                               style={{ gridArea: 'rev' }}
-                               className="classic-erp-select mill-rec-in bg-white"
-                               value={reverseCharge}
-                               onChange={(e) => setReverseCharge(e.target.value)}
-                            >
-                               <option value="No">No</option>
-                               <option value="Yes">Yes</option>
-                            </select>
+                              <span className="mill-rec-lab text-right" style={{ gridArea: 'totlab' }}>Total Process Amt(Party)</span>
+                              <input style={{ gridArea: 'tot' }} type="text" className="classic-erp-input mill-rec-in text-center bg-white font-bold" value={totalProcessAmt} readOnly tabIndex={-1} />
 
-                            <span className="mill-rec-lab" style={{ gridArea: 'blab' }}>Bill/Gp No</span>
-                            <div style={{ gridArea: 'bill', display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, position: 'relative' }}>
-                               <input
-                                  id="mill-rec-billgp"
-                                  data-enter-order="5"
-                                  type="text"
-                                  className={`classic-erp-input mill-rec-in flex-1 min-w-0 ${duplicateBillInfo ? '!bg-red-50 !border-red-600 !text-red-900 font-bold ring-1 ring-red-500' : 'bg-white'}`}
-                                  value={billGpNo}
-                                  onChange={(e) => setBillGpNo(e.target.value)}
-                                  onBlur={() => {
-                                     if (duplicateBillInfo) {
-                                        notifyWarning(`DUPLICATE: Bill/GP No "${billGpNo.trim()}" is already used in Receipt #${duplicateBillInfo.serialNo || ''} (${duplicateBillInfo.partyName}). Duplicate save is not allowed.`);
-                                     }
-                                  }}
-                                  onKeyDown={(e) => {
-                                     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
-                                        if (duplicateBillInfo) {
-                                           notifyWarning(`DUPLICATE: Bill/GP No "${billGpNo.trim()}" is already used in Receipt #${duplicateBillInfo.serialNo || ''}. Duplicate save is not allowed.`);
-                                        }
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0);
-                                     }
-                                  }}
-                               />
-                               {duplicateBillInfo && (
-                                  <span
-                                     className="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow animate-pulse shrink-0 whitespace-nowrap cursor-help"
-                                     title={`Duplicate Bill/GP No! Already saved in Receipt #${duplicateBillInfo.serialNo || ''} on ${duplicateBillInfo.date}`}
-                                  >
-                                     DUPLICATE
-                                  </span>
-                               )}
-                            </div>
+                              <span className="mill-rec-lab" style={{ gridArea: 'serlab' }}>Serial No</span>
+                              <input
+                                 id="mill-rec-serial"
+                                 data-autofocus="true"
+                                 data-enter-order="1"
+                                 data-enter-nav="off"
+                                 style={{ gridArea: 'serial' }}
+                                 type="text"
+                                 className="classic-erp-input mill-rec-in text-center bg-white font-bold"
+                                 value={serialNo || '1'}
+                                 onChange={(e) => setSerialNo(e.target.value)}
+                                 title={mode === 'View' ? "Press Enter for New Entry · Press + / - to browse receipts" : "Sr No — Enter goes to Date · + / - browse receipts"}
+                                 onKeyDown={(e) => {
+                                    const isMinus = e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' || e.code === 'Minus' || e.key === 'PageUp';
+                                    const isPlus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' || e.code === 'Equal' || e.key === 'PageDown';
+                                    if ((isMinus || isPlus) && !e.ctrlKey && !e.altKey) {
+                                       e.preventDefault();
+                                       e.stopPropagation();
+                                       navigateReceipt(isMinus ? -1 : 1);
+                                       return;
+                                    }
+                                    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey) return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (mode === 'View') {
+                                       handleNew();
+                                       setTimeout(() => {
+                                          const d = document.getElementById('mill-rec-date');
+                                          d?.focus();
+                                          try { d?.select(); } catch { }
+                                       }, 60);
+                                       return;
+                                    }
+                                    const next = document.getElementById('mill-rec-date');
+                                    next?.focus();
+                                 }}
+                              />
 
-                            <span
-                               style={{ gridArea: 'altllab' }}
-                               onClick={() => openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0)}
-                               className="mill-rec-altl-label"
-                               title="Press Alt+L or Click to open Lot No lookup"
-                            >
-                               Press (ALT+L) To LotNo Entry
-                            </span>
-                            <input
-                               style={{ gridArea: 'altlin' }}
-                               type="text"
-                               className="classic-erp-input mill-rec-in bg-white cursor-pointer font-bold"
-                               onClick={() => openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0)}
-                               placeholder=""
-                               readOnly
-                               onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || (e.altKey && (e.key === 'l' || e.key === 'L'))) {
-                                     e.preventDefault();
-                                     openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0);
-                                  }
-                               }}
-                            />
+                              <div className="mill-rec-addr font-mono" style={{ gridArea: 'addr' }}>{partyAddress || ','}</div>
+                              <span className="mill-rec-lab" style={{ gridArea: 'datelab' }}>Date</span>
+                              <input
+                                 id="mill-rec-date"
+                                 data-enter-order="2"
+                                 data-enter-nav="off"
+                                 style={{ gridArea: 'date' }}
+                                 type="date"
+                                 className="classic-erp-input mill-rec-in bg-white font-mono"
+                                 value={receiveDate}
+                                 onChange={(e) => setReceiveDate(e.target.value)}
+                                 onKeyDown={(e) => {
+                                    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey) return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    document.getElementById('mill-rec-party')?.focus();
+                                 }}
+                              />
 
-                            <span className="mill-rec-lab" style={{ gridArea: 'hsnlab' }}>HSN CD</span>
-                            <input
-                               data-enter-order="8"
-                               style={{ gridArea: 'hsn' }}
-                               type="text"
-                               className="classic-erp-input mill-rec-in bg-white"
-                               value={hsnCd}
-                               onChange={(e) => setHsnCd(e.target.value)}
-                            />
+                              <span className="mill-rec-lab" style={{ gridArea: 'revlab' }}>Reverse Charge</span>
+                              <select
+                                 data-enter-order="6"
+                                 style={{ gridArea: 'rev' }}
+                                 className="classic-erp-select mill-rec-in bg-white"
+                                 value={reverseCharge}
+                                 onChange={(e) => setReverseCharge(e.target.value)}
+                              >
+                                 <option value="No">No</option>
+                                 <option value="Yes">Yes</option>
+                              </select>
 
-                            <span className="mill-rec-lab" style={{ gridArea: 'typelab' }}>TYPE</span>
-                            <select
-                               data-enter-order="9"
-                               style={{ gridArea: 'type' }}
-                               className="classic-erp-select mill-rec-in bg-white w-full"
-                               value={billType}
-                               onChange={(e) => setBillType(e.target.value)}
-                            >
-                               <option value="BILL OF SUPPLY (OUT OF STATE)">BILL OF SUPPLY (OUT OF STATE)</option>
-                               <option value="TAX INVOICE (IN STATE)">TAX INVOICE (IN STATE)</option>
-                               <option value="TAX INVOICE (OUT OF STATE)">TAX INVOICE (OUT OF STATE)</option>
-                               <option value="BILL OF SUPPLY (IN STATE)">BILL OF SUPPLY (IN STATE)</option>
-                               <option value="Process">Process</option>
-                               <option value="Other">Other</option>
-                            </select>
-                         </div>
-
-                        {/* 2. TRANSACTION GRID TABLE (multi-row — one line per challan) */}
-                        <div className="mill-receive-scroll border border-[#808080] bg-white min-h-[120px] max-h-[190px] overflow-auto">
-                           <table className="mill-receive-grid w-full text-[10px] font-mono border-collapse" data-line-grid>
-                              <thead>
-                                 <tr className="bg-[#e2e8f0] text-slate-900 border-b border-[#808080] text-[10px]">
-                                    <th className="border-r border-[#808080] p-1 w-8 text-center">SrNo</th>
-                                    <th className="border-r border-[#808080] p-1 text-left w-16">LotNo</th>
-                                    <th className="border-r border-[#808080] p-1 text-left w-16">Chln No</th>
-                                    <th className="border-r border-[#808080] p-1 text-left min-w-[120px]">ItemName</th>
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-12">PerKgs</th>}
-                                    <th className="border-r border-[#808080] p-1 text-right w-12">G.Pcs</th>
-                                    <th className="border-r border-[#808080] p-1 text-right w-16">Grey.Mts</th>
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-16">Gry.Kgs</th>}
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-16">Rec.Kgs</th>}
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-14">Shtg.Kgs.</th>}
-                                    <th className="border-r border-[#808080] p-1 text-right w-16">Finish.Mts</th>
-                                    <th className="border-r border-[#808080] p-1 text-right w-16">Final.Mts</th>
-                                    <th className="border-r border-[#808080] p-1 text-right w-12">Shtg%</th>
-                                    <th className="border-r border-[#808080] p-1 text-right w-14">Job.Rate</th>
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-center w-12" title="Job amount on: Q Finish Mts, P Pcs, K Rec Kgs, G Grey Kgs, F Final Mts">P/Q/K</th>}
-                                    <th className="border-r border-[#808080] p-1 text-right w-20">Job Amount</th>
-                                    <th className="border-r border-[#808080] p-1 text-center w-8">CP</th>
-                                    <th className="border-r border-[#808080] p-1 text-center w-8">Tp</th>
-                                    <th className="border-r border-[#808080] p-1 text-left min-w-[100px]">Finish Item</th>
-                                    <th className="border-r border-[#808080] p-1 text-center w-12">Cut</th>
-                                    <th className="border-r border-[#808080] p-1 text-right w-12">F.Pcs</th>
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-16">ProcType</th>}
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-20">Cutting Pending</th>}
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-20">Description1</th>}
-                                    {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-20">Description2</th>}
-                                    <th className="p-0.5 w-6 text-center" title="Delete"></th>
-                                 </tr>
-                              </thead>
-                              <tbody>
-                                 {linesWithAmt.map((line, idx) => (
-                                    <tr
-                                       key={line.id}
-                                       className={`border-b border-slate-200 hover:bg-slate-50 ${selectedRowIdx === idx ? 'bg-blue-50/60' : ''}`}
-                                       onClick={() => setSelectedRowIdx(idx)}
-                                       onKeyDown={(e) => {
-                                          const isPlainDelete = e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
-                                          const isShortcutDelete =
-                                             (e.shiftKey && e.key === 'Delete') ||
-                                             (e.ctrlKey && e.key === 'Delete') ||
-                                             (e.altKey && (e.key === 'd' || e.key === 'D'));
-
-                                          if (isShortcutDelete) {
-                                             e.preventDefault();
-                                             e.stopPropagation();
-                                             removeLine(idx);
-                                             return;
+                              <span className="mill-rec-lab" style={{ gridArea: 'blab' }}>Bill/Gp No</span>
+                              <div style={{ gridArea: 'bill', display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, position: 'relative' }}>
+                                 <input
+                                    id="mill-rec-billgp"
+                                    data-enter-order="5"
+                                    type="text"
+                                    className={`classic-erp-input mill-rec-in flex-1 min-w-0 ${duplicateBillInfo ? '!bg-red-50 !border-red-600 !text-red-900 font-bold ring-1 ring-red-500' : 'bg-white'}`}
+                                    value={billGpNo}
+                                    onChange={(e) => setBillGpNo(e.target.value)}
+                                    onBlur={() => {
+                                       if (duplicateBillInfo) {
+                                          notifyWarning(`DUPLICATE: Bill/GP No "${billGpNo.trim()}" is already used in Receipt #${duplicateBillInfo.serialNo || ''} (${duplicateBillInfo.partyName}). Duplicate save is not allowed.`);
+                                       }
+                                    }}
+                                    onKeyDown={(e) => {
+                                       if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+                                          if (duplicateBillInfo) {
+                                             notifyWarning(`DUPLICATE: Bill/GP No "${billGpNo.trim()}" is already used in Receipt #${duplicateBillInfo.serialNo || ''}. Duplicate save is not allowed.`);
                                           }
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0);
+                                       }
+                                    }}
+                                 />
+                                 {duplicateBillInfo && (
+                                    <span
+                                       className="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow animate-pulse shrink-0 whitespace-nowrap cursor-help"
+                                       title={`Duplicate Bill/GP No! Already saved in Receipt #${duplicateBillInfo.serialNo || ''} on ${duplicateBillInfo.date}`}
+                                    >
+                                       DUPLICATE
+                                    </span>
+                                 )}
+                              </div>
 
-                                          if (isPlainDelete) {
-                                             const el = e.target;
-                                             const isInputOrTextarea = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
-                                             if (!isInputOrTextarea || !el.value?.trim()) {
+                              <span
+                                 style={{ gridArea: 'altllab' }}
+                                 onClick={() => openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0)}
+                                 className="mill-rec-altl-label"
+                                 title="Press Alt+L or Click to open Lot No lookup"
+                              >
+                                 Press (ALT+L) To LotNo Entry
+                              </span>
+                              <input
+                                 style={{ gridArea: 'altlin' }}
+                                 type="text"
+                                 className="classic-erp-input mill-rec-in bg-white cursor-pointer font-bold"
+                                 onClick={() => openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0)}
+                                 placeholder=""
+                                 readOnly
+                                 onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || (e.altKey && (e.key === 'l' || e.key === 'L'))) {
+                                       e.preventDefault();
+                                       openLotLookup(lines.length - 1 >= 0 ? lines.length - 1 : 0);
+                                    }
+                                 }}
+                              />
+
+                              <span className="mill-rec-lab" style={{ gridArea: 'hsnlab' }}>HSN CD</span>
+                              <input
+                                 data-enter-order="8"
+                                 style={{ gridArea: 'hsn' }}
+                                 type="text"
+                                 className="classic-erp-input mill-rec-in bg-white"
+                                 value={hsnCd}
+                                 onChange={(e) => setHsnCd(e.target.value)}
+                              />
+
+                              <span className="mill-rec-lab" style={{ gridArea: 'typelab' }}>TYPE</span>
+                              <select
+                                 data-enter-order="9"
+                                 style={{ gridArea: 'type' }}
+                                 className="classic-erp-select mill-rec-in bg-white w-full"
+                                 value={billType}
+                                 onChange={(e) => setBillType(e.target.value)}
+                              >
+                                 <option value="BILL OF SUPPLY (OUT OF STATE)">BILL OF SUPPLY (OUT OF STATE)</option>
+                                 <option value="TAX INVOICE (IN STATE)">TAX INVOICE (IN STATE)</option>
+                                 <option value="TAX INVOICE (OUT OF STATE)">TAX INVOICE (OUT OF STATE)</option>
+                                 <option value="BILL OF SUPPLY (IN STATE)">BILL OF SUPPLY (IN STATE)</option>
+                                 <option value="Process">Process</option>
+                                 <option value="Other">Other</option>
+                              </select>
+                           </div>
+
+                           {/* 2. TRANSACTION GRID TABLE (multi-row — one line per challan) */}
+                           <div className="mill-receive-scroll border border-[#808080] bg-white min-h-[120px] max-h-[190px] overflow-auto">
+                              <table className="mill-receive-grid w-full text-[10px] font-mono border-collapse" data-line-grid>
+                                 <thead>
+                                    <tr className="bg-[#e2e8f0] text-slate-900 border-b border-[#808080] text-[10px]">
+                                       <th className="border-r border-[#808080] p-1 w-8 text-center">SrNo</th>
+                                       <th className="border-r border-[#808080] p-1 text-left w-16">LotNo</th>
+                                       <th className="border-r border-[#808080] p-1 text-left w-16">Chln No</th>
+                                       <th className="border-r border-[#808080] p-1 text-left min-w-[120px]">ItemName</th>
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-12">PerKgs</th>}
+                                       <th className="border-r border-[#808080] p-1 text-right w-12">G.Pcs</th>
+                                       <th className="border-r border-[#808080] p-1 text-right w-16">Grey.Mts</th>
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-16">Gry.Kgs</th>}
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-16">Rec.Kgs</th>}
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-right w-14">Shtg.Kgs.</th>}
+                                       <th className="border-r border-[#808080] p-1 text-right w-16">Finish.Mts</th>
+                                       <th className="border-r border-[#808080] p-1 text-right w-16">Final.Mts</th>
+                                       <th className="border-r border-[#808080] p-1 text-right w-12">Shtg%</th>
+                                       <th className="border-r border-[#808080] p-1 text-right w-14">Job.Rate</th>
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-center w-12" title="Job amount on: Q Finish Mts, P Pcs, K Rec Kgs, G Grey Kgs, F Final Mts">P/Q/K</th>}
+                                       <th className="border-r border-[#808080] p-1 text-right w-20">Job Amount</th>
+                                       <th className="border-r border-[#808080] p-1 text-center w-8">CP</th>
+                                       <th className="border-r border-[#808080] p-1 text-center w-8">Tp</th>
+                                       <th className="border-r border-[#808080] p-1 text-left min-w-[100px]">Finish Item</th>
+                                       <th className="border-r border-[#808080] p-1 text-center w-12">Cut</th>
+                                       <th className="border-r border-[#808080] p-1 text-right w-12">F.Pcs</th>
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-16">ProcType</th>}
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-20">Cutting Pending</th>}
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-20">Description1</th>}
+                                       {showKgsCols && <th className="border-r border-[#808080] p-1 text-left w-20">Description2</th>}
+                                       <th className="p-0.5 w-6 text-center" title="Delete"></th>
+                                    </tr>
+                                 </thead>
+                                 <tbody>
+                                    {linesWithAmt.map((line, idx) => (
+                                       <tr
+                                          key={line.id}
+                                          className={`border-b border-slate-200 hover:bg-slate-50 ${selectedRowIdx === idx ? 'bg-blue-50/60' : ''}`}
+                                          onClick={() => setSelectedRowIdx(idx)}
+                                          onKeyDown={(e) => {
+                                             const isPlainDelete = e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+                                             const isShortcutDelete =
+                                                (e.shiftKey && e.key === 'Delete') ||
+                                                (e.ctrlKey && e.key === 'Delete') ||
+                                                (e.altKey && (e.key === 'd' || e.key === 'D'));
+
+                                             if (isShortcutDelete) {
                                                 e.preventDefault();
                                                 e.stopPropagation();
                                                 removeLine(idx);
+                                                return;
                                              }
-                                          }
-                                       }}
-                                    >
-                                       <td className="border-r border-slate-300 p-0.5 relative text-center font-bold">
-                                          <div className="flex items-center justify-between px-0.5">
-                                             <span className="text-[9px] text-slate-700">{selectedRowIdx === idx ? '▶' : ''}</span>
-                                             <span>{idx + 1}</span>
-                                          </div>
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             id={`grid-lot-${idx}`}
-                                             type="text"
-                                             data-enter-include=""
-                                             data-enter-nav="off"
-                                             className="w-full h-6 px-1 border border-transparent hover:border-slate-300 focus:border-blue-500 bg-transparent text-slate-900 font-mono cursor-pointer font-bold"
-                                             value={line.lotNo}
-                                             readOnly
-                                             placeholder="Press Enter..."
-                                             title="Enter opens Select Challan. Click or Alt+L also opens it"
-                                             onClick={() => openLotLookup(idx)}
-                                             onKeyDown={(e) => {
-                                                if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+
+                                             if (isPlainDelete) {
+                                                const el = e.target;
+                                                const isInputOrTextarea = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+                                                if (!isInputOrTextarea || !el.value?.trim()) {
                                                    e.preventDefault();
                                                    e.stopPropagation();
-                                                   openLotLookup(idx);
+                                                   removeLine(idx);
                                                 }
-                                             }}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             id={`grid-chln-${idx}`}
-                                             type="text"
-                                             className="w-full h-6 px-1 border-none bg-transparent"
-                                             value={line.chlnNo}
-                                             placeholder="Chln…"
-                                             onChange={(e) => setLineField(idx, 'chlnNo', e.target.value)}
-                                             onKeyDown={(e) => handleChallanKeyDown(e, idx)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             id={`grid-item-${idx}`}
-                                             type="text"
-                                             className="w-full h-6 px-1 border-none bg-transparent uppercase font-semibold"
-                                             value={line.itemName}
-                                             onChange={(e) => setLineField(idx, 'itemName', e.target.value)}
-                                          />
-                                       </td>
-                                       {showKgsCols && (
+                                             }
+                                          }}
+                                       >
+                                          <td className="border-r border-slate-300 p-0.5 relative text-center font-bold">
+                                             <div className="flex items-center justify-between px-0.5">
+                                                <span className="text-[9px] text-slate-700">{selectedRowIdx === idx ? '▶' : ''}</span>
+                                                <span>{idx + 1}</span>
+                                             </div>
+                                          </td>
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                id={`grid-lot-${idx}`}
+                                                type="text"
+                                                data-enter-include=""
+                                                data-enter-nav="off"
+                                                className="w-full h-6 px-1 border border-transparent hover:border-slate-300 focus:border-blue-500 bg-transparent text-slate-900 font-mono cursor-pointer font-bold"
+                                                value={line.lotNo}
+                                                readOnly
+                                                placeholder="Press Enter..."
+                                                title="Enter opens Select Challan. Click or Alt+L also opens it"
+                                                onClick={() => openLotLookup(idx)}
+                                                onKeyDown={(e) => {
+                                                   if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+                                                      e.preventDefault();
+                                                      e.stopPropagation();
+                                                      openLotLookup(idx);
+                                                   }
+                                                }}
+                                             />
+                                          </td>
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                id={`grid-chln-${idx}`}
+                                                type="text"
+                                                className="w-full h-6 px-1 border-none bg-transparent"
+                                                value={line.chlnNo}
+                                                placeholder="Chln…"
+                                                onChange={(e) => setLineField(idx, 'chlnNo', e.target.value)}
+                                                onKeyDown={(e) => handleChallanKeyDown(e, idx)}
+                                             />
+                                          </td>
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                id={`grid-item-${idx}`}
+                                                type="text"
+                                                className="w-full h-6 px-1 border-none bg-transparent uppercase font-semibold"
+                                                value={line.itemName}
+                                                onChange={(e) => setLineField(idx, 'itemName', e.target.value)}
+                                             />
+                                          </td>
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="number"
+                                                   className="w-full h-6 px-1 border-none text-right bg-transparent"
+                                                   value={line.perKgs}
+                                                   onChange={(e) => setLineField(idx, 'perKgs', e.target.value)}
+                                                />
+                                             </td>
+                                          )}
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                type="number"
+                                                className="w-full h-6 px-1 border-none text-right bg-transparent font-medium"
+                                                value={line.gPcs}
+                                                onChange={(e) => setLineField(idx, 'gPcs', e.target.value)}
+                                             />
+                                          </td>
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                type="number"
+                                                className="w-full h-6 px-1 border-none text-right bg-transparent font-medium"
+                                                value={line.greyMts}
+                                                onChange={(e) => setLineField(idx, 'greyMts', e.target.value)}
+                                             />
+                                          </td>
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="number"
+                                                   className="w-full h-6 px-1 border-none text-right bg-transparent"
+                                                   value={line.greyKgs}
+                                                   onChange={(e) => setLineField(idx, 'greyKgs', e.target.value)}
+                                                />
+                                             </td>
+                                          )}
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="number"
+                                                   className="w-full h-6 px-1 border-none text-right bg-transparent"
+                                                   value={line.recKgs}
+                                                   onChange={(e) => setLineField(idx, 'recKgs', e.target.value)}
+                                                />
+                                             </td>
+                                          )}
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="text"
+                                                   data-enter-include=""
+                                                   className="w-full h-6 px-1 border-none text-right bg-slate-100"
+                                                   value={lineShtgKgs(line)}
+                                                   readOnly
+                                                />
+                                             </td>
+                                          )}
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                id={`grid-finish-mts-${idx}`}
+                                                type="number"
+                                                className="w-full h-6 px-1 border-none text-right bg-transparent font-medium"
+                                                value={line.finishMts}
+                                                onChange={(e) => setLineField(idx, 'finishMts', e.target.value)}
+                                             />
+                                          </td>
                                           <td className="border-r border-slate-300 p-0.5">
                                              <input
                                                 type="number"
                                                 className="w-full h-6 px-1 border-none text-right bg-transparent"
-                                                value={line.perKgs}
-                                                onChange={(e) => setLineField(idx, 'perKgs', e.target.value)}
+                                                value={line.finalMts}
+                                                onChange={(e) => setLineField(idx, 'finalMts', e.target.value)}
                                              />
                                           </td>
-                                       )}
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="number"
-                                             className="w-full h-6 px-1 border-none text-right bg-transparent font-medium"
-                                             value={line.gPcs}
-                                             onChange={(e) => setLineField(idx, 'gPcs', e.target.value)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="number"
-                                             className="w-full h-6 px-1 border-none text-right bg-transparent font-medium"
-                                             value={line.greyMts}
-                                             onChange={(e) => setLineField(idx, 'greyMts', e.target.value)}
-                                          />
-                                       </td>
-                                       {showKgsCols && (
-                                          <td className="border-r border-slate-300 p-0.5">
-                                             <input
-                                                type="number"
-                                                className="w-full h-6 px-1 border-none text-right bg-transparent"
-                                                value={line.greyKgs}
-                                                onChange={(e) => setLineField(idx, 'greyKgs', e.target.value)}
-                                             />
-                                          </td>
-                                       )}
-                                       {showKgsCols && (
-                                          <td className="border-r border-slate-300 p-0.5">
-                                             <input
-                                                type="number"
-                                                className="w-full h-6 px-1 border-none text-right bg-transparent"
-                                                value={line.recKgs}
-                                                onChange={(e) => setLineField(idx, 'recKgs', e.target.value)}
-                                             />
-                                          </td>
-                                       )}
-                                       {showKgsCols && (
                                           <td className="border-r border-slate-300 p-0.5">
                                              <input
                                                 type="text"
                                                 data-enter-include=""
                                                 className="w-full h-6 px-1 border-none text-right bg-slate-100"
-                                                value={lineShtgKgs(line)}
+                                                value={lineShortagePct(line)}
                                                 readOnly
                                              />
                                           </td>
-                                       )}
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             id={`grid-finish-mts-${idx}`}
-                                             type="number"
-                                             className="w-full h-6 px-1 border-none text-right bg-transparent font-medium"
-                                             value={line.finishMts}
-                                             onChange={(e) => setLineField(idx, 'finishMts', e.target.value)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="number"
-                                             className="w-full h-6 px-1 border-none text-right bg-transparent"
-                                             value={line.finalMts}
-                                             onChange={(e) => setLineField(idx, 'finalMts', e.target.value)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="text"
-                                             data-enter-include=""
-                                             className="w-full h-6 px-1 border-none text-right bg-slate-100"
-                                             value={lineShortagePct(line)}
-                                             readOnly
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="number"
-                                             className="w-full h-6 px-1 border-none text-right bg-transparent font-bold"
-                                             value={line.jobRate}
-                                             onChange={(e) => setLineField(idx, 'jobRate', e.target.value)}
-                                          />
-                                       </td>
-                                       {showKgsCols && (
                                           <td className="border-r border-slate-300 p-0.5">
-                                             <select
-                                                className="w-full h-6 px-0.5 border-none bg-transparent text-[10px] font-bold text-center"
-                                                value={line.unitPQ || 'Q'}
-                                                onChange={(e) => setLineField(idx, 'unitPQ', e.target.value)}
-                                                title="Job amount on: Q Finish Mts, P Pcs, K Rec Kgs, G Grey Kgs, F Final Mts"
-                                             >
-                                                {UNIT_PQ.map(([v, label]) => <option key={v} value={v} title={label}>{v}</option>)}
-                                             </select>
+                                             <input
+                                                type="number"
+                                                className="w-full h-6 px-1 border-none text-right bg-transparent font-bold"
+                                                value={line.jobRate}
+                                                onChange={(e) => setLineField(idx, 'jobRate', e.target.value)}
+                                             />
                                           </td>
-                                       )}
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="text"
-                                             data-enter-include=""
-                                             className="w-full h-6 px-1 border-none text-right bg-slate-100 font-bold"
-                                             value={line.jobAmt}
-                                             readOnly
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             id={`grid-cp-${idx}`}
-                                             type="text"
-                                             className="w-full h-6 px-1 border-none text-center bg-transparent"
-                                             value={line.cp}
-                                             onChange={(e) => setLineField(idx, 'cp', e.target.value)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="text"
-                                             className="w-full h-6 px-1 border-none text-center bg-transparent"
-                                             value={line.tp}
-                                             onChange={(e) => setLineField(idx, 'tp', e.target.value)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <select
-                                             className="w-full h-6 px-1 border-none bg-transparent text-[10px] focus:outline-none uppercase font-bold"
-                                             value={line.finishItem}
-                                             onChange={(e) => setLineField(idx, 'finishItem', e.target.value)}
-                                          >
-                                             <option value="">- Select -</option>
-                                             {finishItemOptions.map(opt => (
-                                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                             ))}
-                                          </select>
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="text"
-                                             className="w-full h-6 px-1 border-none text-center bg-transparent"
-                                             value={line.cut}
-                                             onChange={(e) => handleCutChange(idx, e.target.value)}
-                                          />
-                                       </td>
-                                       <td className="border-r border-slate-300 p-0.5">
-                                          <input
-                                             type="number"
-                                             className="w-full h-6 px-1 border-none text-right bg-transparent"
-                                             value={line.fPcs}
-                                             onChange={(e) => handleFPcsChange(idx, e.target.value)}
-                                          />
-                                       </td>
-                                       {showKgsCols && (
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <select
+                                                   className="w-full h-6 px-0.5 border-none bg-transparent text-[10px] font-bold text-center"
+                                                   value={line.unitPQ || 'Q'}
+                                                   onChange={(e) => setLineField(idx, 'unitPQ', e.target.value)}
+                                                   title="Job amount on: Q Finish Mts, P Pcs, K Rec Kgs, G Grey Kgs, F Final Mts"
+                                                >
+                                                   {UNIT_PQ.map(([v, label]) => <option key={v} value={v} title={label}>{v}</option>)}
+                                                </select>
+                                             </td>
+                                          )}
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                type="text"
+                                                data-enter-include=""
+                                                className="w-full h-6 px-1 border-none text-right bg-slate-100 font-bold"
+                                                value={line.jobAmt}
+                                                readOnly
+                                             />
+                                          </td>
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                id={`grid-cp-${idx}`}
+                                                type="text"
+                                                className="w-full h-6 px-1 border-none text-center bg-transparent"
+                                                value={line.cp}
+                                                onChange={(e) => setLineField(idx, 'cp', e.target.value)}
+                                             />
+                                          </td>
+                                          <td className="border-r border-slate-300 p-0.5">
+                                             <input
+                                                type="text"
+                                                className="w-full h-6 px-1 border-none text-center bg-transparent"
+                                                value={line.tp}
+                                                onChange={(e) => setLineField(idx, 'tp', e.target.value)}
+                                             />
+                                          </td>
                                           <td className="border-r border-slate-300 p-0.5">
                                              <select
-                                                className="w-full h-6 px-1 border-none bg-transparent text-[10px] focus:outline-none"
-                                                value={line.procType}
-                                                onChange={(e) => setLineField(idx, 'procType', e.target.value)}
+                                                className="w-full h-6 px-1 border-none bg-transparent text-[10px] focus:outline-none uppercase font-bold"
+                                                value={line.finishItem}
+                                                onChange={(e) => setLineField(idx, 'finishItem', e.target.value)}
                                              >
                                                 <option value="">- Select -</option>
-                                                <option value="Finish">Finish</option>
-                                                <option value="Refinish">Refinish</option>
-                                                <option value="Return">Return</option>
+                                                {finishItemOptions.map(opt => (
+                                                   <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                ))}
                                              </select>
                                           </td>
-                                       )}
-                                       {showKgsCols && (
                                           <td className="border-r border-slate-300 p-0.5">
                                              <input
                                                 type="text"
-                                                className="w-full h-6 px-1 border-none bg-transparent"
-                                                value={line.cuttingPending}
-                                                onChange={(e) => setLineField(idx, 'cuttingPending', e.target.value)}
+                                                className="w-full h-6 px-1 border-none text-center bg-transparent"
+                                                value={line.cut}
+                                                onChange={(e) => handleCutChange(idx, e.target.value)}
                                              />
                                           </td>
-                                       )}
-                                       {showKgsCols && (
                                           <td className="border-r border-slate-300 p-0.5">
                                              <input
-                                                type="text"
-                                                className="w-full h-6 px-1 border-none bg-transparent"
-                                                value={line.desc1}
-                                                onChange={(e) => setLineField(idx, 'desc1', e.target.value)}
+                                                type="number"
+                                                className="w-full h-6 px-1 border-none text-right bg-transparent"
+                                                value={line.fPcs}
+                                                onChange={(e) => handleFPcsChange(idx, e.target.value)}
                                              />
                                           </td>
-                                       )}
-                                       {showKgsCols && (
-                                          <td className="border-r border-slate-300 p-0.5">
-                                             <input
-                                                type="text"
-                                                className="w-full h-6 px-1 border-none bg-transparent"
-                                                value={line.desc2}
-                                                onChange={(e) => setLineField(idx, 'desc2', e.target.value)}
-                                             />
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <select
+                                                   className="w-full h-6 px-1 border-none bg-transparent text-[10px] focus:outline-none"
+                                                   value={line.procType}
+                                                   onChange={(e) => setLineField(idx, 'procType', e.target.value)}
+                                                >
+                                                   <option value="">- Select -</option>
+                                                   <option value="Finish">Finish</option>
+                                                   <option value="Refinish">Refinish</option>
+                                                   <option value="Return">Return</option>
+                                                </select>
+                                             </td>
+                                          )}
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="text"
+                                                   className="w-full h-6 px-1 border-none bg-transparent"
+                                                   value={line.cuttingPending}
+                                                   onChange={(e) => setLineField(idx, 'cuttingPending', e.target.value)}
+                                                />
+                                             </td>
+                                          )}
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="text"
+                                                   className="w-full h-6 px-1 border-none bg-transparent"
+                                                   value={line.desc1}
+                                                   onChange={(e) => setLineField(idx, 'desc1', e.target.value)}
+                                                />
+                                             </td>
+                                          )}
+                                          {showKgsCols && (
+                                             <td className="border-r border-slate-300 p-0.5">
+                                                <input
+                                                   type="text"
+                                                   className="w-full h-6 px-1 border-none bg-transparent"
+                                                   value={line.desc2}
+                                                   onChange={(e) => setLineField(idx, 'desc2', e.target.value)}
+                                                />
+                                             </td>
+                                          )}
+                                          <td className="p-0.5 text-center">
+                                             <button
+                                                type="button"
+                                                className="text-red-600 hover:text-red-800 disabled:opacity-30"
+                                                data-delete-line
+                                                onClick={() => removeLine(idx)}
+                                                title="Delete this line (Delete key)"
+                                             >
+                                                <Trash2 size={11} />
+                                             </button>
                                           </td>
-                                       )}
-                                       <td className="p-0.5 text-center">
-                                          <button
-                                             type="button"
-                                             className="text-red-600 hover:text-red-800 disabled:opacity-30"
-                                             data-delete-line
-                                             onClick={() => removeLine(idx)}
-                                             title="Delete this line (Delete key)"
-                                          >
-                                             <Trash2 size={11} />
-                                          </button>
+                                       </tr>
+                                    ))}
+                                    {/* Star blank row (classic WinForms DataGridView new row) */}
+                                    <tr className="border-b border-slate-200 bg-white opacity-70 hover:opacity-100 cursor-pointer" onClick={addLine}>
+                                       <td className="border-r border-slate-300 p-0.5 text-center font-bold text-slate-700">*</td>
+                                       <td colSpan={showKgsCols ? 25 : 16} className="p-0.5 text-[9px] text-slate-400 italic">
+                                          Click or press Enter on last field to add new line
                                        </td>
                                     </tr>
-                                 ))}
-                                 {/* Star blank row (classic WinForms DataGridView new row) */}
-                                 <tr className="border-b border-slate-200 bg-white opacity-70 hover:opacity-100 cursor-pointer" onClick={addLine}>
-                                    <td className="border-r border-slate-300 p-0.5 text-center font-bold text-slate-700">*</td>
-                                    <td colSpan={showKgsCols ? 25 : 16} className="p-0.5 text-[9px] text-slate-400 italic">
-                                       Click or press Enter on last field to add new line
-                                    </td>
-                                 </tr>
-                              </tbody>
-                           </table>
-                        </div>
-
-                        {/* Minimal toolbar toggle for Kgs columns if user wants them */}
-                        <div className="flex justify-between items-center text-[10px] px-1">
-                           <button
-                              type="button"
-                              className="text-slate-600 hover:text-slate-900 underline font-semibold cursor-pointer"
-                              onClick={() => setShowKgsCols(!showKgsCols)}
-                           >
-                              {showKgsCols ? '← Switch to Standard View (Hide Kgs Columns)' : '+ Show Kgs & Extra Columns'}
-                           </button>
-                        </div>
-
-                        {/* 3. SUMMARY BAR (Exact JSM Cyan Bar with CostingRate Badge) */}
-                        <div className="bg-[#00e5d3] text-slate-900 text-[11px] font-bold px-2 py-1 flex justify-between items-center uppercase border border-[#00c4b4] tracking-tight">
-                           <div className="bg-black text-white px-2 py-0.5 text-[11px] font-bold tracking-wider">
-                              CostingRate : {costingRate}
+                                 </tbody>
+                              </table>
                            </div>
-                           <div className="tracking-tight font-extrabold text-[11px] text-slate-900">
-                              TOTAL PCS : {gridTotals.gPcs || gridTotals.fPcs} &nbsp; / &nbsp; Send.Mts : {Number(gridTotals.greyMts).toFixed(0)} Rec.Mts : {Number(gridTotals.finishMts).toFixed(0)} FnsPcs: {Number(gridTotals.fPcs).toFixed(0)} / (Snd.Kgs : {Number(gridTotals.greyKgs).toFixed(0)} Rec.Kgs : {Number(gridTotals.recKgs).toFixed(0)})
+
+                           {/* Minimal toolbar toggle for Kgs columns if user wants them */}
+                           <div className="flex justify-between items-center text-[10px] px-1">
+                              <button
+                                 type="button"
+                                 className="text-slate-600 hover:text-slate-900 underline font-semibold cursor-pointer"
+                                 onClick={() => setShowKgsCols(!showKgsCols)}
+                              >
+                                 {showKgsCols ? '← Switch to Standard View (Hide Kgs Columns)' : '+ Show Kgs & Extra Columns'}
+                              </button>
                            </div>
-                        </div>
 
-                        {/* 4. FOOTER MULTI-COLUMN ADJUSTMENTS */}
-                        <div className="mill-rec-foot grid grid-cols-12 gap-1 text-[11px] p-1.5 border border-[#808080] bg-[#d4d0c8]" data-enter-footer>
-
-                           {/* Column 1: Adjustments */}
-                           <div className="col-span-3 space-y-1.5 border-r border-[#a0a0a0] pr-2">
-                              <div className="flex items-center gap-1">
-                                 <span className="w-16 text-slate-800 font-semibold text-right">Less</span>
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input w-12 text-center bg-white"
-                                    value={lessPercent}
-                                    onChange={(e) => handleLessPercentChange(e.target.value)}
-                                 />
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                    value={lessAmt}
-                                    onChange={(e) => setLessAmt(e.target.value)}
-                                 />
+                           {/* 3. SUMMARY BAR (Exact JSM Cyan Bar with CostingRate Badge) */}
+                           <div className="bg-[#00e5d3] text-slate-900 text-[11px] font-bold px-2 py-1 flex justify-between items-center uppercase border border-[#00c4b4] tracking-tight">
+                              <div className="bg-black text-white px-2 py-0.5 text-[11px] font-bold tracking-wider">
+                                 CostingRate : {costingRate}
                               </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-16 text-slate-800 font-semibold text-right">Other Less</span>
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input w-12 text-center bg-white"
-                                    value={otherLessPercent}
-                                    onChange={(e) => handleOtherLessPercentChange(e.target.value)}
-                                 />
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                    value={otherLessAmt}
-                                    onChange={(e) => setOtherLessAmt(e.target.value)}
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-16 text-slate-800 font-semibold text-right">Other Add</span>
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input w-12 text-center bg-white"
-                                    value={otherAddPercent}
-                                    onChange={(e) => handleOtherAddPercentChange(e.target.value)}
-                                 />
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                    value={otherAddAmt}
-                                    onChange={(e) => setOtherAddAmt(e.target.value)}
-                                 />
+                              <div className="tracking-tight font-extrabold text-[11px] text-slate-900">
+                                 TOTAL PCS : {gridTotals.gPcs || gridTotals.fPcs} &nbsp; / &nbsp; Send.Mts : {Number(gridTotals.greyMts).toFixed(0)} Rec.Mts : {Number(gridTotals.finishMts).toFixed(0)} FnsPcs: {Number(gridTotals.fPcs).toFixed(0)} / (Snd.Kgs : {Number(gridTotals.greyKgs).toFixed(0)} Rec.Kgs : {Number(gridTotals.recKgs).toFixed(0)})
                               </div>
                            </div>
 
-                           {/* Column 2: TDS Details & Due Days */}
-                           <div className="col-span-3 space-y-1.5 border-r border-[#a0a0a0] px-2">
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-800 font-semibold text-right">On Tds Amount</span>
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                    value={onTdsAmt}
-                                    onChange={(e) => setOnTdsAmt(e.target.value)}
-                                 />
+                           {/* 4. FOOTER MULTI-COLUMN ADJUSTMENTS */}
+                           <div className="mill-rec-foot grid grid-cols-12 gap-1 text-[11px] p-1.5 border border-[#808080] bg-[#d4d0c8]" data-enter-footer>
+
+                              {/* Column 1: Adjustments */}
+                              <div className="col-span-3 space-y-1.5 border-r border-[#a0a0a0] pr-2">
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-16 text-slate-800 font-semibold text-right">Less</span>
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input w-12 text-center bg-white"
+                                       value={lessPercent}
+                                       onChange={(e) => handleLessPercentChange(e.target.value)}
+                                    />
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input flex-1 text-right bg-white font-bold"
+                                       value={lessAmt}
+                                       onChange={(e) => setLessAmt(e.target.value)}
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-16 text-slate-800 font-semibold text-right">Other Less</span>
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input w-12 text-center bg-white"
+                                       value={otherLessPercent}
+                                       onChange={(e) => handleOtherLessPercentChange(e.target.value)}
+                                    />
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input flex-1 text-right bg-white font-bold"
+                                       value={otherLessAmt}
+                                       onChange={(e) => setOtherLessAmt(e.target.value)}
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-16 text-slate-800 font-semibold text-right">Other Add</span>
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input w-12 text-center bg-white"
+                                       value={otherAddPercent}
+                                       onChange={(e) => handleOtherAddPercentChange(e.target.value)}
+                                    />
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input flex-1 text-right bg-white font-bold"
+                                       value={otherAddAmt}
+                                       onChange={(e) => setOtherAddAmt(e.target.value)}
+                                    />
+                                 </div>
                               </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-800 font-semibold text-right">T.d.s.</span>
+
+                              {/* Column 2: TDS Details & Due Days */}
+                              <div className="col-span-3 space-y-1.5 border-r border-[#a0a0a0] px-2">
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-800 font-semibold text-right">On Tds Amount</span>
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input flex-1 text-right bg-white font-bold"
+                                       value={onTdsAmt}
+                                       onChange={(e) => setOnTdsAmt(e.target.value)}
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-800 font-semibold text-right">T.d.s.</span>
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input w-14 text-center bg-white font-mono"
+                                       value={tdsPercent}
+                                       placeholder="0.0000"
+                                       onChange={(e) => setTdsPercent(e.target.value)}
+                                    />
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input flex-1 text-right bg-white font-bold"
+                                       value={tdsAmt}
+                                       onChange={(e) => setTdsAmt(e.target.value)}
+                                    />
+                                    <button
+                                       type="button"
+                                       className="px-1.5 py-0.5 border border-slate-400 bg-slate-100 active:bg-slate-300 font-bold rounded"
+                                       onClick={() => setTdsAmt('0.00')}
+                                    >
+                                       C
+                                    </button>
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-800 font-semibold text-right" title="Credit / Due Days (_txt_ddays)">Due Days</span>
+                                    <input
+                                       type="number"
+                                       className="classic-erp-input w-10 text-center bg-white font-bold"
+                                       value={dueDays}
+                                       onChange={(e) => {
+                                          const d = parseInt(e.target.value, 10);
+                                          setDueDays(e.target.value);
+                                          if (!isNaN(d) && d > 0) {
+                                             const dt = new Date(receiveDate || new Date());
+                                             dt.setDate(dt.getDate() + d);
+                                             setDueDate(dt.toISOString().substring(0, 10));
+                                          }
+                                       }}
+                                       placeholder="0"
+                                    />
+                                    <input
+                                       type="date"
+                                       className="classic-erp-input flex-1 text-center bg-white text-[10px]"
+                                       value={dueDate}
+                                       onChange={(e) => setDueDate(e.target.value)}
+                                       title="Payment Due Date (_txt_ddate)"
+                                    />
+                                 </div>
+                              </div>
+
+                              {/* Column 3: GST Details (Warm Cream Beige GroupBox) */}
+                              <div className="mill-rec-gstbox col-span-3 space-y-1">
+                                 <div className="flex justify-between items-center text-[11px] font-bold px-1">
+                                    <span className="text-slate-800">TaxableAmt</span>
+                                    <span className="font-mono text-slate-900 font-extrabold pr-1">{Number(effectiveGstBase).toFixed(0)}</span>
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-16 text-slate-800 font-semibold text-right">SGST %</span>
+                                    <input
+                                       type="number"
+                                       step="0.01"
+                                       className="classic-erp-input w-12 text-center bg-white font-bold"
+                                       value={sgstPercent}
+                                       onChange={(e) => {
+                                          const v = e.target.value;
+                                          setSgstPercent(v);
+                                          if (Number(igstPercent) === 0) setCgstPercent(v);
+                                       }}
+                                    />
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
+                                       value={computedSgstAmt}
+                                       disabled
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-16 text-slate-800 font-semibold text-right">CGST %</span>
+                                    <input
+                                       type="number"
+                                       step="0.01"
+                                       className="classic-erp-input w-12 text-center bg-white font-bold"
+                                       value={cgstPercent}
+                                       onChange={(e) => {
+                                          const v = e.target.value;
+                                          setCgstPercent(v);
+                                          if (Number(igstPercent) === 0) setSgstPercent(v);
+                                       }}
+                                    />
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
+                                       value={computedCgstAmt}
+                                       disabled
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-16 text-slate-800 font-semibold text-right">IGST %</span>
+                                    <input
+                                       type="number"
+                                       step="0.01"
+                                       className="classic-erp-input w-12 text-center bg-white font-bold"
+                                       value={igstPercent}
+                                       onChange={(e) => {
+                                          const v = e.target.value;
+                                          setIgstPercent(v);
+                                          if (Number(v) > 0) {
+                                             setSgstPercent('0');
+                                             setCgstPercent('0');
+                                          }
+                                       }}
+                                    />
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
+                                       value={computedIgstAmt}
+                                       disabled
+                                    />
+                                 </div>
+                              </div>
+
+                              {/* Column 4: Totals Block */}
+                              <div className="col-span-3 space-y-1 pl-2">
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-700 font-semibold text-right">Gross Amt</span>
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-slate-100 font-bold"
+                                       value={computedGrossAmt.toFixed(2)}
+                                       disabled
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-700 font-semibold text-right">Round Off</span>
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-slate-100 font-bold"
+                                       value={computedRoundOff}
+                                       disabled
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-800 font-semibold text-right text-amber-900">RCM GST</span>
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right font-bold mill-rec-rcm border border-amber-400"
+                                       value={rcmGst}
+                                       onChange={(e) => setRcmGst(e.target.value)}
+                                       disabled={reverseCharge !== 'Yes'}
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1 border-t border-slate-300 pt-0.5">
+                                    <span className="w-24 text-slate-700 font-semibold text-right">Net Amount</span>
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-slate-100 font-bold text-blue-900"
+                                       value={computedNetAmt.toFixed(2)}
+                                       disabled
+                                    />
+                                 </div>
+                                 <div className="flex items-center gap-1">
+                                    <span className="w-24 text-slate-700 font-semibold text-right">Final Amount</span>
+                                    <input
+                                       type="text"
+                                       className="classic-erp-input flex-1 text-right bg-slate-100 font-bold text-red-900"
+                                       value={computedFinalAmt}
+                                       disabled
+                                    />
+                                 </div>
+                              </div>
+
+                              {/* Spanning Remark across left bottom */}
+                              <div className="col-span-6 flex items-center gap-1 pt-1 border-t border-[#a0a0a0]">
+                                 <span className="w-16 text-slate-800 font-semibold text-right">Remark</span>
                                  <input
                                     type="text"
-                                    className="classic-erp-input w-14 text-center bg-white font-mono"
-                                    value={tdsPercent}
-                                    placeholder="0.0000"
-                                    onChange={(e) => setTdsPercent(e.target.value)}
-                                 />
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                    value={tdsAmt}
-                                    onChange={(e) => setTdsAmt(e.target.value)}
-                                 />
-                                 <button
-                                    type="button"
-                                    className="px-1.5 py-0.5 border border-slate-400 bg-slate-100 active:bg-slate-300 font-bold rounded"
-                                    onClick={() => setTdsAmt('0.00')}
-                                 >
-                                    C
-                                 </button>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-800 font-semibold text-right" title="Credit / Due Days (_txt_ddays)">Due Days</span>
-                                 <input
-                                    type="number"
-                                    className="classic-erp-input w-10 text-center bg-white font-bold"
-                                    value={dueDays}
-                                    onChange={(e) => {
-                                       const d = parseInt(e.target.value, 10);
-                                       setDueDays(e.target.value);
-                                       if (!isNaN(d) && d > 0) {
-                                          const dt = new Date(receiveDate || new Date());
-                                          dt.setDate(dt.getDate() + d);
-                                          setDueDate(dt.toISOString().substring(0, 10));
-                                       }
-                                    }}
-                                    placeholder="0"
-                                 />
-                                 <input
-                                    type="date"
-                                    className="classic-erp-input flex-1 text-center bg-white text-[10px]"
-                                    value={dueDate}
-                                    onChange={(e) => setDueDate(e.target.value)}
-                                    title="Payment Due Date (_txt_ddate)"
+                                    className="classic-erp-input flex-1 bg-white"
+                                    value={remark}
+                                    onChange={(e) => setRemark(e.target.value)}
                                  />
                               </div>
+
                            </div>
 
-                           {/* Column 3: GST Details (Warm Cream Beige GroupBox) */}
-                           <div className="mill-rec-gstbox col-span-3 space-y-1">
-                              <div className="flex justify-between items-center text-[11px] font-bold px-1">
-                                 <span className="text-slate-800">TaxableAmt</span>
-                                 <span className="font-mono text-slate-900 font-extrabold pr-1">{Number(effectiveGstBase).toFixed(0)}</span>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-16 text-slate-800 font-semibold text-right">SGST %</span>
-                                 <input
-                                    type="number"
-                                    step="0.01"
-                                    className="classic-erp-input w-12 text-center bg-white font-bold"
-                                    value={sgstPercent}
-                                    onChange={(e) => {
-                                       const v = e.target.value;
-                                       setSgstPercent(v);
-                                       if (Number(igstPercent) === 0) setCgstPercent(v);
-                                    }}
-                                 />
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
-                                    value={computedSgstAmt}
-                                    disabled
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-16 text-slate-800 font-semibold text-right">CGST %</span>
-                                 <input
-                                    type="number"
-                                    step="0.01"
-                                    className="classic-erp-input w-12 text-center bg-white font-bold"
-                                    value={cgstPercent}
-                                    onChange={(e) => {
-                                       const v = e.target.value;
-                                       setCgstPercent(v);
-                                       if (Number(igstPercent) === 0) setSgstPercent(v);
-                                    }}
-                                 />
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
-                                    value={computedCgstAmt}
-                                    disabled
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-16 text-slate-800 font-semibold text-right">IGST %</span>
-                                 <input
-                                    type="number"
-                                    step="0.01"
-                                    className="classic-erp-input w-12 text-center bg-white font-bold"
-                                    value={igstPercent}
-                                    onChange={(e) => {
-                                       const v = e.target.value;
-                                       setIgstPercent(v);
-                                       if (Number(v) > 0) {
-                                          setSgstPercent('0');
-                                          setCgstPercent('0');
-                                       }
-                                    }}
-                                 />
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
-                                    value={computedIgstAmt}
-                                    disabled
-                                 />
-                              </div>
+                           {/* Status Label centered under totals */}
+                           <div className="text-blue-700 font-bold text-center text-[12px] py-0.5 tracking-wide">
+                              {mode === 'View' ? (lines[0]?.isFinal ? 'Closed' : 'Pending') : 'Pending'}
                            </div>
-
-                           {/* Column 4: Totals Block */}
-                           <div className="col-span-3 space-y-1 pl-2">
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-700 font-semibold text-right">Gross Amt</span>
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-slate-100 font-bold"
-                                    value={computedGrossAmt.toFixed(2)}
-                                    disabled
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-700 font-semibold text-right">Round Off</span>
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-slate-100 font-bold"
-                                    value={computedRoundOff}
-                                    disabled
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-800 font-semibold text-right text-amber-900">RCM GST</span>
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right font-bold mill-rec-rcm border border-amber-400"
-                                    value={rcmGst}
-                                    onChange={(e) => setRcmGst(e.target.value)}
-                                    disabled={reverseCharge !== 'Yes'}
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1 border-t border-slate-300 pt-0.5">
-                                 <span className="w-24 text-slate-700 font-semibold text-right">Net Amount</span>
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-slate-100 font-bold text-blue-900"
-                                    value={computedNetAmt.toFixed(2)}
-                                    disabled
-                                 />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                 <span className="w-24 text-slate-700 font-semibold text-right">Final Amount</span>
-                                 <input
-                                    type="text"
-                                    className="classic-erp-input flex-1 text-right bg-slate-100 font-bold text-red-900"
-                                    value={computedFinalAmt}
-                                    disabled
-                                 />
-                              </div>
-                           </div>
-
-                           {/* Spanning Remark across left bottom */}
-                           <div className="col-span-6 flex items-center gap-1 pt-1 border-t border-[#a0a0a0]">
-                              <span className="w-16 text-slate-800 font-semibold text-right">Remark</span>
-                              <input
-                                 type="text"
-                                 className="classic-erp-input flex-1 bg-white"
-                                 value={remark}
-                                 onChange={(e) => setRemark(e.target.value)}
-                              />
-                           </div>
-
-                        </div>
-
-                        {/* Status Label centered under totals */}
-                        <div className="text-blue-700 font-bold text-center text-[12px] py-0.5 tracking-wide">
-                           {mode === 'View' ? (lines[0]?.isFinal ? 'Closed' : 'Pending') : 'Pending'}
-                        </div>
 
                         </div>
 
                         {/* 5. ACTION BUTTONS FOOTER BAR (PINNED AT BOTTOM) */}
-                         <div className="mill-rec-actions shrink-0 z-10">
-                            <div className="mill-rec-action-row">
-                               <button
-                                  type="button"
-                                  onClick={handleNew}
-                                  className="mill-rec-btn mill-rec-btn-new"
-                                  title="New (Alt+N)"
-                               >
-                                  New
-                               </button>
-                               <button
-                                  type="button"
-                                  onClick={handleEditCurrent}
-                                  className={`mill-rec-btn ${mode === 'Edit' ? 'bg-amber-300 font-bold' : ''}`}
-                                  title="Edit current receipt (Alt+E / F2)"
-                               >
-                                  Edit
-                               </button>
-                               <button
-                                  type="button"
-                                  onClick={handleSubmit}
-                                  disabled={saving || !selectedJobPartyId}
-                                  data-enter-save="true"
-                                  className="mill-rec-btn"
-                               >
-                                  <SaveButtonLabel saving={saving} idle={mode === 'Edit' ? 'Update' : 'Save'} busy={mode === 'Edit' ? 'Updating…' : 'Saving…'} />
-                               </button>
-                               <button type="button" onClick={onClose} className="mill-rec-btn">Cancel</button>
-                               <button type="button" onClick={handleOpenFindModal} className="mill-rec-btn" title="Find (F3)">Find</button>
-                               <button type="button" onClick={handleOpenFindModal} className="mill-rec-btn">Sp.FInd</button>
-                               <button type="button" onClick={() => notifyWarning('Select a record to delete')} className="mill-rec-btn">Delete</button>
-                               <button type="button" onClick={onClose} className="mill-rec-btn">Exit</button>
-                               <span className="flex-1" />
-                               <button
-                                  type="button"
-                                  className="mill-rec-btn min-w-[75px]"
-                                  onClick={() => {
-                                     setLines(prev => prev.map(l => ({ ...l, isFinal: true })));
-                                     notifySuccess('Bill marked as Closed / Final');
-                                  }}
-                                  title="Close this bill"
-                               >
-                                  Close Bill
-                               </button>
-                               <span className="flex-1" />
-                               <button
-                                  type="button"
-                                  className="mill-rec-btn !text-red-600 font-bold"
-                                  onClick={() => {
-                                     if (onOpenPayment) onOpenPayment(selectedJobPartyId);
-                                     else notifyWarning('Open Transaction > Bank Payment / Cash Payment to make payment');
-                                  }}
-                               >
-                                  Payment Entry
-                               </button>
-                               <button type="button" onClick={handlePrint} className="mill-rec-btn">Print</button>
-                            </div>
-                            <div className="mill-rec-nav-row">
-                               <div className="mill-rec-status font-bold uppercase truncate" title={selectedParty?.name || 'Party'}>
-                                  {selectedParty?.name || (mode === 'View' ? (sortedReceivedJobs[0]?.workerId?.name || 'FASK SUPPLIER') : `New Entry #${serialNo}`)}
-                               </div>
-                               <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt('first')} title="First Receipt">First</button>
-                               <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt(1)} title="Next Receipt (+)">Next</button>
-                               <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt(-1)} title="Previous Receipt (-)">PriV</button>
-                               <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt('last')} title="Last Receipt">Last</button>
-                            </div>
-                         </div>
+                        <div className="mill-rec-actions shrink-0 z-10">
+                           <div className="mill-rec-action-row">
+                              <button
+                                 type="button"
+                                 onClick={handleNew}
+                                 className="mill-rec-btn mill-rec-btn-new"
+                                 title="New (Alt+N)"
+                              >
+                                 New
+                              </button>
+                              <button
+                                 type="button"
+                                 onClick={handleEditCurrent}
+                                 className={`mill-rec-btn ${mode === 'Edit' ? 'bg-amber-300 font-bold' : ''}`}
+                                 title="Edit current receipt (Alt+E / F2)"
+                              >
+                                 Edit
+                              </button>
+                              <button
+                                 type="button"
+                                 onClick={handleSubmit}
+                                 disabled={saving || !selectedJobPartyId}
+                                 data-enter-save="true"
+                                 className="mill-rec-btn"
+                              >
+                                 <SaveButtonLabel saving={saving} idle={mode === 'Edit' ? 'Update' : 'Save'} busy={mode === 'Edit' ? 'Updating…' : 'Saving…'} />
+                              </button>
+                              <button type="button" onClick={onClose} className="mill-rec-btn">Cancel</button>
+                              <button type="button" onClick={handleOpenFindModal} className="mill-rec-btn" title="Find (F3)">Find</button>
+                              <button type="button" onClick={handleOpenFindModal} className="mill-rec-btn">Sp.FInd</button>
+                              <button type="button" onClick={() => notifyWarning('Select a record to delete')} className="mill-rec-btn">Delete</button>
+                              <button type="button" onClick={onClose} className="mill-rec-btn">Exit</button>
+                              <span className="flex-1" />
+                              <button
+                                 type="button"
+                                 className="mill-rec-btn min-w-[75px]"
+                                 onClick={() => {
+                                    setLines(prev => prev.map(l => ({ ...l, isFinal: true })));
+                                    notifySuccess('Bill marked as Closed / Final');
+                                 }}
+                                 title="Close this bill"
+                              >
+                                 Close Bill
+                              </button>
+                              <span className="flex-1" />
+                              <button
+                                 type="button"
+                                 className="mill-rec-btn !text-red-600 font-bold"
+                                 onClick={() => {
+                                    if (onOpenPayment) onOpenPayment(selectedJobPartyId);
+                                    else notifyWarning('Open Transaction > Bank Payment / Cash Payment to make payment');
+                                 }}
+                              >
+                                 Payment Entry
+                              </button>
+                              <button type="button" onClick={handlePrint} className="mill-rec-btn">Print</button>
+                           </div>
+                           <div className="mill-rec-nav-row">
+                              <div className="mill-rec-status font-bold uppercase truncate" title={selectedParty?.name || 'Party'}>
+                                 {selectedParty?.name || (mode === 'View' ? (sortedReceivedJobs[0]?.workerId?.name || 'FASK SUPPLIER') : `New Entry #${serialNo}`)}
+                              </div>
+                              <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt('first')} title="First Receipt">First</button>
+                              <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt(1)} title="Next Receipt (+)">Next</button>
+                              <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt(-1)} title="Previous Receipt (-)">PriV</button>
+                              <button type="button" className="mill-rec-btn" onClick={() => navigateReceipt('last')} title="Last Receipt">Last</button>
+                           </div>
+                        </div>
 
-                      </div>
-                   ) : (
-                      // View Mill Rec list tab
-                      <div className="flex-1 flex flex-col overflow-hidden bg-white border border-[#808080]">
-                         <div className="bg-amber-50 text-amber-900 px-3 py-1.5 text-[11px] font-semibold border-b border-amber-200 flex justify-between items-center shrink-0">
-                            <span>💡 <strong>Click any row below</strong> to open and edit this receipt in the form.</span>
-                            <span className="text-[10px] text-slate-500 font-mono">Total Receipts: {receivedJobs.length}</span>
-                         </div>
-                         <div className="classic-erp-table-container flex-1">
-                            <table className="classic-erp-table">
-                               <thead>
-                                  <tr>
-                                     <th className="w-24">Date</th>
-                                     <th className="w-32">Job Card No</th>
-                                     <th className="w-28">Bill/Gp No</th>
-                                     <th>Mill Partner</th>
-                                     <th className="w-28">Process</th>
-                                     <th className="w-28 text-right">Issued Qty</th>
-                                     <th className="w-28 text-right">Received Qty</th>
-                                     <th className="w-28 text-right">Wastage Qty</th>
-                                     <th className="w-24 text-center">Status</th>
-                                     <th className="w-16 text-center">Action</th>
-                                  </tr>
-                               </thead>
-                               <tbody>
-                                  {receivedJobs.map((job) => (
-                                     <tr 
-                                        key={job._id}
-                                        onClick={() => handleLoadReceivedJob(job)}
-                                        className="cursor-pointer hover:bg-amber-100/70 hover:text-blue-950 transition-colors select-none group"
-                                        title="Click to open and edit this receipt in form"
-                                     >
-                                        <td className="font-mono">{job.receiveDate ? new Date(job.receiveDate).toLocaleDateString() : 'N/A'}</td>
-                                        <td className="font-bold text-blue-900 group-hover:underline">{job.jobCardNo}</td>
-                                        <td className="font-mono text-slate-700 font-semibold">{job.billGpNo || '—'}</td>
-                                        <td className="font-bold uppercase">{job.workerId?.name || 'N/A'}</td>
-                                        <td className="uppercase font-mono text-slate-700">{job.processType}</td>
-                                        <td className="text-right font-mono">{job.issueQty} Mts</td>
-                                        <td className="text-right font-mono font-bold text-green-800">{job.receivedQty} Mts</td>
-                                        <td className="text-right font-mono font-bold text-red-800">{job.wastage} Mts</td>
-                                        <td className="text-center font-bold">
-                                           <span className="px-1 bg-black text-white text-[9px] uppercase">
-                                              {job.status}
-                                           </span>
-                                        </td>
-                                        <td className="text-center">
-                                           <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                 e.stopPropagation();
-                                                 handleLoadReceivedJob(job);
-                                              }}
-                                              className="px-2 py-0.5 text-[10px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded shadow-xs"
-                                           >
-                                              Edit
-                                           </button>
-                                        </td>
-                                     </tr>
-                                  ))}
-                                  {receivedJobs.length === 0 && (
-                                     <tr>
-                                        <td colSpan="10" className="py-8 text-center text-slate-400 font-bold uppercase">
-                                           No Received Receipts Found
-                                        </td>
-                                     </tr>
-                                  )}
-                               </tbody>
-                            </table>
-                         </div>
-                      </div>
-                   )}
-                </div>
+                     </div>
+                  ) : (
+                     // View Mill Rec list tab
+                     <div className="flex-1 flex flex-col overflow-hidden bg-white border border-[#808080]">
+                        <div className="bg-amber-50 text-amber-900 px-3 py-1.5 text-[11px] font-semibold border-b border-amber-200 flex justify-between items-center shrink-0">
+                           <span>💡 <strong>Click any row below</strong> to open and edit this receipt in the form.</span>
+                           <span className="text-[10px] text-slate-500 font-mono">Total Receipts: {receivedJobs.length}</span>
+                        </div>
+                        <div className="classic-erp-table-container flex-1">
+                           <table className="classic-erp-table">
+                              <thead>
+                                 <tr>
+                                    <th className="w-24">Date</th>
+                                    <th className="w-32">Job Card No</th>
+                                    <th className="w-28">Bill/Gp No</th>
+                                    <th>Mill Partner</th>
+                                    <th className="w-28">Process</th>
+                                    <th className="w-28 text-right">Issued Qty</th>
+                                    <th className="w-28 text-right">Received Qty</th>
+                                    <th className="w-28 text-right">Wastage Qty</th>
+                                    <th className="w-24 text-center">Status</th>
+                                    <th className="w-16 text-center">Action</th>
+                                 </tr>
+                              </thead>
+                              <tbody>
+                                 {receivedJobs.map((job) => (
+                                    <tr
+                                       key={job._id}
+                                       onClick={() => handleLoadReceivedJob(job)}
+                                       className="cursor-pointer hover:bg-amber-100/70 hover:text-blue-950 transition-colors select-none group"
+                                       title="Click to open and edit this receipt in form"
+                                    >
+                                       <td className="font-mono">{job.receiveDate ? new Date(job.receiveDate).toLocaleDateString() : 'N/A'}</td>
+                                       <td className="font-bold text-blue-900 group-hover:underline">{job.jobCardNo}</td>
+                                       <td className="font-mono text-slate-700 font-semibold">{job.billGpNo || '—'}</td>
+                                       <td className="font-bold uppercase">{job.workerId?.name || 'N/A'}</td>
+                                       <td className="uppercase font-mono text-slate-700">{job.processType}</td>
+                                       <td className="text-right font-mono">{job.issueQty} Mts</td>
+                                       <td className="text-right font-mono font-bold text-green-800">{job.receivedQty} Mts</td>
+                                       <td className="text-right font-mono font-bold text-red-800">{job.wastage} Mts</td>
+                                       <td className="text-center font-bold">
+                                          <span className="px-1 bg-black text-white text-[9px] uppercase">
+                                             {job.status}
+                                          </span>
+                                       </td>
+                                       <td className="text-center">
+                                          <button
+                                             type="button"
+                                             onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleLoadReceivedJob(job);
+                                             }}
+                                             className="px-2 py-0.5 text-[10px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded shadow-xs"
+                                          >
+                                             Edit
+                                          </button>
+                                       </td>
+                                    </tr>
+                                 ))}
+                                 {receivedJobs.length === 0 && (
+                                    <tr>
+                                       <td colSpan="10" className="py-8 text-center text-slate-400 font-bold uppercase">
+                                          No Received Receipts Found
+                                       </td>
+                                    </tr>
+                                 )}
+                              </tbody>
+                           </table>
+                        </div>
+                     </div>
+                  )}
+               </div>
 
-                {/* Classic ERP Lot Lookup Dialog Sub-Window */}
-                {showLotDropdown && selectedJobPartyId && createPortal(
+               {/* Classic ERP Lot Lookup Dialog Sub-Window */}
+               {showLotDropdown && selectedJobPartyId && createPortal(
                   <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40">
                      <div
                         ref={dropdownRef}
@@ -2453,124 +2461,123 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                )}
 
                {/* Quick Mill Receive Number Find Modal with + / - and Enter -> Edit */}
-                {showFindDialog && (
-                   <ErpTopLayer>
-                   <div
-                      className="fixed inset-0 bg-black/60 z-[10070] flex items-center justify-center p-4"
-                      onClick={() => setShowFindDialog(false)}
-                   >
-                      <div
-                         className="bg-white rounded-lg shadow-2xl border-2 border-slate-700 w-full max-w-md overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-100"
-                         onClick={(e) => e.stopPropagation()}
-                         style={{ maxHeight: '82vh' }}
-                      >
-                         {/* Header */}
-                         <div className="bg-[#1a3353] text-white px-4 py-2.5 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                               <span className="bg-amber-400 text-slate-900 font-black px-1.5 py-0.5 rounded text-[11px]">FIND RECEIPT</span>
-                               <h3 className="font-bold text-xs uppercase tracking-wider">Quick Receive Selector</h3>
-                            </div>
-                            <span className="text-[10px] text-slate-300">
-                               <kbd className="bg-slate-700 px-1 py-0.5 rounded font-mono font-bold">+</kbd> / <kbd className="bg-slate-700 px-1 py-0.5 rounded font-mono font-bold">-</kbd> change · <kbd className="bg-slate-700 px-1 py-0.5 rounded font-mono font-bold">Enter</kbd> Edit
-                            </span>
-                         </div>
+               {showFindDialog && (
+                  <ErpTopLayer>
+                     <div
+                        className="fixed inset-0 bg-black/60 z-[10070] flex items-center justify-center p-4"
+                        onClick={() => setShowFindDialog(false)}
+                     >
+                        <div
+                           className="bg-white rounded-lg shadow-2xl border-2 border-slate-700 w-full max-w-md overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-100"
+                           onClick={(e) => e.stopPropagation()}
+                           style={{ maxHeight: '82vh' }}
+                        >
+                           {/* Header */}
+                           <div className="bg-[#1a3353] text-white px-4 py-2.5 flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                 <span className="bg-amber-400 text-slate-900 font-black px-1.5 py-0.5 rounded text-[11px]">FIND RECEIPT</span>
+                                 <h3 className="font-bold text-xs uppercase tracking-wider">Quick Receive Selector</h3>
+                              </div>
+                              <span className="text-[10px] text-slate-300">
+                                 <kbd className="bg-slate-700 px-1 py-0.5 rounded font-mono font-bold">+</kbd> / <kbd className="bg-slate-700 px-1 py-0.5 rounded font-mono font-bold">-</kbd> change · <kbd className="bg-slate-700 px-1 py-0.5 rounded font-mono font-bold">Enter</kbd> Edit
+                              </span>
+                           </div>
 
-                         {/* Search / Quick Number Input */}
-                         <div className="p-3 bg-slate-100 border-b border-slate-300 flex items-center gap-2">
-                            <span className="text-xs font-bold text-slate-700 shrink-0">Bill/GP No:</span>
-                            <input
-                               ref={findInputRef}
-                               type="text"
-                               autoFocus
-                               value={findSearchText}
-                               onChange={(e) => {
-                                  setFindSearchText(e.target.value);
-                                  setFindActiveIdx(0);
-                               }}
-                               onKeyDown={handleFindKeyDown}
-                               placeholder="Type number (1, 2, 3...) or press + / - to change..."
-                               className="flex-1 px-3 py-1.5 border-2 border-blue-600 rounded text-sm font-bold bg-[#fffde6] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-400 font-mono shadow-inner"
-                            />
-                            <span className="text-[11px] font-bold text-slate-600 shrink-0">{filteredReceivedJobs.length} Records</span>
-                         </div>
+                           {/* Search / Quick Number Input */}
+                           <div className="p-3 bg-slate-100 border-b border-slate-300 flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-700 shrink-0">Bill/GP No:</span>
+                              <input
+                                 ref={findInputRef}
+                                 type="text"
+                                 autoFocus
+                                 value={findSearchText}
+                                 onChange={(e) => {
+                                    setFindSearchText(e.target.value);
+                                    setFindActiveIdx(0);
+                                 }}
+                                 onKeyDown={handleFindKeyDown}
+                                 placeholder="Type number (1, 2, 3...) or press + / - to change..."
+                                 className="flex-1 px-3 py-1.5 border-2 border-blue-600 rounded text-sm font-bold bg-[#fffde6] text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-400 font-mono shadow-inner"
+                              />
+                              <span className="text-[11px] font-bold text-slate-600 shrink-0">{filteredReceivedJobs.length} Records</span>
+                           </div>
 
-                         {/* Numbers List */}
-                         <div className="overflow-y-auto p-2 flex-1 space-y-1 max-h-72 bg-slate-50">
-                            {filteredReceivedJobs.length === 0 ? (
-                               <div className="text-center py-10 text-xs text-slate-500 font-medium">
-                                  No receipts found matching &quot;{findSearchText}&quot;
-                                </div>
-                            ) : (
-                               filteredReceivedJobs.map((j, idx) => {
-                                  const isSelected = idx === findActiveIdx;
-                                  const cleanNo = String(j.billGpNo || j.jobCardNo || idx + 1);
-                                  return (
-                                     <div
-                                        key={j._id || j.id || idx}
-                                        onClick={() => handleLoadReceivedJob(j)}
-                                        className={`px-3 py-2 rounded flex items-center justify-between cursor-pointer text-xs transition-all ${
-                                           isSelected
-                                              ? 'bg-blue-600 text-white font-bold shadow-md ring-2 ring-blue-300'
-                                              : 'hover:bg-slate-200 text-slate-800 bg-white border border-slate-200'
-                                        }`}
-                                     >
-                                        <div className="flex items-center gap-3">
-                                           <span className={`text-sm font-black font-mono px-2 py-0.5 rounded ${isSelected ? 'bg-amber-400 text-slate-900 shadow-sm' : 'bg-slate-200 text-slate-900'}`}>
-                                              #{cleanNo}
-                                           </span>
-                                           <div>
-                                              <div className={`font-bold ${isSelected ? 'text-white' : 'text-slate-900'}`}>
-                                                 {j.workerId?.name || 'Mill / Job Worker'}
-                                              </div>
-                                              <div className={`text-[10px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
-                                                 {j.receiveDate ? new Date(j.receiveDate).toLocaleDateString('en-IN') : '—'} · {j.lotId?.itemName || 'Item'} · {Number(j.receivedQty || 0).toFixed(2)} mts
-                                              </div>
-                                           </div>
-                                        </div>
-                                        <div className="text-right font-mono font-bold">
-                                           <div>{Number(j.fPcs || j.issuePcs || 0)} pcs</div>
-                                           {isSelected && (
-                                              <span className="text-[9px] bg-white/25 px-1.5 py-0.5 rounded text-white font-semibold uppercase tracking-wider">
-                                                 ↵ Enter → Edit
-                                              </span>
-                                           )}
-                                        </div>
-                                     </div>
-                                  );
-                               })
-                            )}
-                         </div>
+                           {/* Numbers List */}
+                           <div className="overflow-y-auto p-2 flex-1 space-y-1 max-h-72 bg-slate-50">
+                              {filteredReceivedJobs.length === 0 ? (
+                                 <div className="text-center py-10 text-xs text-slate-500 font-medium">
+                                    No receipts found matching &quot;{findSearchText}&quot;
+                                 </div>
+                              ) : (
+                                 filteredReceivedJobs.map((j, idx) => {
+                                    const isSelected = idx === findActiveIdx;
+                                    const cleanNo = String(j.billGpNo || j.jobCardNo || idx + 1);
+                                    return (
+                                       <div
+                                          key={j._id || j.id || idx}
+                                          onClick={() => handleLoadReceivedJob(j)}
+                                          className={`px-3 py-2 rounded flex items-center justify-between cursor-pointer text-xs transition-all ${isSelected
+                                             ? 'bg-blue-600 text-white font-bold shadow-md ring-2 ring-blue-300'
+                                             : 'hover:bg-slate-200 text-slate-800 bg-white border border-slate-200'
+                                             }`}
+                                       >
+                                          <div className="flex items-center gap-3">
+                                             <span className={`text-sm font-black font-mono px-2 py-0.5 rounded ${isSelected ? 'bg-amber-400 text-slate-900 shadow-sm' : 'bg-slate-200 text-slate-900'}`}>
+                                                #{cleanNo}
+                                             </span>
+                                             <div>
+                                                <div className={`font-bold ${isSelected ? 'text-white' : 'text-slate-900'}`}>
+                                                   {j.workerId?.name || 'Mill / Job Worker'}
+                                                </div>
+                                                <div className={`text-[10px] ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                                                   {j.receiveDate ? new Date(j.receiveDate).toLocaleDateString('en-IN') : '—'} · {j.lotId?.itemName || 'Item'} · {Number(j.receivedQty || 0).toFixed(2)} mts
+                                                </div>
+                                             </div>
+                                          </div>
+                                          <div className="text-right font-mono font-bold">
+                                             <div>{Number(j.fPcs || j.issuePcs || 0)} pcs</div>
+                                             {isSelected && (
+                                                <span className="text-[9px] bg-white/25 px-1.5 py-0.5 rounded text-white font-semibold uppercase tracking-wider">
+                                                   ↵ Enter → Edit
+                                                </span>
+                                             )}
+                                          </div>
+                                       </div>
+                                    );
+                                 })
+                              )}
+                           </div>
 
-                         {/* Footer Navigation Bar */}
-                         <div className="bg-slate-200 px-3 py-2 border-t border-slate-300 flex items-center justify-between text-[11px] text-slate-700">
-                            <span className="flex items-center gap-1 font-medium">
-                               <kbd className="bg-white border px-1 rounded font-bold font-mono">+</kbd> Next · <kbd className="bg-white border px-1 rounded font-bold font-mono">-</kbd> Prev · <kbd className="bg-white border px-1 rounded font-bold font-mono">↑↓</kbd> Select
-                            </span>
-                            <div className="flex gap-2">
-                               <button
-                                  type="button"
-                                  onClick={() => setShowFindDialog(false)}
-                                  className="px-3 py-1 bg-white border border-slate-400 rounded text-xs hover:bg-slate-100 font-semibold"
-                               >
-                                  Cancel (Esc)
-                               </button>
-                               <button
-                                  type="button"
-                                  onClick={() => {
-                                     const job = filteredReceivedJobs[findActiveIdx];
-                                     if (job) handleLoadReceivedJob(job);
-                                  }}
-                                  disabled={!filteredReceivedJobs.length}
-                                  className="px-3 py-1 bg-blue-600 text-white font-bold rounded text-xs hover:bg-blue-700 shadow-sm"
-                               >
-                                  Open in Edit (Enter)
-                               </button>
-                            </div>
-                         </div>
-                      </div>
-                   </div>
-                   </ErpTopLayer>
-                )}
+                           {/* Footer Navigation Bar */}
+                           <div className="bg-slate-200 px-3 py-2 border-t border-slate-300 flex items-center justify-between text-[11px] text-slate-700">
+                              <span className="flex items-center gap-1 font-medium">
+                                 <kbd className="bg-white border px-1 rounded font-bold font-mono">+</kbd> Next · <kbd className="bg-white border px-1 rounded font-bold font-mono">-</kbd> Prev · <kbd className="bg-white border px-1 rounded font-bold font-mono">↑↓</kbd> Select
+                              </span>
+                              <div className="flex gap-2">
+                                 <button
+                                    type="button"
+                                    onClick={() => setShowFindDialog(false)}
+                                    className="px-3 py-1 bg-white border border-slate-400 rounded text-xs hover:bg-slate-100 font-semibold"
+                                 >
+                                    Cancel (Esc)
+                                 </button>
+                                 <button
+                                    type="button"
+                                    onClick={() => {
+                                       const job = filteredReceivedJobs[findActiveIdx];
+                                       if (job) handleLoadReceivedJob(job);
+                                    }}
+                                    disabled={!filteredReceivedJobs.length}
+                                    className="px-3 py-1 bg-blue-600 text-white font-bold rounded text-xs hover:bg-blue-700 shadow-sm"
+                                 >
+                                    Open in Edit (Enter)
+                                 </button>
+                              </div>
+                           </div>
+                        </div>
+                     </div>
+                  </ErpTopLayer>
+               )}
 
                {printOpen && (
                   <JobWorkPrint variant="millReceive" data={printData} onClose={() => setPrintOpen(false)} />

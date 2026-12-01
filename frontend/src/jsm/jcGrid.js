@@ -4,7 +4,8 @@
  * group headers, group totals, detail rows and GRAND TOTAL, with JSM's colors and number/date formats.
  */
 
-export const MAX_COLUMNS = 16;
+// JSM's grid shows up to 17 columns (2B Matching: Gst.No … Jsm.Cgst, PuType); every other layout has 16 or fewer.
+export const MAX_COLUMNS = 17;
 const AVERAGED = new Set(['RATE', 'SHTG']);
 
 /** Columns of `layoutName` shown in `variant`, in JSM order (max 16). */

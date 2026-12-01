@@ -25,7 +25,7 @@ function sideGroups(groups, want) {
   return groups.filter((g) => g.balanceType === want && g.lines.length > 0);
 }
 
-function buildLines(groups, want, ticked = null, condensed = false) {
+function buildLines(groups, want, ticked = null, condensed = false, withStation = false) {
   const lines = [];
   let total = 0;
   for (const g of groups) {
@@ -36,7 +36,8 @@ function buildLines(groups, want, ticked = null, condensed = false) {
     for (const l of matchingLines) {
       // signed on the group's own side: a debit ledger inside a credit group is shown as a minus, not dropped
       const v = round2(want === 'Cr' ? l.credit - l.debit : l.debit - l.credit);
-      detailLines.push({ type: 'detail', label: l.name, value: v, ledgerId: l.ledgerId, group: g.name });
+      const label = withStation && l.station ? `${l.name} ( ${l.station} ) ` : l.name;
+      detailLines.push({ type: 'detail', label, value: v, ledgerId: l.ledgerId, group: g.name });
       groupTotal += v;
     }
     const gt = round2(groupTotal);
@@ -50,19 +51,121 @@ function buildLines(groups, want, ticked = null, condensed = false) {
   return { lines, total: round2(total) };
 }
 
-function requireGroupWiseDouble(p) {
-  const orderBy = p.orderBy || 'group';
-  const format = p.format || 'double';
-  if (orderBy !== 'group' || format !== 'double') {
-    const err = new Error('This Balance Sheet layout is not captured yet — only Group Wise / Double is');
-    err.status = 400;
-    throw err;
+/*
+ * The other layouts, as JSM's own btn_ok_Click and its three report classes build them (read from
+ * Jsm_Winsoft.exe, 01/12/2026):
+ *  - order: 1-Group Wise = GRAC_HEAD, AC_NAME · 3-Schedule Wise = GRCHR_CODE (a text code, so "1",
+ *    "10", "12" … "2" … "99"), GRAC_HEAD, AC_NAME · 2-Alphabet = AC_NAME only, no group headings.
+ *  - Single (A_Class_BalanceSheet_SingleSideReport): one table ACCOUNT NAME | LIABILITIES | ASSETS; a
+ *    credit balance goes under Liabilities, a debit one under Assets; a group total after each group
+ *    (not for Alphabet); then Grand Total and "Diff Amt" (the P&L result) on the short side.
+ *  - Double: Liabilities | Assets. NET PROFIT / NET LOSS and the TOTAL lines only with
+ *    "With Net Profit Show" (T_WithProfit_YesNo = Y). "Only Summary" = group totals only.
+ *  - "With Station" adds " ( station )" after the name; "Provisional" changes the title.
+ */
+// MST_ACG_MAST.GRCHR_CODE per JSM head (JSM's own group master); a head without one sorts as "99".
+const SCHEDULE_CODE = {
+  'CAPITAL ACCOUNT': '1',
+  'SECURED LOANS': '2',
+  'UNSECURED LOAN': '3',
+  'SUNDRY CREDITORS': '4',
+  'CREDITORS FOR BROKERAGE': '5',
+  'CREDITORS FOR PROCESS': '7',
+  'CREDITORS FOR JOBWORK': '8',
+  'CREDITORS FOR SALARY': '10',
+  PROVISIONS: '12',
+  'CURRENT ASSETS': '13',
+  INVESTMENTS: '14',
+  'LOAN & ADVANCE (ASSETS)': '15',
+  'SUNDRY DEBTORS': '16',
+};
+const scheduleOf = (head) => SCHEDULE_CODE[String(head || '').toUpperCase()] || '99';
+const yes = (v) => v === true || v === 'true' || v === 'Y' || v === 1 || v === '1';
+
+function orderGroups(groups, orderBy) {
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  if (orderBy === 'schedule') {
+    // text order, as SQL Server sorts the varchar code
+    return [...groups].sort((a, b) => (scheduleOf(a.name) < scheduleOf(b.name) ? -1 : scheduleOf(a.name) > scheduleOf(b.name) ? 1 : byName(a, b)));
   }
+  return [...groups].sort(byName);
+}
+
+const nameWithStation = (l, withStation) => (withStation && l.station ? `${l.name} ( ${l.station} ) ` : l.name);
+
+/** Alphabet (Double): every account on the side of its own balance, A–Z, no group headings. */
+function alphabetSide(groups, want, ticked, withStation) {
+  const rows = [];
+  for (const g of groups) {
+    for (const l of g.lines) {
+      if (ticked && !ticked.has(l.name)) continue;
+      const bal = round2((l.debit || 0) - (l.credit || 0));
+      if (bal === 0) continue;
+      if ((want === 'Dr') !== (bal > 0)) continue;
+      rows.push({ type: 'detail', label: nameWithStation(l, withStation), value: round2(Math.abs(bal)), ledgerId: l.ledgerId, group: '', sortName: l.name });
+    }
+  }
+  rows.sort((a, b) => a.sortName.localeCompare(b.sortName));
+  const total = round2(rows.reduce((s, r) => s + r.value, 0));
+  return { lines: rows.map(({ sortName, ...r }) => r), total };
+}
+
+/** JSM's single-side Balance Sheet: ACCOUNT NAME | LIABILITIES | ASSETS. */
+function singleSide(groups, { orderBy, ticked, withStation }) {
+  const lines = [];
+  let liabTotal = 0;
+  let assetTotal = 0;
+  const accountRow = (l) => {
+    const bal = round2((l.debit || 0) - (l.credit || 0));
+    return { type: 'detail', label: nameWithStation(l, withStation), liab: bal < 0 ? round2(-bal) : 0, asset: bal > 0 ? bal : 0, ledgerId: l.ledgerId, sortName: l.name };
+  };
+  if (orderBy === 'alphabet') {
+    const rows = [];
+    for (const g of groups) for (const l of g.lines) if (!ticked || ticked.has(l.name)) rows.push(accountRow(l));
+    rows.sort((a, b) => a.sortName.localeCompare(b.sortName));
+    for (const r of rows) {
+      if (!r.liab && !r.asset) continue;
+      liabTotal += r.liab; assetTotal += r.asset;
+      const { sortName, ...row } = r;
+      lines.push(row);
+    }
+  } else {
+    for (const g of orderGroups(groups, orderBy)) {
+      const rows = g.lines.filter((l) => !ticked || ticked.has(l.name)).map(accountRow).filter((r) => r.liab || r.asset)
+        .sort((a, b) => a.sortName.localeCompare(b.sortName));
+      if (!rows.length) continue;
+      lines.push({ type: 'header', label: g.name, group: g.name });
+      let gl = 0; let ga = 0;
+      for (const r of rows) {
+        gl += r.liab; ga += r.asset;
+        const { sortName, ...row } = r;
+        lines.push({ ...row, group: g.name });
+      }
+      lines.push({ type: 'total', label: '', liab: round2(gl), asset: round2(ga), group: g.name });
+      liabTotal += gl; assetTotal += ga;
+    }
+  }
+  liabTotal = round2(liabTotal);
+  assetTotal = round2(assetTotal);
+  lines.push({ type: 'grand', label: 'Grand Total ', liab: liabTotal, asset: assetTotal });
+  if (liabTotal !== assetTotal) {
+    const diff = round2(Math.abs(liabTotal - assetTotal));
+    // the difference sits on the shorter side, as JSM prints it
+    lines.push({ type: 'grand', label: 'Diff Amt ', liab: liabTotal < assetTotal ? diff : 0, asset: liabTotal < assetTotal ? 0 : diff });
+  }
+  return { columns: ['ACCOUNT NAME', 'LIABILITIES', 'ASSETS'], lines };
 }
 
 async function run(companyId, p = {}) {
-  requireGroupWiseDouble(p);
+  const orderBy = ['alphabet', 'schedule'].includes(p.orderBy) ? p.orderBy : 'group';
+  const format = p.format === 'single' ? 'single' : 'double';
+  // the form leaves "With Net Profit Show" ticked unless the operator clears it (absent = shown, as before)
+  const withProfit = p.withProfit === undefined ? true : yes(p.withProfit);
+  const withStation = yes(p.withStation);
   const asOn = p.to || p.from;
+  const asOnText = p.toText || p.to || p.fromText || p.from || '';
+  const title = yes(p.provisional) ? 'Provisional Balance Sheet' : 'Balance Sheet';
+  const period = `${yes(p.provisional) ? 'PROVISIONAL  BALANCE SHEET AS ON DATE' : 'As On'} : ${asOnText}`;
 
   const [tb, pl] = await Promise.all([
     financialReportsService.groupedTrialBalance(companyId, { asOn }),
@@ -79,9 +182,26 @@ async function run(companyId, p = {}) {
       const net = round2(lines.reduce((s, l) => s + (l.debit || 0) - (l.credit || 0), 0));
       return { ...g, lines, balanceType: net >= 0 ? 'Dr' : 'Cr' };
     });
-  const isCondensed = p.condensed === true || p.condensed === 'true' || p.detail === false || p.summary === true;
-  const liab = buildLines(sideGroups(tb.groups, 'Cr'), 'Cr', ticked, isCondensed);
-  const asset = buildLines(sideGroups(tb.groups, 'Dr'), 'Dr', ticked, isCondensed);
+  const isCondensed = yes(p.condensed) || p.detail === false || yes(p.summary);
+
+  if (format === 'single' && !isCondensed) {
+    return { single: singleSide(tb.groups, { orderBy, ticked, withStation }), title, period };
+  }
+
+  let liab;
+  let asset;
+  if (orderBy === 'alphabet' && !isCondensed) {
+    liab = alphabetSide(tb.groups, 'Cr', ticked, withStation);
+    asset = alphabetSide(tb.groups, 'Dr', ticked, withStation);
+  } else {
+    // Group Wise as confirmed against the owner's print; Schedule Wise = the same groups in JSM's schedule order
+    const ordered = orderGroups(tb.groups, orderBy === 'schedule' ? 'schedule' : 'group');
+    liab = buildLines(sideGroups(ordered, 'Cr'), 'Cr', ticked, isCondensed, withStation);
+    asset = buildLines(sideGroups(ordered, 'Dr'), 'Dr', ticked, isCondensed, withStation);
+  }
+  if (!withProfit) {
+    return { left: { title: 'LIABILITIES', lines: liab.lines }, right: { title: 'ASSETS', lines: asset.lines }, title, period };
+  }
   const netProfit = pl.netProfit;
   const netProfitSide = netProfit >= 0 ? 'left' : 'right';
   const netProfitLabel = netProfit >= 0 ? 'NET PROFIT' : 'NET LOSS';
@@ -99,8 +219,8 @@ async function run(companyId, p = {}) {
   return {
     left: { title: 'LIABILITIES', lines: left },
     right: { title: 'ASSETS', lines: right },
-    title: 'Balance Sheet',
-    period: `As On : ${p.toText || p.to || p.fromText || p.from || ''}`,
+    title,
+    period,
   };
 }
 

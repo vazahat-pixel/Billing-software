@@ -26,9 +26,10 @@ class PartyService {
     let type = partyData.type || 'Customer';
     if (partyData.group) {
       const g = partyData.group.toUpperCase();
-      if (g.includes('CREDITOR')) type = 'Supplier';
+      // 'CREDITORS FOR BROKERAGE' is the broker head: BROKER is checked before CREDITOR (as the JSM import does)
+      if (g.includes('BROKER')) type = 'Broker';
+      else if (g.includes('CREDITOR')) type = 'Supplier';
       else if (g.includes('DEBTOR')) type = 'Customer';
-      else if (g.includes('BROKER')) type = 'Broker';
       else if (g.includes('JOB') || g.includes('WORKER')) type = 'Job Worker';
       else if (g.includes('TRANSPORT')) type = 'Transport';
       else if (g.includes('EMPLOYEE')) type = 'Employee';
@@ -235,8 +236,8 @@ class PartyService {
     if (patch.station && !patch.city) patch.city = patch.station;
     if (patch.group && !patch.type) {
       const g = String(patch.group).toUpperCase();
-      if (g.includes('CREDITOR')) patch.type = 'Supplier';
-      else if (g.includes('BROKER')) patch.type = 'Broker';
+      if (g.includes('BROKER')) patch.type = 'Broker';
+      else if (g.includes('CREDITOR')) patch.type = 'Supplier';
       else if (g.includes('JOB') || g.includes('WORKER')) patch.type = 'Job Worker';
       else if (g.includes('TRANSPORT')) patch.type = 'Transport';
       else patch.type = 'Customer';

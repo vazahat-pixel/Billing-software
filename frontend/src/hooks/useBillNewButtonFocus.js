@@ -43,6 +43,9 @@ export function useBillNewButtonFocus(enabled = true) {
       [180, 500, 1000, 1800, 3000].forEach((ms) => setTimeout(() => {
         if (!win.isConnected || lastUserAction > started) return;
         if (win.getAttribute('data-erp-mode') !== mode) return;
+        // a window opened from another form to make one record there (e.g. a new Broker typed in the
+        // Account master) keeps the cursor in its boxes; Enter walks them and saves
+        if (win.getAttribute('data-erp-keep-focus') === 'true' && !/^view$/i.test(mode)) return;
         if (!isTopWindow(win)) return;
         const btn = findNewButton(win);
         if (btn && document.activeElement !== btn) btn.focus();

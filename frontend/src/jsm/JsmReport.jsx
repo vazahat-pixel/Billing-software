@@ -123,7 +123,7 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
     const isShown = (c) => {
       const o = formOverrides[c.name];
       if (o && o.visible !== undefined) return o.visible;
-      if (c.runtime?.visible !== undefined) return c.runtime.visible;
+      if (c.runtime?.visible != null) return c.runtime.visible; // null = not captured
       return c.visible !== false;
     };
     const drawn = (c) => {

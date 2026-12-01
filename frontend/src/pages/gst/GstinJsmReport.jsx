@@ -3,6 +3,7 @@ import Modal from '../../components/ui/Modal';
 import { gstinReportApi } from '../../api/gstinReport.api';
 import { notifyError } from '../../utils/notify';
 import useStore from '../../store/useStore';
+import { MonthSelect } from '../../jsm/JsmMonthPicker';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const fyStart = (d) => new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1);
@@ -72,6 +73,7 @@ const GstinJsmReport = ({ isOpen, onClose, kind = 'gstinPurchase', onOpenRow }) 
       {!registers ? (
         <div className="p-3 bg-[var(--bg-base)] flex flex-col gap-3 text-[12px]">
           <div className="flex items-center gap-2">
+            <MonthSelect className="erp-input h-7" aria-label="Month" from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} />
             <span className="font-semibold">From</span>
             <input type="date" className="erp-input h-7" value={from} onChange={(e) => setFrom(e.target.value)} />
             <span className="font-semibold">To</span>

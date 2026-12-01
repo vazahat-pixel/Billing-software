@@ -1507,7 +1507,7 @@ const PurchaseModal = ({
   const brokerOptions = useMemo(
     () => {
       const list = parties
-        .filter((p) => p.type === 'Broker')
+        .filter((p) => p.type === 'Broker' || /BROKER/i.test(String(p.group || '')))
         .map((p) => ({ value: p._id || p.id, label: p.name }));
       return [
         { value: '', label: '- None (Direct) -' },

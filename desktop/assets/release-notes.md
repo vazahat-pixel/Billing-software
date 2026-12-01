@@ -1,3 +1,13 @@
+- v1.0.22:
+  - Keyboard first in every report form: the cursor starts in the first box; Enter on a dropdown (e.g. Month "None") opens its list, picking an item and Enter moves on; after the last box Enter lands on Screen / Ok / LoadData and runs the report. Checked on all 222 report forms.
+  - GSTR-3B Monthly Return now prints exactly as JSM: sales book-wise, unregistered state-wise, sales return / credit note / debit note (registered and unregistered), other income, RCM, purchase book-wise (MILL, PURCHASE ACCOUNT, WORK), purchase debit / credit note, net and balance. The report opens in its own window; the form is the small JSM window.
+  - 2B Matching: the report shows JSM's columns (Gst.No, Status, R.ConDt, Jsm/2A bill no, dates, amounts, PuType), "Party - NAME" groups with Party-TOTAL and GRAND TOTAL, only purchase-side debit / credit notes; "With PreviousData" / "With PreviousYear" work. The desk 2B MATCHING and R-1 ERRORCHEK icons open the JSM report windows.
+  - Balance Sheet: Alphabet and Schedule Wise orders, Single side (Account Name | Liabilities | Assets with Diff Amt), Only Summary, With Station, Provisional and With Net Profit Show all work.
+  - Search everywhere: 9 Debt O/s party list has a search box (or just type on the list); Balance Sheet / P&L result windows can be searched by typing.
+  - Account Master: a new broker typed there opens the broker form with the cursor in its boxes (not on New); Enter walks it, saving brings you back to the account with the broker selected. New brokers are saved as Broker (were saved as Supplier and did not show in broker lists).
+  - JSM import keeps each bill's JSM type (registered / unregistered) for GSTR-3B.
+  - Mill Issue lists only Mill / Process challans (not Job Work).
+  - Bank / Cash Receipt and Payment: the Amount must be entered before saving (it is no longer taken from the adjusted bills).
 - v1.0.21:
   - Source Document Drilldown: clicking or pressing Enter on any transaction row in Zoom Ledger or Reports directly opens the exact source bill/voucher (Sale Invoice, Purchase Bill, Receipt/Payment, Mill Receive, Job Receive).
   - Search by Bill/Invoice No in Sales & Purchases: resolving documents from ledgers or reports seamlessly finds bills by invoice number, bill number, or supplier invoice number even across historical/imported records.
