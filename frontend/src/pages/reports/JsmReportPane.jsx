@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Modal from '../../components/ui/Modal';
+import { MonthSelect, monthOptions } from '../../jsm/JsmMonthPicker';
 import ErpWindowedModal from '../../components/erp/ErpWindowedModal';
 import { downloadCsv } from '../../utils/reportExport';
 import { notifyInfo, notifyWarning } from '../../utils/notify';
@@ -281,7 +282,8 @@ export default function JsmReportPane({
 
     const groups = new Map();
     flat.forEach((row) => {
-      const key = groupBy === 'Party' ? (row.party || 'PARTY') : groupBy === 'None' ? 'ALL' : (row.book || defaultBook);
+      const monthKey = () => { const d = new Date(row.billDt); return Number.isNaN(d.getTime()) ? '—' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')} (${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getMonth()]}-${d.getFullYear()})`; };
+      const key = groupBy === 'Party' ? (row.party || 'PARTY') : groupBy === 'Month' ? monthKey() : groupBy === 'None' ? 'ALL' : (row.book || defaultBook);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(row);
     });
@@ -355,6 +357,7 @@ export default function JsmReportPane({
         <div className="jsm-filter" data-enter-nav="off" onKeyDown={(e) => e.stopPropagation()}>
           <div className="jsm-filter-title">{reportTitle || 'Report'}</div>
           <div className="jsm-filter-top">
+            <label>Month <MonthSelect from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} /></label>
             <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
             <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
             <span className="jsm-filter-company">Company Wise</span>
@@ -426,10 +429,12 @@ export default function JsmReportPane({
             <label><input type="checkbox" checked={grandTotal} onChange={(e) => setGrandTotal(e.target.checked)} /> Grand Total</label>
             <label><input type="checkbox" checked={summaryOnly} onChange={(e) => setSummaryOnly(e.target.checked)} /> Summary Reports</label>
             <label>GroupBy 1
-              <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+              <select value={groupBy} onChange={(e) => { const v = e.target.value; if (v.startsWith('__m:')) { const [, f, t] = v.split('|'); setGroupBy('None'); setFrom(f); setTo(t); return; } setGroupBy(v); }}>
                 <option>Register</option>
                 <option>Party</option>
+                <option>Month</option>
                 <option>None</option>
+                <optgroup label="Month (sets From / To)">{monthOptions((() => { const d = new Date(`${from}T00:00:00`); const n = Number.isNaN(d.getTime()) ? new Date() : d; return n.getMonth() >= 3 ? n.getFullYear() : n.getFullYear() - 1; })()).map((o) => <option key={o.key} value={`__m:${o.key}|${o.from}|${o.to}`}>{o.label}</option>)}</optgroup>
               </select>
             </label>
             <label>Status

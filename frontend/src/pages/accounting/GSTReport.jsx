@@ -4,6 +4,7 @@ import { ERPButton, ERPInput, ERPSelect } from '../../components/forms/FormEleme
 import { FileSpreadsheet, FileDown, Printer, Search, Calendar, Filter, ArrowRight, FileText } from 'lucide-react';
 import { ModalLoader } from '../../components/ui/loaders';
 import { downloadCsv } from '../../utils/reportExport';
+import { MonthSelect } from '../../jsm/JsmMonthPicker';
 
 const GSTReport = () => {
   const { sales, purchases, currentCompany } = useStore();
@@ -172,6 +173,7 @@ const GSTReport = () => {
             <div className="flex items-center gap-4">
                <label className="text-[9px] font-black text-black uppercase tracking-widest">Window</label>
                <div className="flex items-center gap-2">
+                  <MonthSelect className="h-12 border-2 border-black font-black uppercase text-[10px] bg-white px-2" aria-label="Month" from={startDate} to={endDate} onPick={(f, t) => { setStartDate(f); setEndDate(t); }} />
                   <ERPInput 
                      type="date" 
                      value={startDate}

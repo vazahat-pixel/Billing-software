@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import ErpTopLayer from './ErpTopLayer';
 
 /** Shared F3 find list — same keys as Sale / Purchase. */
@@ -16,6 +16,43 @@ export default function ErpFindOverlay({
   onSelect,
   onClose,
 }) {
+  // Keep the highlighted row in view while ↑ / ↓ walk a long list (it used to move off-screen).
+  const listRef = useRef(null);
+  const localInputRef = useRef(null);
+  const resolvedInputRef = inputRef || localInputRef;
+  const onKeyDownRef = useRef(onKeyDown);
+  onKeyDownRef.current = onKeyDown;
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector('[data-find-active="true"]');
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIdx, rows.length]);
+
+  useEffect(() => {
+    const t = setTimeout(() => resolvedInputRef.current?.focus(), 10);
+    const onWindowKeyDown = (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const navKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Enter', 'Escape', '+', '-'];
+      if (navKeys.includes(e.key)) {
+        onKeyDownRef.current?.(e);
+        if (e.key !== 'Escape' && e.key !== 'Enter') {
+          const inp = resolvedInputRef.current;
+          if (inp && document.activeElement !== inp) inp.focus();
+        }
+        return;
+      }
+      // If focus drifted outside the search box (e.g. stayed on Find button), typing returns to it
+      const inp = resolvedInputRef.current;
+      if (inp && document.activeElement !== inp && e.key.length === 1) {
+        inp.focus();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('keydown', onWindowKeyDown, true);
+    };
+  }, [resolvedInputRef]);
   return (
     <ErpTopLayer>
     <div
@@ -39,18 +76,17 @@ export default function ErpFindOverlay({
         <div className="p-3 bg-slate-100 border-b border-slate-300 flex items-center gap-2">
           <span className="text-xs font-bold text-slate-700 shrink-0">{label}</span>
           <input
-            ref={inputRef}
+            ref={resolvedInputRef}
             type="text"
             autoFocus
             value={search}
             onChange={(e) => onSearch(e.target.value)}
-            onKeyDown={onKeyDown}
             placeholder={placeholder}
             className="flex-1 px-3 py-1.5 border-2 border-blue-600 rounded text-sm font-bold bg-[#fffde6] text-slate-900 focus:outline-none font-mono"
           />
           <span className="text-[11px] font-bold text-slate-600 shrink-0">{rows.length} {countLabel}</span>
         </div>
-        <div className="overflow-y-auto p-2 flex-1 space-y-1 max-h-72 bg-slate-50">
+        <div ref={listRef} className="overflow-y-auto p-2 flex-1 space-y-1 max-h-72 bg-slate-50">
           {rows.length === 0 ? (
             <div className="text-center py-10 text-xs text-slate-500">No match for “{search}”</div>
           ) : (
@@ -60,6 +96,8 @@ export default function ErpFindOverlay({
                 <button
                   type="button"
                   key={row.id || idx}
+                  data-find-active={active ? 'true' : undefined}
+                  tabIndex={-1}
                   onClick={() => onSelect(row)}
                   className={`w-full text-left px-3 py-2 rounded flex items-center justify-between text-xs ${
                     active ? 'bg-blue-600 text-white font-bold' : 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-100'

@@ -1,3 +1,4 @@
+import { MonthSelect } from '../../jsm/JsmMonthPicker';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Modal from '../../components/ui/Modal';
 import { gstApi } from '../../api/gst.api';
@@ -132,6 +133,10 @@ export default function Gstr2ReportModal({ isOpen, onClose }) {
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 p-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card)]">
+            <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Month
+              <MonthSelect className="h-8 px-2 rounded border border-[var(--border)] bg-[var(--bg-base)] text-[12px] font-medium text-[var(--text-primary)]" aria-label="Month" from={fromDate} to={toDate} onPick={(f, t) => { setFromDate(f); setToDate(t); }} />
+            </label>
             <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               From date
               <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-8 px-2 rounded border border-[var(--border)] bg-[var(--bg-base)] text-[12px] font-medium text-[var(--text-primary)]" />

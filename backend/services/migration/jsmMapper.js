@@ -284,6 +284,9 @@ function buildPlan(tables, { companyId }) {
   }
   for (const r of yearRows('MST_ITG_MAST')) addSub('ItemGroup', r.GRIT_NAME, { code: str(r.GRIT_CODE), category: 'Goods', description: '' });
   for (const r of yearRows('MST_UNIT')) addSub('Unit', r.UNIT_NAME, { code: str(r.UNIT_CODE), quc: str(r.QUC), category: 'Goods', description: '' });
+  // a bill's JSM type (INVOICE (IN STATE), UNREGISTERED INVOICE(IN STATE), EXEMPT AND NIL RATED ...): GSTR-3B splits by it
+  const tyNames = new Map(yearRows('MST_TYPE').map((r) => [`${str(r.CO_PATH)}|${str(r.MST_CODE)}`, str(r.MST_NAME)]));
+  const tyName = (h) => tyNames.get(`${str(h.CO_PATH)}|${str(h.TY_CODE)}`) || tyNames.get(`|${str(h.TY_CODE)}`) || '';
   for (const r of yearRows('MST_TYPE')) addSub('Type', r.MST_NAME, { code: str(r.MST_CODE), region: str(r.REG_GST), taxCalculation: str(r.TAX_GST), category: 'Goods', description: '' });
   for (const r of yearRows('MST_DRAW_BANK')) addSub('PartyBank', r.MST_NAME, { code: str(r.MST_CODE), branch: '', ifsc: '', accountType: '' });
   for (const r of yearRows('MST_BOOK_MN')) addSub('BookType', r.BOOK_NAME, { code: str(r.BOOK_CODE), category: 'Goods', description: '' });
@@ -331,7 +334,7 @@ function buildPlan(tables, { companyId }) {
     const discPer = num(h.DISC_PER) || (grossItems > 0 && discAmt > 0 ? r2((discAmt / grossItems) * 100) : 0);
     const rawBillNo = String(num(h.SRAL_NO) || num(h.ENT_NO));
     const doc = {
-      _id: id, companyId, supplierId: supplier.partyId,
+      _id: id, companyId, supplierId: supplier.partyId, jsmType: tyName(h),
       billNo: rawBillNo,
       invoiceNo: uniqueNo(rawBillNo, purchaseNos, [str(h.TR_CODE), path]),
       supplierInvoiceNo: supplierNo ? uniqueNo(`${supplier.partyId}|${supplierNo}`, purchaseSupplierNos, [path]).split('|')[1] : undefined,
@@ -489,7 +492,7 @@ function buildPlan(tables, { companyId }) {
     const resolvedStation = st ? (str(st.ST_NAME) || '') : '';
     const resolvedTransport = tr ? (str(tr.TRNS_NAME) || '') : '';
     const doc = {
-      _id: id, companyId, customerId: cust.partyId, invoiceNo: uniqueNo(str(h.NCBILL_NO) || `SL-${path}-${num(h.ENT_NO)}`, saleNos, [path, `B${str(h.TR_CODE)}`]),
+      _id: id, companyId, customerId: cust.partyId, jsmType: tyName(h), invoiceNo: uniqueNo(str(h.NCBILL_NO) || `SL-${path}-${num(h.ENT_NO)}`, saleNos, [path, `B${str(h.TR_CODE)}`]),
       date: at, bookId: bookName(h.TR_CODE), challanNo: str(h.NCCHLN_NO), chDate: date(h.CHLN_DATE), orderNo: str(h.ORD_NO), orderDate: date(h.ORD_DATE),
       invoiceType: 'Tax', haste: str(h.HASTE), brokerId: brk || null, transport: resolvedTransport, station: resolvedStation, lrNo: str(h.LR_NO), lrDate: date(h.LR_DATE), weight: num(h.WEIGHT), eway: str(h.EWAY_NO),
       items, taxableAmount: r2(taxable), gstType: ig > 0 ? 'IGST' : (cg + sg > 0 ? 'CGST+SGST' : 'Exempt'), cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig),
@@ -512,7 +515,7 @@ function buildPlan(tables, { companyId }) {
     const orig = saleByKey.get(`${path}|${num(h.XX_ENT)}`);
     const items = (retLines.get(`${path}|${num(h.ENT_NO)}`) || []).map((l) => ({ itemId: itemFor(l.ITEM_CODE, path, 'Sales return')?._id, pcs: num(l.IT_PCS), mts: num(l.IT_QTY1) || num(l.IT_QTY), rate: num(l.IT_RATE), amount: num(l.IT_AMOUNT), gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE) })).filter((x) => x.itemId);
     const cg = num(h.SGST_AMT); const sg = num(h.CGST_AMT); const ig = num(h.IGST_AMT);
-    const doc = { _id: id, companyId, returnType: 'Sales', invoiceNo: uniqueNo(str(h.NCBILL_NO), retNos, [path]), originalInvoiceNo: orig?.doc.invoiceNo || '', originalSaleId: orig?.doc._id || null, partyId: cust.partyId,
+    const doc = { _id: id, companyId, jsmType: tyName(h), returnType: 'Sales', invoiceNo: uniqueNo(str(h.NCBILL_NO), retNos, [path]), originalInvoiceNo: orig?.doc.invoiceNo || '', originalSaleId: orig?.doc._id || null, partyId: cust.partyId,
       date: at, items, taxableAmount: r2(num(h.TAXABLE_AMT) || num(h.SUB_TOT)), gstType: ig > 0 ? 'IGST' : 'CGST+SGST', cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), netAmount: r2(num(h.NET_TOT)), roundOff: num(h.ROUND_OFF), createdAt: at, updatedAt: at };
     docs.ReturnInvoice.push(doc); keys.ReturnInvoice[`${path}:T_SL_RETU:${num(h.ENT_NO)}`] = id;
     for (const [i, line] of items.entries()) {
@@ -624,7 +627,7 @@ function buildPlan(tables, { companyId }) {
     if (!pa) continue;
     const at = date(n.ENT_DATE) || new Date(); const id = oid();
     const cg = num(n.SGST_AMT); const sg = num(n.CGST_AMT); const ig = num(n.IGST_AMT);
-    const doc = { _id: id, companyId, noteType, noteSide: side, expInc: str(n.EXP_INC).toUpperCase(), noteNo: uniqueNo(str(n.VOU_NO) || String(num(n.ENT_NO)), noteNos, [noteType[0] + side[0], path]), vNo: str(n.VOU_NO), partyLedgerId: pa.ledgerId, partyId: pa.partyId, partyName: str(pa.row.AC_NAME),
+    const doc = { _id: id, companyId, jsmType: tyName(n), noteType, noteSide: side, expInc: str(n.EXP_INC).toUpperCase(), noteNo: uniqueNo(str(n.VOU_NO) || String(num(n.ENT_NO)), noteNos, [noteType[0] + side[0], path]), vNo: str(n.VOU_NO), partyLedgerId: pa.ledgerId, partyId: pa.partyId, partyName: str(pa.row.AC_NAME),
       date: at, billNo: str(n.NCBILL_NO), billDate: date(n.BILL_DATE), amount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)), taxableAmount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)),
       gstRate: num(n.TOTGST_PER), cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), roundOff: num(n.ROUND_OFF), netAmount: r2(num(n.NET_AMOUNT)), finalAmount: r2(num(n.FINAL_AMT)),
       reasonCode: str(n.Reason_IssNote), reason: str(n.Reason_IssNote), quc: str(n.QUC), hsnSac: str(n.HSN_CODE), narration: str(n.REMARK_1), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at };

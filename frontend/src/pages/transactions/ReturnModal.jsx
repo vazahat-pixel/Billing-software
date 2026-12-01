@@ -484,7 +484,7 @@ const ReturnModal = ({
 
   const brokerOptions = useMemo(() => {
     return (parties || [])
-      .filter(p => p.type === 'Broker')
+      .filter((p) => p.type === 'Broker' || /BROKER/i.test(String(p.group || '')))
       .map(p => ({
         value: String(p._id || p.id),
         label: p.name,

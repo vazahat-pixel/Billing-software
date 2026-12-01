@@ -7,6 +7,9 @@ import {
   focusFormFooter,
   findFormContainer,
   findEnterSaveButton,
+  handleSelectPicked,
+  handleSelectBlur,
+  handleSelectEnterUp,
 } from '../utils/formEnterNavigation';
 
 /**
@@ -151,7 +154,15 @@ export function useFormEnterNavigation(enabled = true) {
     };
 
     document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
+    document.addEventListener('change', handleSelectPicked);
+    document.addEventListener('focusout', handleSelectBlur, true);
+    document.addEventListener('keyup', handleSelectEnterUp, true);
+    return () => {
+      document.removeEventListener('keyup', handleSelectEnterUp, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('change', handleSelectPicked);
+      document.removeEventListener('focusout', handleSelectBlur, true);
+    };
   }, [enabled]);
 }
 

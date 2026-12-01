@@ -61,24 +61,47 @@ const Modal = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose, enableEscape, inertBackdrop, zIndex]);
 
+  // Keyboard first: a window that opens puts the cursor in its first box (or on its Screen / Ok / Run
+  // button when it has no box). Lazy windows render late, so it tries again for a short while.
   useEffect(() => {
-    if (!isOpen || inertBackdrop) return undefined;
-    const t = setTimeout(() => {
+    if (!isOpen) return undefined;
+    // a floating window takes the cursor only when it is being opened now — not when another window
+    // the user is typing in already holds it
+    const opener = document.activeElement;
+    const openerInOtherWindow = inertBackdrop && opener && opener !== document.body
+      && opener.closest?.('[data-erp-dialog]');
+    if (openerInOtherWindow) return undefined;
+    let tries = 0;
+    let t;
+    const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    const attempt = () => {
       const root = contentRef.current;
-      if (!root) return;
-      if (root.contains(document.activeElement) && document.activeElement !== root) {
-        return;
+      if (root) {
+        const active = document.activeElement;
+        if (root.contains(active) && active !== root && !active.hasAttribute('data-erp-window-id')) return;
+        // the user already moved somewhere else (another window) meanwhile
+        if (tries > 0 && active && active !== document.body && active !== opener && !root.contains(active)) return;
+        // bill windows (Sales, Purchase … with an item grid) place their own cursor once the bill is loaded
+        if (inertBackdrop && root.querySelector('[data-line-grid]')) return;
+        const pick = (sel) => Array.from(root.querySelectorAll(sel)).find(visible);
+        const target = pick('[data-autofocus], [autofocus]')
+          || pick('input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([readonly]), [data-erp-combobox-input]')
+          || pick('[data-enter-run]:not([disabled]), button.erp-btn-primary:not([disabled])');
+        if (target) {
+          target.focus();
+          return;
+        }
+        // nothing to type in (yet): keep the cursor in this window, not on the button that opened it
+        // (Enter there would open it again); a box that appears later still gets it
+        if (tries >= 4 && active !== root && !root.contains(active)) {
+          root.setAttribute('tabindex', '-1');
+          root.focus({ preventScroll: true });
+        }
       }
-      const preferred = root.querySelector('[data-autofocus], [autofocus]');
-      if (preferred) {
-        preferred.focus();
-        return;
-      }
-      const first = root.querySelector(
-        'input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="file"]), select:not([disabled]), textarea:not([disabled]), [data-erp-combobox-input]'
-      );
-      first?.focus();
-    }, 40);
+      tries += 1;
+      if (tries < 40) t = setTimeout(attempt, 80); // up to ~3 s for a slow first load
+    };
+    t = setTimeout(attempt, 40);
     return () => clearTimeout(t);
   }, [isOpen, inertBackdrop]);
 

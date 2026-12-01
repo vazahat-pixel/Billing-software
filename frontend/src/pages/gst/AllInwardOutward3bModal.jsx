@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import Modal from '../../components/ui/Modal';
+import { MonthSelect, monthOptions } from '../../jsm/JsmMonthPicker';
 import { gstinReportApi } from '../../api/gstinReport.api';
 import useStore from '../../store/useStore';
 import { notifyError } from '../../utils/notify';
@@ -115,6 +116,7 @@ const AllInwardOutward3bModal = ({ isOpen, onClose }) => {
         <div className="bg-[#d4d0c8] text-black text-[11px] flex flex-col max-h-[calc(90vh-60px)] min-h-0 overflow-y-auto">
           {/* Header */}
           <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[#888]">
+            <MonthSelect className="h-6 border border-[#999] bg-white px-1 text-[11px]" aria-label="Month" from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} />
             <label className="font-bold">From</label>
             <input type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={from} onChange={(e) => setFrom(e.target.value)} />
             <label className="font-bold">To</label>
@@ -165,8 +167,9 @@ const AllInwardOutward3bModal = ({ isOpen, onClose }) => {
                 <option>Book</option><option>Party</option><option>TaxRate</option>
               </select>
               <label className="font-bold">GroupBy 2</label>
-              <select className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={groupBy2} onChange={(e) => setGroupBy2(e.target.value)}>
+              <select className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={groupBy2} onChange={(e) => { const v = e.target.value; if (v.startsWith('__m:')) { const [, f, t] = v.split('|'); setGroupBy2('None'); setFrom(f); setTo(t); return; } setGroupBy2(v); }}>
                 <option>None</option><option>Party</option>
+                <optgroup label="Month (sets From / To)">{monthOptions((() => { const d = new Date(`${from}T00:00:00`); const n = Number.isNaN(d.getTime()) ? new Date() : d; return n.getMonth() >= 3 ? n.getFullYear() : n.getFullYear() - 1; })()).map((o) => <option key={o.key} value={`__m:${o.key}|${o.from}|${o.to}`}>{o.label}</option>)}</optgroup>
               </select>
             </div>
           </div>

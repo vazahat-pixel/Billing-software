@@ -1,4 +1,6 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { monthOptions } from '../../jsm/JsmMonthPicker';
+import { openPickerOnEnter, pickedFromList, forgetPicker } from '../../utils/selectEnterPicker';
 import Modal from '../../components/ui/Modal';
 import useStore from '../../store/useStore';
 import { notifyError } from '../../utils/notify';
@@ -164,6 +166,62 @@ const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
 
   useEffect(() => { if (!isOpen) setData(null); }, [isOpen]);
 
+  // Month box (JSM's "None" combo): None = the dates as typed; a month / the full year fills From / To.
+  const months = useMemo(() => {
+    const d = new Date(`${from}T00:00:00`);
+    const y = Number.isNaN(d.getTime()) ? fyStart(today).getFullYear() : (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+    return monthOptions(y);
+  }, [from, today]);
+  const monthKey = months.find((o) => o.from === from && o.to === to)?.key || '';
+
+  // Keyboard, as in JSM: Enter goes box to box (a radio group is one stop) and ends on LoadData, where
+  // Enter loads; Left / Right also move box to box (typing a date fills dd, mm, yyyy by itself).
+  const barRef = useRef(null);
+  const stops = () => {
+    const all = [...(barRef.current?.querySelectorAll('[data-g1-stop]') || [])].filter((el) => !el.disabled);
+    const seen = new Set();
+    return all.filter((el) => {
+      if (el.type !== 'radio') return true;
+      if (seen.has(el.name)) return false;
+      seen.add(el.name);
+      return el.checked || !all.some((x) => x.type === 'radio' && x.name === el.name && x.checked);
+    });
+  };
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const t = setTimeout(() => stops()[0]?.focus(), 80);
+    return () => clearTimeout(t);
+  }, [isOpen]);
+  const onBarKeyDown = (e) => {
+    const el = e.target;
+    if (!el.matches?.('[data-g1-stop]') || e.ctrlKey || e.altKey) return;
+    const list = stops();
+    const rep = el.type === 'radio' ? list.find((x) => x.type === 'radio' && x.name === el.name) : el;
+    const i = list.indexOf(rep);
+    if (i < 0) return;
+    const go = (j) => { const n = list[Math.max(0, Math.min(list.length - 1, j))]; if (n) { e.preventDefault(); e.stopPropagation(); n.focus(); } };
+    if (e.key === 'Enter') {
+      if (el.tagName === 'BUTTON') return; // LoadData: Enter presses it
+      if (openPickerOnEnter(e)) return; // a dropdown: Enter opens its list first
+      go(e.shiftKey ? i - 1 : i + 1);
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      go(e.key === 'ArrowRight' ? i + 1 : i - 1);
+    }
+  };
+
+  // An item picked from a dropdown's list (opened by Enter): move on to the next box.
+  const onBarChange = (e) => {
+    const el = e.target;
+    if (!pickedFromList(el)) return;
+    setTimeout(() => {
+      const list = stops();
+      const i = list.indexOf(el);
+      if (i > -1 && list[i + 1]) list[i + 1].focus();
+    }, 0);
+  };
+
   const load = async () => {
     setLoading(true);
     try { setData(await fetchGstr1(from, to)); }
@@ -193,23 +251,32 @@ const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
     <Modal isOpen={isOpen} onClose={onClose} title="GSTR1_V3_2_2" className="max-w-[1300px] w-full h-[min(92vh,840px)] p-0">
       <div className="flex flex-col h-full min-h-0 bg-[#f0f0f0] text-black text-[11px]">
         {/* JSM-style top filter bar */}
-        <div className="shrink-0 flex flex-wrap items-center gap-2 px-2 py-1 bg-[#d4d0c8] border-b border-[#888]">
-          <select className="h-6 border border-[#999] bg-white px-1 text-[11px]"><option>None</option></select>
+        <div ref={barRef} onKeyDown={onBarKeyDown} onChange={onBarChange} onBlur={(e) => forgetPicker(e.target)} data-enter-nav="off" className="shrink-0 flex flex-wrap items-center gap-2 px-2 py-1 bg-[#d4d0c8] border-b border-[#888]">
+          <select
+            data-g1-stop
+            title="Month: fills From / To (None = type the dates)"
+            className="h-6 border border-[#999] bg-white px-1 text-[11px]"
+            value={monthKey}
+            onChange={(e) => { const o = months.find((x) => x.key === e.target.value); if (o) { setFrom(o.from); setTo(o.to); } }}
+          >
+            <option value="">None</option>
+            {months.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+          </select>
           <label className="font-bold">From</label>
-          <input type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <input data-g1-stop type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={from} onChange={(e) => setFrom(e.target.value)} />
           <label className="font-bold">To</label>
-          <input type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={to} onChange={(e) => setTo(e.target.value)} />
-          <label className="flex items-center gap-1 font-bold text-[#003399]"><input type="checkbox" checked={gstSlab} onChange={(e) => setGstSlab(e.target.checked)} /> Gst Slab Wise</label>
-          <label className="flex items-center gap-1"><input type="checkbox" checked={hsnDesc} onChange={(e) => setHsnDesc(e.target.checked)} /> HsnDescriptionWise</label>
+          <input data-g1-stop type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={to} onChange={(e) => setTo(e.target.value)} />
+          <label className="flex items-center gap-1 font-bold text-[#003399]"><input data-g1-stop type="checkbox" checked={gstSlab} onChange={(e) => setGstSlab(e.target.checked)} /> Gst Slab Wise</label>
+          <label className="flex items-center gap-1"><input data-g1-stop type="checkbox" checked={hsnDesc} onChange={(e) => setHsnDesc(e.target.checked)} /> HsnDescriptionWise</label>
           <div className="flex items-center gap-1 ml-2">
-            {['Regular','Pcs','Qty','Kgs'].map((v) => <label key={v} className="flex items-center gap-0.5"><input type="radio" name="qty_type" checked={printType === v} onChange={() => setPrintType(v)} />{v}</label>)}
+            {['Regular','Pcs','Qty','Kgs'].map((v) => <label key={v} className="flex items-center gap-0.5"><input data-g1-stop type="radio" name="qty_type" checked={printType === v} onChange={() => setPrintType(v)} />{v}</label>)}
           </div>
-          <label className="flex items-center gap-1 ml-2 text-white bg-[#000080] px-2 py-0.5 border border-[#000]"><input type="checkbox" checked={ecomm} onChange={(e) => setEcomm(e.target.checked)} className="accent-white" /> E-COMM</label>
+          <label className="flex items-center gap-1 ml-2 text-white bg-[#000080] px-2 py-0.5 border border-[#000]"><input data-g1-stop type="checkbox" checked={ecomm} onChange={(e) => setEcomm(e.target.checked)} className="accent-white" /> E-COMM</label>
           <div className="flex items-center gap-1 ml-2">
             <label className="font-bold">Report Type</label>
-            <select className="h-6 border border-[#999] bg-white px-1 text-[11px]"><option>GSTR-1</option></select>
+            <select data-g1-stop className="h-6 border border-[#999] bg-white px-1 text-[11px]"><option>GSTR-1</option></select>
           </div>
-          <button type="button" onClick={load} disabled={loading} className="h-6 px-3 border border-[#666] bg-[#d4d0c8] font-bold text-[11px] hover:bg-[#e8e8e8] active:bg-[#c0c0c0]">
+          <button data-g1-stop type="button" onClick={load} disabled={loading} className="h-6 px-3 border border-[#666] bg-[#d4d0c8] font-bold text-[11px] hover:bg-[#e8e8e8] active:bg-[#c0c0c0] focus:outline focus:outline-2 focus:outline-[#000080] focus:bg-[#fffde6]">
             {loading ? 'Loading…' : 'LoadData'}
           </button>
         </div>
