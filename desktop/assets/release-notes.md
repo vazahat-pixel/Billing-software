@@ -1,3 +1,7 @@
+- v1.0.24:
+  - Brokreg Statment (Sales / Purchase, Bill Date / Rec. Date wise) now works exactly as JSM: commission at the party's own Brk. Commission % (else the screen's %), Cr Note, goods return and discount taken off, Dys from bill to last receipt, Status Clear / Pending / All, New Year Bill and Include Lastyear O/s., With Dalali Unpaid Amt, GstAmt Less, T.D.S. and Tds Limit. The Sales statement was checked bill by bill against the client's JSM printouts.
+  - Summary prints one line per party under its broker, as JSM.
+  - JSM import also keeps the company short name (Comp), last year's RG on carried bills and the interest on receipts, for this statement.
 - v1.0.23:
   - JSM data import (use a new empty company): everything JSM holds now comes across, so the reports match JSM to the paisa. Two accounts with the same GSTIN stay as two parties; last-year bills, unadjusted receipts / payments and GST journal notes adjusted against bills are kept; mill and job work bills come bill-wise with their TDS and GST in their own month; JSM's TDS book, cutting entries, grey / finish / mill openings, negative stock and the supplier's portal bill number are imported.
   - Outstanding (Debtors, Creditors, Process, Job Work) now equals JSM bill by bill, including "With Unadjust Entry".

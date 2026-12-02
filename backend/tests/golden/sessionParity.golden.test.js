@@ -197,12 +197,17 @@ describe('JSM live SC27 parity: Cash/Bank, Cheq, Brokerage, Master List, Stock',
 
   it('Brokreg Statement Sales produces 2% exact commission on SC27 bills', async () => {
     const salesHeaders = buildSalesHeaderRows(fx.gstSalesLines);
-    const res = await jsmReports.get('A_BrokregStatment_SalesBillDate').run('sc27', { base: 'taxable', commissionPer: 2, tdsPer: 5 }, {
-      rows: fx.osSalesRaw,
-      register: salesHeaders,
-    });
+    const taxOf = new Map(salesHeaders.map((h) => [`${h.PARTY}|${h.NCBILL_NO}`, h.TAXABLE_AMT]));
+    const viewRows = fx.osSalesRaw.map((r) => ({
+      ...r, Q_TYPE: '2', PEND: r.TOT_BALANCE > 0.01 ? 'P' : 'C', CR_NOTE: 0, TOT_TOT_DISC: Math.abs(r.TOT_DISC || 0),
+      TAXABLE_AMT: Number(taxOf.get(`${r.PARTY}|${r.NCBILL_NO}`) || 0),
+    }));
+    const res = await jsmReports.get('A_BrokregStatment_SalesBillDate').run('sc27', {
+      base: 'taxable', commissionPer: 2, tdsPer: 5, status: 'All', dalali: true,
+    }, { viewRows });
     // JSM rounds commission per bill row, not on the grand total.
-    const expectedPerBill = r2(res.rows.reduce((a, r) => a + r2(r.BASE_AMT * 0.02), 0));
+    const expectedPerBill = r2(viewRows.reduce((a, r) => a
+      + r2((r.TAXABLE_AMT - (r.GOODS_RTN || 0) - r.CR_NOTE - r.TOT_TOT_DISC) * 0.02), 0));
     assert.equal(sum(res.rows, 'BROKREG_AMT'), expectedPerBill);
     assert.ok(res.rows.length > 0 && expectedPerBill > 0);
 
