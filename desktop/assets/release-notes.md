@@ -1,3 +1,11 @@
+- v1.0.23:
+  - JSM data import (use a new empty company): everything JSM holds now comes across, so the reports match JSM to the paisa. Two accounts with the same GSTIN stay as two parties; last-year bills, unadjusted receipts / payments and GST journal notes adjusted against bills are kept; mill and job work bills come bill-wise with their TDS and GST in their own month; JSM's TDS book, cutting entries, grey / finish / mill openings, negative stock and the supplier's portal bill number are imported.
+  - Outstanding (Debtors, Creditors, Process, Job Work) now equals JSM bill by bill, including "With Unadjust Entry".
+  - Stock reports are built on JSM's own stock view and match item by item: Finish At Shop, Finish Stock, Stock Ledger, Stock With Value, Grey At Mill (both formats) and Grey At Shop.
+  - Negative stock is allowed like JSM: a sale or challan above the stock saves with a warning and the item goes below zero.
+  - GSTR-2B Matching reads the GST portal's own Excel (two-row heading, supplier credit notes in minus) and matches debit notes on the supplier's note number.
+  - Process / Job Receipt Detail and Summary, Issue registers, Daily Transaction (all books), TDS reports, Cash / Bank, Sales and Purchase registers and GST summaries now print JSM's figures.
+  - Round Off prints with JSM's Dr / Cr columns; Balance Sheet and Profit and Loss heads follow JSM.
 - v1.0.22:
   - Keyboard first in every report form: the cursor starts in the first box; Enter on a dropdown (e.g. Month "None") opens its list, picking an item and Enter moves on; after the last box Enter lands on Screen / Ok / LoadData and runs the report. Checked on all 222 report forms.
   - GSTR-3B Monthly Return now prints exactly as JSM: sales book-wise, unregistered state-wise, sales return / credit note / debit note (registered and unregistered), other income, RCM, purchase book-wise (MILL, PURCHASE ACCOUNT, WORK), purchase debit / credit note, net and balance. The report opens in its own window; the form is the small JSM window.
