@@ -45,7 +45,7 @@ function buildPlan(tables, { companyId }) {
   const keys = {}; Object.keys(docs).forEach((k) => { keys[k] = {}; });
 
   // ---- company-years, oldest first -------------------------------------------------------------------
-  const years = T('J_COMPANY').map((c) => ({ path: str(c.CO_PATH), name: str(c.CO_NAME), from: date(c.CO_FR_DATE), to: date(c.CO_TO_DATE) }))
+  const years = T('J_COMPANY').map((c) => ({ path: str(c.CO_PATH), name: str(c.CO_NAME), short: str(c.CO_SHORT), from: date(c.CO_FR_DATE), to: date(c.CO_TO_DATE) }))
     .filter((c) => c.path).sort((a, b) => (a.from || 0) - (b.from || 0));
   const yearIdx = new Map(years.map((y, i) => [y.path, i]));
   const wanted = new Set(years.map((y) => y.path));
@@ -372,6 +372,7 @@ function buildPlan(tables, { companyId }) {
       jsmSralNo: num(h.SRAL_NO), bookAbwml: bookAbwml(h.TR_CODE), bookRowFinish: bookRowFinish(h.TR_CODE),
     };
     if (doc.supplierInvoiceNo === undefined) delete doc.supplierInvoiceNo;
+    doc.jsmCoShort = years[yearIdx.get(path)]?.short || '';
     docs.Purchase.push(doc); keys.Purchase[sk] = id; purchaseByKey.set(`${path}|${num(h.ENT_NO)}`, { doc, supplier, billNo: supplierNo });
     for (const [i, line] of items.entries()) {
       const it = itemOf.get(str(lines[i]?.ITEM_CODE))?.doc;
@@ -562,6 +563,7 @@ function buildPlan(tables, { companyId }) {
       netAmount: r2(num(h.NET_TOT)), roundOff: num(h.ROUND_OFF), totalAdd: r2(add), totalLess: r2(less), tcsPer: num(h.TCS_PER), tcsAmount: num(h.TCS_AMT),
       dueDate: date(h.DUE_DATE), dueDays: num(h.DUE_DAYS), freight: num(h.FREIGHT), paidAmount: 0, status: 'active', createdAt: at, updatedAt: at,
     };
+    doc.jsmCoShort = years[yearIdx.get(path)]?.short || '';
     docs.Sales.push(doc); keys.Sales[sk] = id; saleByKey.set(`${path}|${num(h.ENT_NO)}`, { doc, cust });
     for (const [i, line] of items.entries()) {
       const src = lines[i]; const it = itemOf.get(str(src?.ITEM_CODE))?.doc; if (!it) continue;
@@ -572,6 +574,7 @@ function buildPlan(tables, { companyId }) {
   const retLines = new Map();
   for (const r of rowsOf('T_SLR_ITEM')) { const k = `${str(r.CO_PATH)}|${num(r.ENT_NO)}`; if (!retLines.has(k)) retLines.set(k, []); retLines.get(k).push(r); }
   const retNos = new Set();
+  const oldBillReturns = [];
   for (const h of byYear(rowsOf('T_SL_RETU'))) {
     const path = str(h.CO_PATH); const cust = partyFor(h.AC_CODE, 'Customer', `Sales return ${str(h.NCBILL_NO)}`); if (!cust) continue;
     const at = date(h.BILL_DATE) || new Date(); const id = oid();
@@ -580,6 +583,9 @@ function buildPlan(tables, { companyId }) {
     const cg = num(h.CGST_AMT); const sg = num(h.SGST_AMT); const ig = num(h.IGST_AMT);
     const doc = { _id: id, companyId, jsmType: tyName(h), returnType: 'Sales', bookAbwml: bookAbwml(h.TR_CODE), bookRowFinish: bookRowFinish(h.TR_CODE), jsmSralNoSr: num(h.SRAL_NOSR), invoiceNo: uniqueNo(str(h.NCBILL_NO), retNos, [path]), originalInvoiceNo: orig?.doc.invoiceNo || '', originalSaleId: orig?.doc._id || null, partyId: cust.partyId,
       date: at, items, taxableAmount: r2(num(h.TAXABLE_AMT) || num(h.SUB_TOT)), gstType: ig > 0 ? 'IGST' : 'CGST+SGST', cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), netAmount: r2(num(h.NET_TOT)), roundOff: num(h.ROUND_OFF), createdAt: at, updatedAt: at };
+    // OLD_NEW = O: made against a last-year bill (T_OS_BILL); linked once those bills exist (brokerage statement only)
+    if (str(h.OLD_NEW).toUpperCase() === 'O') doc.jsmOldNew = 'O';
+    if (doc.jsmOldNew) oldBillReturns.push({ doc, key: `OS|${path}|${num(h.XX_ENT)}` });
     docs.ReturnInvoice.push(doc); keys.ReturnInvoice[`${path}:T_SL_RETU:${num(h.ENT_NO)}`] = id;
     for (const [i, line] of items.entries()) {
       const it = itemOf.get(str((retLines.get(`${path}|${num(h.ENT_NO)}`) || [])[i]?.ITEM_CODE))?.doc; if (!it) continue;
@@ -604,7 +610,8 @@ function buildPlan(tables, { companyId }) {
       // (mill J / job work W bills: NET_TOT - REC_AMT only, JSM's process / job views do not take RG_AMT)
       openingPaid: r2(num(h.REC_AMT) + (['J', 'W'].includes(str(h.SPO).toUpperCase()) ? 0 : num(h.RG_AMT))),
       // S sale, P purchase, J mill (process) bill, W job work bill, V other — JSM's outstanding views split them so
-      osType: str(h.SPO).toUpperCase(), jsmBillNo: str(h.NCBILL_NO) };
+      osType: str(h.SPO).toUpperCase(), jsmBillNo: str(h.NCBILL_NO),
+      jsmRgAmt: r2(num(h.RG_AMT)), jsmRgTaxable: r2(num(h.RG_TAXABLE_AMT)), jsmCoShort: years[yearIdx.get(path)]?.short || '' };
     if (isSale) {
       docs.Sales.push({ ...base, customerId: a.partyId, invoiceNo: uniqueNo(str(h.NCBILL_NO) || `OS-${num(h.ENT_NO)}`, saleNos, ['LASTYEAR', path]) });
       keys.Sales[`${path}:T_OS_BILL:${num(h.ENT_NO)}`] = id; saleByKey.set(`OS|${path}|${num(h.ENT_NO)}`, { doc: docs.Sales[docs.Sales.length - 1], cust: a });
@@ -614,6 +621,8 @@ function buildPlan(tables, { companyId }) {
       keys.Purchase[`${path}:T_OS_BILL:${num(h.ENT_NO)}`] = id; purchaseByKey.set(`OS|${path}|${num(h.ENT_NO)}`, { doc: docs.Purchase[docs.Purchase.length - 1], supplier: a });
     }
   }
+
+  for (const r of oldBillReturns) { const b = saleByKey.get(r.key); if (b) r.doc.jsmLastYearBillId = b.doc._id; }
 
   // ---- run the stock events in date order ------------------------------------------------------------------------------------------------------
   events.sort((a, b) => (a.at - b.at) || (a.order - b.order));
@@ -659,6 +668,7 @@ function buildPlan(tables, { companyId }) {
       // JSM prints the discount as stored (TOT_DISC is kept minus; a plus one is an addition): shown signed, as JSM's totals add it.
       // A payment adjusted against a GST journal note (1JVGST) points at that note once the notes are built.
       return { invoiceId: tgt.t?.doc?._id, invoiceNo: str(r.INVOICE), billDate: date(r.BILL_DATE), billAmt: num(r.BILL_AMT), osAmt: num(r.OUT_AMT), amount: adjust, discount: r2(-num(r.TOT_DISC)), tds: num(r.TDS_AMT), billType: str(r.SP_TYPE),
+        jsmPaidInt: r2(str(v.newcbform ?? v.NEWCBFORM).toUpperCase() === 'N' ? num(r.AMT_5) : num(r.AMT_4)),
         ...(str(r.SP_TYPE) === '1JVGST' ? { _jvKey: `${path}:T_JV_GST:${num(r.XX_ENT)}` } : {}) };
     });
     const isCash = book.info.acct === 'Cash' || /CASH/i.test(str(book.row.AC_NAME));

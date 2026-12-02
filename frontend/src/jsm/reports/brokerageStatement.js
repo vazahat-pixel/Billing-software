@@ -9,30 +9,34 @@ import { toIsoDate } from '../winforms.js';
  * own report. Its two layouts are built at run time, so the columns are the ones its own view and
  * its commission arithmetic name.
  */
+// JSM's printout (A_Class_BrokregStatment): Party, Comp, Bill No, BillDate, TaxableAmt (Bill Amt on the other
+// two bases), Paid.Amt, Commission, Rg.Amt, PaidDate, Cr Note (credit note + discount), Dys (bill to last receipt).
 const COLUMNS = [
-  { field: 'BILL_DATE', caption: 'BILL.DATE', kind: 'D', len: 10 },
-  { field: 'NCBILL_NO', caption: 'BILL.NO', kind: 'C', len: 10 },
-  { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 24 },
-  { field: 'BILL_AMT', caption: 'BILL.AMT', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'TAXABLE_AMT', caption: 'TAXABLE', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'GST_AMT', caption: 'GST', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'PAID_AMT', caption: 'PAID', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'REC_DATE', caption: 'REC.DATE', kind: 'D', len: 10 },
-  { field: 'BASE_AMT', caption: 'ON.AMT', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'BROKREG_AMT', caption: 'BROKREG', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'TDS_AMT', caption: 'TDS', kind: 'N', dec: 2, total: true, len: 11 },
-  { field: 'NET_BROKREG', caption: 'NET.BROKREG', kind: 'N', dec: 2, total: true, len: 13 },
+  { field: 'PARTY', caption: 'Party', kind: 'C', len: 22 },
+  { field: 'CO_SHORT', caption: 'Comp', kind: 'C', len: 5 },
+  { field: 'NCBILL_NO', caption: 'Bill No', kind: 'C', len: 8 },
+  { field: 'BILL_DATE', caption: 'BillDate', kind: 'D', len: 10 },
+  { field: 'TAXABLE_AMT', caption: 'TaxableAmt', kind: 'N', dec: 2, total: true, len: 13 },
+  { field: 'PAID_AMT', caption: 'Paid.Amt', kind: 'N', dec: 2, total: true, len: 13 },
+  { field: 'BROKREG_AMT', caption: 'Commission', kind: 'N', dec: 2, total: true, len: 12 },
+  { field: 'RG_AMT', caption: 'Rg.Amt', kind: 'N', dec: 2, total: true, len: 10 },
+  { field: 'REC_DATE', caption: 'PaidDate', kind: 'D', len: 10 },
+  { field: 'CR_NOTE', caption: 'Cr Note', kind: 'N', dec: 2, total: true, len: 11 },
+  { field: 'OS_DAYS', caption: 'Dys', kind: 'N', dec: 0, len: 5 },
 ];
+const BILL_AMT_COLUMNS = COLUMNS.map((c) => (c.field === 'TAXABLE_AMT' ? { ...c, field: 'BILL_AMT', caption: 'Bill Amt' } : c));
 
+// Summary (A_Class_BrokregStatment_Smry): one line per party under its broker.
 const SUMMARY_COLUMNS = [
-  { field: 'BROKER', caption: 'BROKER', kind: 'C', len: 26 },
-  { field: 'BILL_AMT', caption: 'BILL.AMT', kind: 'N', dec: 2, total: true, len: 14 },
-  { field: 'PAID_AMT', caption: 'PAID', kind: 'N', dec: 2, total: true, len: 14 },
-  { field: 'BASE_AMT', caption: 'ON.AMT', kind: 'N', dec: 2, total: true, len: 14 },
-  { field: 'BROKREG_AMT', caption: 'BROKREG', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'TDS_AMT', caption: 'TDS', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'NET_BROKREG', caption: 'NET.BROKREG', kind: 'N', dec: 2, total: true, len: 14 },
+  { field: 'PARTY', caption: 'Party', kind: 'C', len: 30 },
+  { field: 'TAXABLE_AMT', caption: 'TaxableAmt', kind: 'N', dec: 2, total: true, len: 13 },
+  { field: 'PAID_AMT', caption: 'Paid.Amt', kind: 'N', dec: 2, total: true, len: 13 },
+  { field: 'BROKREG_AMT', caption: 'Commission', kind: 'N', dec: 2, total: true, len: 12 },
+  { field: 'RG_AMT', caption: 'Rg.Amt', kind: 'N', dec: 2, total: true, len: 10 },
+  { field: 'PAID_INT', caption: 'PaidInt', kind: 'N', dec: 2, total: true, len: 10 },
+  { field: 'CR_NOTE', caption: 'DrcrNote', kind: 'N', dec: 2, total: true, len: 11 },
 ];
+const SUMMARY_BILL_AMT_COLUMNS = SUMMARY_COLUMNS.map((c) => (c.field === 'TAXABLE_AMT' ? { ...c, field: 'BILL_AMT', caption: 'Bill Amt' } : c));
 
 const statement = (side) => ({
   form: `A_BrokregStatment_${side}`,
@@ -46,8 +50,10 @@ const statement = (side) => ({
     txt_TdsPer: '0.00',
     Rdbtn_OnBill: true,
     Rdbtn_Date: true,
-    cbo_status: '1-Pending',
-    CheckBox_LastYear: true,
+    cbo_status: 'Clear',
+    CheckBox_NewYear: true,
+    CheckBox_LastYear: false,
+    txt_tds_onLimit: '0.00',
     Chk_GrandTotal: true,
   }),
   toParams: (s) => ({
@@ -62,7 +68,11 @@ const statement = (side) => ({
     order: s.Rdbtn_Party ? 'Party' : 'Date',
     summary: Boolean(s.CheckBox_Smry),
     status: s.cbo_status,
-    includeLastYear: s.CheckBox_LastYear !== false,
+    // JSM: A.Q_TYPE IN ('' [,'2' New Year Bill] [,'1' Include Lastyear O/s.])
+    newYear: Boolean(s.CheckBox_NewYear),
+    includeLastYear: Boolean(s.CheckBox_LastYear),
+    dalali: Boolean(s.CheckBox_Dalali),
+    tdsLimit: Number(String(s.txt_tds_onLimit ?? '0').replace(/[^0-9.-]/g, '')) || 0,
     printout: s.cbo_printout,
     brokers: s.ListView_Broker || [],
     parties: s.ListView_Party || [],
@@ -70,7 +80,9 @@ const statement = (side) => ({
   }),
   fallbackColumns: {
     JSM_VW_BROKREG_STATEMENT: COLUMNS,
+    JSM_VW_BROKREG_STATEMENT_BILLAMT: BILL_AMT_COLUMNS,
     JSM_VW_BROKREG_STATEMENT_SUMMARY: SUMMARY_COLUMNS,
+    JSM_VW_BROKREG_STATEMENT_SUMMARY_BILLAMT: SUMMARY_BILL_AMT_COLUMNS,
   },
 });
 

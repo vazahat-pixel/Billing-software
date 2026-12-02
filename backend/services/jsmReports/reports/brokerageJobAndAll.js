@@ -11,6 +11,7 @@
 const { orderRows, inList, inDateRange, round } = require('../jcEngine');
 const { loadOutstandingRows } = require('../sources/outstanding');
 const brokerageStatement = require('./brokerageStatement');
+const { osStatusOf } = brokerageStatement;
 
 async function loadPartyCommiMap(companyId) {
   const Party = require('../../../models/Party');
@@ -32,7 +33,7 @@ const jobBrokerage = {
       const [osRows, pm] = await Promise.all([
         loadOutstandingRows(companyId, 'jobwork', {
           asOn: p.to,
-          status: p.status === '2-Clear' ? 'Paid' : (p.status === '3-All' ? 'All' : 'Pending'),
+          status: osStatusOf(p.status),
           includeLastYear: p.includeLastYear !== false,
         }),
         loadPartyCommiMap(companyId),
