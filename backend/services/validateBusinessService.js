@@ -132,7 +132,8 @@ async function validateBusiness(context = {}) {
       }
       const need = Number(line.mts || line.qty || 0);
       if (need > 0 && availableMtrs(lot) + 0.0001 < need) {
-        pushErr(
+        // JSM lets stock go below zero (the lot turns 'Negative Stock'): a warning, not a stop
+        pushWarn(
           'NEGATIVE_STOCK',
           `Insufficient available stock on lot ${lot.lotId}: need ${need}, available ${availableMtrs(lot)}`
         );

@@ -131,7 +131,7 @@ function registerDetailReport(spec) {
           MONTH_NO: b.MONTH_NO,
           TOT_PCS: l.IT_PCS,
           TOT_QTY: l.IT_QTY,
-          TOT_QTY1: l.IT_QTY,
+          TOT_QTY1: l.IT_QTY1 ?? l.IT_QTY,
           TOT_AMOUNT: l.IT_AMOUNT,
         });
       }

@@ -70,13 +70,15 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
       ISS_QTY: issQty,
       ISS_KGS: round(Number(j.issueKgs || 0)),
       PU_RATE: puRate,
-      PU_AMOUNT: round(issQty * puRate),
+      // a JSM-imported challan prints its own stored figures (JSM_VW_PROCESS_ISSUE / JOBWORK_ISSUE read A.*)
+      PU_AMOUNT: j.jsmChallan ? round(Number(j.jsmChallan.puAmount || 0)) : round(issQty * puRate),
       LOT_NO: j.lotId?.lotId || '',
       REMARK_1: remark1,
       REMARK_2: remark2,
       PU_BILLNO: j.purchaseBillNo || '',
-      REC_QTY: Number(j.receivedQty || 0),
-      REC_PCS: Number(j.receivedPcs || 0),
+      REC_QTY: j.jsmChallan ? Number(j.jsmChallan.recQty || 0) : Number(j.receivedQty || 0),
+      REC_PCS: j.jsmChallan ? Number(j.jsmChallan.recPcs || 0) : Number(j.receivedPcs || 0),
+      ...(j.jsmChallan ? { BAL_QTY: Number(j.jsmChallan.balQty || 0), BAL_PCS: Number(j.jsmChallan.balPcs || 0), REC_KGS: Number(j.jsmChallan.recKgs || 0), BAL_KGS: Number(j.jsmChallan.balKgs || 0) } : {}),
     };
   });
 }

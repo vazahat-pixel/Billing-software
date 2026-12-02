@@ -10,6 +10,7 @@ import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import { handleFormEnterKeyDown, handleFormArrowKeyDown, focusNextField } from '../../utils/formEnterNavigation';
 import AccountMasterModal from '../masters/AccountMasterModal';
 import { isJobWorkEntry } from '../../utils/jobWorkKind';
+import { isJobWorkParty } from '../../utils/partyFilter';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { Plus, Trash2 } from 'lucide-react';
 import {
@@ -308,11 +309,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   // Job Receive is against the Job Worker/mill you sent material to — Customers, plain
   // Suppliers-of-goods etc. showing up here was the exact confusion this list should avoid.
   const partyOptions = useMemo(() => {
-    const list = (parties || []).filter((p) => {
-      const group = String(p.group || '').toUpperCase();
-      const type = String(p.type || '');
-      return group.includes('JOB') || type === 'Job Worker';
-    });
+    const list = (parties || []).filter(isJobWorkParty);
     const partyIds = new Set(list.map((p) => String(p._id || p.id)));
     jobOnlyEntries.forEach((j) => {
       if (j.workerId) {

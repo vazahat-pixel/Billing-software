@@ -38,7 +38,7 @@ async function loadPurchaseStockRows(companyId) {
     InventoryLot.find({ companyId, purchaseId: { $ne: null } })
       .populate('itemId', 'name')
       .lean(),
-    Job.find({ companyId, status: { $ne: 'Cancelled' } }).select('lotId issuePcs issueQty challanNo issueDate').lean(),
+    Job.find({ companyId, status: { $ne: 'Cancelled' }, workKind: { $ne: 'Job' }, processType: { $ne: 'Job Work' } }).select('lotId issuePcs issueQty challanNo issueDate purchaseBillNo').lean(),
     ReturnInvoice.find({ companyId, returnType: 'Purchase' }).select('originalInvoiceNo items').lean(),
   ]);
 
@@ -49,13 +49,24 @@ async function loadPurchaseStockRows(companyId) {
     lotsOf.get(key).push(l);
   }
 
+  const purchaseByBill = new Map();
+  for (const p of purchases) {
+    const pid = String(p._id);
+    for (const raw of [p.supplierInvoiceNo, p.invoiceNo, p.billNo]) {
+      const bn = String(raw || '').trim().toUpperCase();
+      if (bn && !purchaseByBill.has(bn)) purchaseByBill.set(bn, pid);
+    }
+  }
+
   const lotById = new Map(lots.map((l) => [String(l._id), l]));
-  /** Mill issues gathered against the purchase the issued lot came from. */
+  /** Mill issues gathered against the purchase the issued lot came from, or by purchaseBillNo. */
   const issuedOf = new Map();
   for (const j of jobs) {
     const lot = j.lotId ? lotById.get(String(j.lotId)) : null;
-    if (!lot) continue;
-    const key = String(lot.purchaseId);
+    const key = lot?.purchaseId
+      ? String(lot.purchaseId)
+      : purchaseByBill.get(String(j.purchaseBillNo || '').trim().toUpperCase());
+    if (!key) continue;
     const at = issuedOf.get(key) || { pcs: 0, qty: 0, challans: [] };
     at.pcs += Number(j.issuePcs || 0);
     at.qty += Number(j.issueQty || 0);
@@ -76,7 +87,10 @@ async function loadPurchaseStockRows(companyId) {
     returnedOf.set(key, at);
   }
 
-  return purchases.map((d) => {
+  // JSM_VW_PURCHASE_STOCK only tracks Grey purchases (D.ROW_FINISH = 'R').
+  const greyPurchases = purchases.filter((d) => !d.bookRowFinish || String(d.bookRowFinish).toUpperCase() === 'R');
+
+  return greyPurchases.map((d) => {
     const first = (d.items || [])[0] || {};
     const id = String(d._id);
     const billNo = String(d.invoiceNo || d.billNo || '').trim();

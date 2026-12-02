@@ -258,6 +258,7 @@ const OutstandingReportModal = ({
         onlyRgPending,
         onlyDirectBillClose,
         withLedgerBalance,
+        withUnadjust: withUnadjustEntry,
         ...customFilters,
       });
       setRows(data || []);

@@ -10,34 +10,15 @@
  * are dropped. CLOSING = OP + SENT − NET − DMG/LOSS. Receipts dated before From join the opening.
  */
 const { orderRows, inList, groupBy, round, MONTHS } = require('../jcEngine');
-const { loadProcessStockRows } = require('../sources/processStock');
+const { loadGreyMillRows } = require('../sources/stockDetail');
 
 const bad = (m) => Object.assign(new Error(m), { status: 400 });
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const FIELDS = ['OP_PCS', 'OP_MTS', 'ML_SND_PCS', 'ML_SND_MTS', 'ML_PCS', 'ML_RCPT', 'SHRTG_MTS', 'NET_MTS', 'TP', 'DMG_LOSS'];
 
+// JSM's own SQL for this report (TMP_VW_GR_ML_STK), read from the books by stockDetail
 async function movements(companyId, deps) {
-  const challans = deps.rows || await loadProcessStockRows(companyId, { kind: 'Mill' });
-  const Item = deps.Item || require('../../../models/Item');
-  const items = deps.items || await Item.find({ companyId }).select('name category group').lean();
-  const category = new Map(items.map((i) => [String(i.name), i.category || i.group || '']));
-  const seen = new Set();
-  const out = [];
-  for (const r of challans) {
-    const base = { ITEM_NAME: r.ITEM_NAME || '', GRIT_NAME: category.get(String(r.ITEM_NAME)) || '' };
-    if (!seen.has(r.ENT_NO)) {
-      seen.add(r.ENT_NO);
-      if (r.CHLN_DATE) out.push({ ...base, DATE: r.CHLN_DATE, ML_SND_PCS: Number(r.ISS_PCS) || 0, ML_SND_MTS: Number(r.ISS_QTY) || 0 });
-    }
-    const date = r.REC_BILLDATE || r.BILL_DATE;
-    if (date && (Number(r.R_GRY_REC_QTY) || Number(r.R_REC_PCS) || Number(r.R_SHORT_QTY))) {
-      out.push({
-        ...base, DATE: date, ML_PCS: Number(r.R_REC_PCS) || 0, ML_RCPT: Number(r.R_FNS_REC_QTY) || 0,
-        SHRTG_MTS: Number(r.R_SHORT_QTY) || 0, NET_MTS: Number(r.R_GRY_REC_QTY) || 0,
-      });
-    }
-  }
-  return out;
+  return deps.millRows || loadGreyMillRows(companyId);
 }
 
 const closingMts = (g) => round(g.OP_MTS + g.ML_SND_MTS - g.NET_MTS - g.DMG_LOSS);
@@ -46,15 +27,16 @@ const closingPcs = (g) => round(g.OP_PCS + g.ML_SND_PCS - g.ML_PCS);
 async function run(companyId, p = {}, deps = {}) {
   const mode = p.mode || 'item';
   if (!['item', 'category', 'month'].includes(mode)) throw bad(`Unknown report mode: ${mode}`);
-  const all = (await movements(companyId, deps)).filter((r) => !(p.recTo && r.NET_MTS !== undefined && dayKey(r.DATE) > p.recTo));
-  const before = p.from ? all.filter((r) => dayKey(r.DATE) < p.from) : [];
-  const within = all.filter((r) => (!p.from || dayKey(r.DATE) >= p.from) && (!p.to || dayKey(r.DATE) <= p.to));
+  const all = (await movements(companyId, deps)).filter((r) => !(p.recTo && r.__rec && dayKey(r.DATE) > p.recTo));
+  // JSM: OP is the item master's mill opening only; challans of the period, receipts up to the Upto Rec Date
+  const before = all.filter((r) => r.__master);
+  const within = all.filter((r) => !r.__master && (!p.from || dayKey(r.DATE) >= p.from) && (r.__rec || !p.to || dayKey(r.DATE) <= p.to));
 
   const opening = new Map();
   for (const r of before) {
     const cur = opening.get(r.ITEM_NAME) || { mts: 0, pcs: 0, cat: r.GRIT_NAME };
-    cur.mts += (r.ML_SND_MTS || 0) - (r.NET_MTS || 0);
-    cur.pcs += (r.ML_SND_PCS || 0) - (r.ML_PCS || 0);
+    cur.mts += r.OP_MTS || 0;
+    cur.pcs += r.OP_PCS || 0;
     opening.set(r.ITEM_NAME, cur);
   }
   const monthOf = (d) => {

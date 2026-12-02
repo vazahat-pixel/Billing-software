@@ -41,7 +41,9 @@ function fieldOf(choice, fallback) {
 
 /** 1-Pending / 2-Clear / 3-All, each screen testing what JSM's own SQL tests. */
 function statusFilter(raw, pendingTest) {
-  const n = Number(String(raw ?? '1').trim().split('-')[0]) || 1;
+  const s = String(raw ?? '1').trim();
+  if (/^all$/i.test(s)) return () => true;
+  const n = Number(s.split('-')[0]) || 1;
   if (n === 2) return (r) => !pendingTest(r);
   if (n === 3) return () => true;
   return pendingTest;

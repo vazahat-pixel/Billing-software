@@ -96,7 +96,7 @@ class FinancialReportsService {
     const groupMap = new Map();
     for (const b of filtered) {
       const party = b.ledger.linkedPartyId ? partiesById.get(String(b.ledger.linkedPartyId)) : null;
-      const category = categorizeLedger(b.ledger, party?.type);
+      const category = jsmCategory(b.ledger, party?.type); // JSM head of an imported account, else the derived category
       if (!groupMap.has(category)) groupMap.set(category, []);
       groupMap.get(category).push({
         ledgerId: b.ledgerId,
@@ -664,6 +664,8 @@ class FinancialReportsService {
 }
 
 function isTradingLedger(ledger) {
+  // an account brought from JSM: its own head decides (TRADING EXPENSE / INCOME vs PROFIT & LOSS ...)
+  if (ledger.jsmHead) return /^TRADING\b/i.test(String(ledger.jsmHead).trim());
   const sub = String(ledger.subGroup || '').toUpperCase();
   const name = String(ledger.name || '').toUpperCase();
   if (/DIRECT|TRADING/.test(sub)) return true;

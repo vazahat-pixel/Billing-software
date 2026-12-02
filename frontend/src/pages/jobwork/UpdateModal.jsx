@@ -12,6 +12,7 @@ import { buildPuBillRows } from './puBillLookupUtils';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import AccountMasterModal from '../masters/AccountMasterModal';
 import { isJobWorkEntry } from '../../utils/jobWorkKind';
+import { isJobWorkParty } from '../../utils/partyFilter';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -202,7 +203,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
   const partyOptions = useMemo(
     () =>
       (parties || [])
-        .filter((p) => ['Job Worker', 'Both', 'Supplier'].includes(p.type) || (p.group || '').toUpperCase().includes('JOB'))
+        .filter(isJobWorkParty)
         .map((p) => ({
           value: p._id || p.id,
           label: p.name,
@@ -963,8 +964,8 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     if (overIssued) {
       const [lotId, totalQty] = overIssued;
       const lot = (inventoryLots || []).find((iv) => String(iv._id || iv.id) === lotId);
-      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Qty ${totalQty.toFixed(2)} exceeds available stock (${Number(lot?.remainingMtrs || 0).toFixed(2)})`);
-      return;
+      // JSM lets stock go below zero: warn, do not stop the save
+      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Qty ${totalQty.toFixed(2)} exceeds available stock (${Number(lot?.remainingMtrs || 0).toFixed(2)}) — stock will go negative`);
     }
     const overIssuedPcs = [...pcsByLot.entries()].find(([lotId, totalPcs]) => {
       const lot = (inventoryLots || []).find((iv) => String(iv._id || iv.id) === lotId);
@@ -973,8 +974,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     if (overIssuedPcs) {
       const [lotId, totalPcs] = overIssuedPcs;
       const lot = (inventoryLots || []).find((iv) => String(iv._id || iv.id) === lotId);
-      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Pcs ${totalPcs} exceeds available stock (${Number(lot?.remainingPcs || 0)})`);
-      return;
+      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Pcs ${totalPcs} exceeds available stock (${Number(lot?.remainingPcs || 0)}) — stock will go negative`);
     }
 
     setSaving(true);

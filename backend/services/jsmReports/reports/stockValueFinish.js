@@ -11,37 +11,20 @@
  */
 const { orderRows, groupBy, round } = require('../jcEngine');
 const finish = require('./stockFinishNew');
-
-async function rates(companyId, deps) {
-  if (deps.rates) return deps.rates;
-  const Item = require('../../../models/Item');
-  const items = await Item.find({ companyId }).select('name purchaseRate').lean();
-  return new Map(items.map((i) => [String(i.name), Number(i.purchaseRate) || 0]));
-}
+const { loadStockValueRows } = require('../sources/stockDetail');
 
 async function run(companyId, p = {}, deps = {}) {
-  const U = p.pcs ? 'PCS' : 'QTY';
-  const base = await finish.run(companyId, {
-    from: p.from, to: p.to, fromText: p.fromText, toText: p.toText, unit: p.pcs ? '2-Pcs' : '1-Qty', category: '1-Item', mode: 'summary',
-    items: p.items, categories: p.categories, closingZero: true,
-  }, { rows: deps.rows });
-  const rateOf = await rates(companyId, deps);
+  // JSM's own view (TMP_VW_STK_AMOUNT): CLOSING = OP.STOCK + PROCESS + PURCHASE - SALES + SALES RETURN - PURCHASE RETURN
+  const base = deps.valueRows || await loadStockValueRows(companyId, { pcs: Boolean(p.pcs), from: p.from, to: p.to });
   const divisor = p.div100 ? 100 : 1;
-  let rows = base.rows.map((r) => {
-    const rate = rateOf.get(String(r.ITEM_NAME)) || 0;
-    return {
-      ITEM_NAME: r.ITEM_NAME,
-      GRIT_NAME: r.GRIT_NAME,
-      PU_RATE: round(rate),
-      OP_STOCK: r[`OP_${U}`],
-      PROCESS: r[`ML_REC_${U}`],
-      FNS_PU: r[`FNS_PU_${U}`],
-      FNS_SL: r[`FNS_SL_${U}`],
-      SL_RTN: r[`FNS_SLR_${U}`],
-      FNS_RTN: r[`FNS_PUR_${U}`],
-      CL_STOCK: r[`CL_${U}`],
-      STOCK_VALUE: round((r[`CL_${U}`] * rate) / divisor),
-    };
+  const want = (list, v) => !Array.isArray(list) || !list.length || list.includes(v);
+  let rows = base.filter((r) => want(p.items, r.ITEM_NAME) && want(p.categories, r.GRIT_NAME)).map((r) => {
+    const o = { ...r };
+    for (const f of ['OP_STOCK', 'PROCESS', 'FNS_PU', 'FNS_SL', 'SL_RTN', 'FNS_RTN']) o[f] = round(o[f]);
+    o.CL_STOCK = round(o.OP_STOCK + o.PROCESS + o.FNS_PU - o.FNS_SL + o.SL_RTN - o.FNS_RTN);
+    o.PU_RATE = round(o.PU_RATE);
+    o.STOCK_VALUE = round((o.CL_STOCK * o.PU_RATE) / divisor);
+    return o;
   }).filter((r) => [r.OP_STOCK, r.PROCESS, r.FNS_PU, r.FNS_SL, r.SL_RTN, r.FNS_RTN].some((v) => v !== 0));
 
   if (p.byCategory) {

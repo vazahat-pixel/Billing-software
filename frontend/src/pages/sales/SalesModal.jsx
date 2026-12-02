@@ -10,6 +10,7 @@ import { toast } from '../../store/useToastStore';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { Trash2, Plus } from 'lucide-react';
 import AccountMasterModal from '../masters/AccountMasterModal';
+import { isSalesParty } from '../../utils/partyFilter';
 import ItemMasterModal from '../masters/ItemMasterModal';
 import BillSaveNextActions from '../../components/BillSaveNextActions';
 import SalesPrint from './SalesPrint';
@@ -1361,7 +1362,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
   const partyOptions = useMemo(
     () =>
       parties
-        .filter((p) => ['Customer', 'Both'].includes(p.type) || !p.type)
+        .filter(isSalesParty)
         .map((p) => {
           let badge = null;
           const bal = Number(p.outstandingReceivable || 0);

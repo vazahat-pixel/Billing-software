@@ -56,7 +56,18 @@ const SalesSchema = new mongoose.Schema({
   weight: { type: Number, default: 0 },
   eway: { type: String, default: '' },
   remarks: { type: String, default: '' },
+  /** JSM import: the book's ABWML_TYPE (N = left out of stock reports). */
+  bookAbwml: { type: String },
+  /** JSM import: the book's ROW_FINISH (R = grey book; JSM's Grey At Shop stock counts those). */
+  bookRowFinish: { type: String },
   items: [{
+    // JSM stock (set by the JSM import): SGC F = finish line, else grey; IT_QTY as typed; kgs
+    sgc: { type: String },
+    itQty: { type: Number },
+    itTaxable: { type: Number },
+    itNet: { type: Number },
+    gstrTaxable: { type: Number },
+    kgs: { type: Number },
     itemId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Item',

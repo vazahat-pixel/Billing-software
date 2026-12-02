@@ -2,7 +2,7 @@
 
 /** JSM: Reports › JobWork Reports › Receipt Detail (Rpt_JobWork_Receipt_Detail). Unit Pcs/Qty picks variant 1-5 / 6-10. */
 const { detailReport } = require('../detailReport');
-const { loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadMillReceiptLineRows: loadMillReceiptRows } = require('../sources/millReceipt');
 
 const PCS = { Register: 1, Party: 2, Broker: 3, Item: 4, RecItem: 5, Rate: 4, DateWise: 4, It_Desc1: 1 };
 const QTY = { Register: 6, Party: 7, Broker: 8, Item: 9, RecItem: 10, Rate: 6, DateWise: 6, It_Desc1: 6 };

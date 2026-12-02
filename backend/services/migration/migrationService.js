@@ -15,7 +15,7 @@ const { MigrationRun, MigrationRunDocs } = require('../../models/MigrationRun');
 const { scanPackage, loadPackage } = require('./packageReader');
 const { buildPlan } = require('./jsmMapper');
 
-const MODELS = ['SubMaster', 'Warehouse', 'Party', 'LedgerMaster', 'Item', 'InventoryLot', 'StockMovement', 'Purchase', 'Sales', 'Job', 'ReturnInvoice', 'DebitCreditNote', 'PaymentVoucher', 'AccountingEntry', 'BillSettlement'];
+const MODELS = ['SubMaster', 'Warehouse', 'Party', 'LedgerMaster', 'Item', 'InventoryLot', 'StockMovement', 'Purchase', 'Sales', 'Job', 'ReturnInvoice', 'DebitCreditNote', 'PaymentVoucher', 'AccountingEntry', 'BillSettlement', 'OpeningUnadjusted', 'TaxDeduction'];
 const BATCH = 1000;
 const UPLOAD_DIR = process.env.MIGRATION_UPLOAD_DIR || path.join(os.tmpdir(), 'billing-migration');
 const model = (n) => require(`../../models/${n}`);
@@ -267,7 +267,7 @@ async function apply(run, { years } = {}) {
     run.status = 'applied'; run.appliedAt = new Date(); run.summary = summarise(plan); run.progress = { stage: 'done', done: 1, total: 1 };
     run.expectedInternal = undefined;
     await run.save();
-    await MigrationRun.collection.updateOne({ _id: run._id }, { $set: { 'summary.expectedFull': { closing: plan.expected.closing, outstandingByParty: plan.expected.outstandingByParty, masters: plan.expected.masters || {} } } });
+    await MigrationRun.collection.updateOne({ _id: run._id }, { $set: { 'summary.expectedFull': { closing: plan.expected.closing, outstandingByParty: plan.expected.outstandingByParty, masters: plan.expected.masters || {}, negativeLots: plan.expected.negativeLots || 0 } } });
     return run;
   } catch (err) {
     run.status = 'failed'; run.error = String(err.message || err).slice(0, 500); await run.save();
@@ -369,9 +369,9 @@ async function reconcile(run) {
     add('Masters', kind, names.length, names.filter((nm) => set.has(String(nm).trim().toLowerCase())).length);
   }
 
-  // stock never negative
+  // JSM lets stock go below zero: exactly the lots the import left negative (as JSM's stock is), no others
   const neg = await model('InventoryLot').collection.countDocuments({ companyId: cid, $or: [{ remainingMtrs: { $lt: 0 } }, { remainingPcs: { $lt: 0 } }] });
-  add('Stock', 'Lots with negative balance', 0, neg);
+  add('Stock', 'Lots with negative balance', full.negativeLots || 0, neg);
 
   const mismatches = checks.filter((c) => !c.ok);
   const report = { at: new Date(), total: checks.length, matched: checks.length - mismatches.length, mismatched: mismatches.length, ok: mismatches.length === 0, checks, warnings: expected.warnings, warningCount: expected.warningCount };

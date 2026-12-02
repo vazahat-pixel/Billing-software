@@ -19,23 +19,19 @@ const { jsmProfitAndLoss } = require('../finalAccounts');
 
 const round2 = (n) => Number(Number(n || 0).toFixed(2));
 
-// A group sits on the side of its net balance; the P&L heads (Income / Expense ledgers) are not on the
-// Balance Sheet at all — they arrive as the Net Profit / Loss line.
-function sideGroups(groups, want) {
-  return groups.filter((g) => g.balanceType === want && g.lines.length > 0);
-}
-
-function buildLines(groups, want, ticked = null, condensed = false, withStation = false) {
+// One side of JSM's double Balance Sheet: the accounts whose own balance is on that side, under their heads.
+function splitByHead(groups, want, ticked = null, condensed = false, withStation = false) {
   const lines = [];
   let total = 0;
   for (const g of groups) {
-    const matchingLines = ticked ? g.lines.filter((l) => ticked.has(l.name)) : g.lines;
+    const matchingLines = g.lines
+      .filter((l) => !ticked || ticked.has(l.name))
+      .filter((l) => round2((l.debit || 0) - (l.credit || 0)) !== 0 && ((l.debit || 0) - (l.credit || 0) > 0) === (want === 'Dr'));
     if (matchingLines.length === 0) continue;
     let groupTotal = 0;
     const detailLines = [];
     for (const l of matchingLines) {
-      // signed on the group's own side: a debit ledger inside a credit group is shown as a minus, not dropped
-      const v = round2(want === 'Cr' ? l.credit - l.debit : l.debit - l.credit);
+      const v = round2(Math.abs((l.debit || 0) - (l.credit || 0)));
       const label = withStation && l.station ? `${l.name} ( ${l.station} ) ` : l.name;
       detailLines.push({ type: 'detail', label, value: v, ledgerId: l.ledgerId, group: g.name });
       groupTotal += v;
@@ -167,21 +163,25 @@ async function run(companyId, p = {}) {
   const title = yes(p.provisional) ? 'Provisional Balance Sheet' : 'Balance Sheet';
   const period = `${yes(p.provisional) ? 'PROVISIONAL  BALANCE SHEET AS ON DATE' : 'As On'} : ${asOnText}`;
 
-  const [tb, pl] = await Promise.all([
-    financialReportsService.groupedTrialBalance(companyId, { asOn }),
+  // Each account under its own JSM head (MST_ACG_MAST.GRAC_HEAD, kept on imported ledgers as jsmHead) — the
+  // same rows the Final Reports window uses. Income / Expense accounts stay off (they are the Net Profit line).
+  const [rows, pl] = await Promise.all([
+    financialReportsService._jsmRows(companyId, { asOn, includeOpening: true }),
     jsmProfitAndLoss(companyId, { from: p.from, to: asOn }),
   ]);
+  const byHead = new Map();
+  for (const r of rows) {
+    if (!r.hasBalance || r.group === 'Income' || r.group === 'Expenses') continue;
+    if (!byHead.has(r.head)) byHead.set(r.head, []);
+    byHead.get(r.head).push({ ledgerId: r.ledgerId, name: r.name, debit: r.debit, credit: r.credit, station: r.station });
+  }
+  const tb = {
+    groups: [...byHead.entries()]
+      .map(([name, lines]) => ({ name, lines: lines.sort((a, b) => a.name.localeCompare(b.name)) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
 
   const ticked = Array.isArray(p.accounts) && p.accounts.length ? new Set(p.accounts) : null;
-  // leave the Income / Expense ledgers out (they make up the Net Profit line)
-  const LedgerMaster = require('../../../models/LedgerMaster');
-  const plIds = new Set((await LedgerMaster.find({ companyId, group: { $in: ['Income', 'Expenses'] } }).select('_id').lean()).map((l) => String(l._id)));
-  tb.groups = tb.groups
-    .map((g) => {
-      const lines = g.lines.filter((l) => !plIds.has(String(l.ledgerId)));
-      const net = round2(lines.reduce((s, l) => s + (l.debit || 0) - (l.credit || 0), 0));
-      return { ...g, lines, balanceType: net >= 0 ? 'Dr' : 'Cr' };
-    });
   const isCondensed = yes(p.condensed) || p.detail === false || yes(p.summary);
 
   if (format === 'single' && !isCondensed) {
@@ -194,10 +194,12 @@ async function run(companyId, p = {}) {
     liab = alphabetSide(tb.groups, 'Cr', ticked, withStation);
     asset = alphabetSide(tb.groups, 'Dr', ticked, withStation);
   } else {
-    // Group Wise as confirmed against the owner's print; Schedule Wise = the same groups in JSM's schedule order
+    // JSM (A_Class_BalanceSheet_DoubleSideReport): each ACCOUNT goes to the side of its own balance —
+    // HAVING SUM(DR-CR) > 0 = Assets, < 0 = Liabilities — under its head; a head with accounts on both sides
+    // shows on both. Schedule Wise = the same heads in JSM's schedule order.
     const ordered = orderGroups(tb.groups, orderBy === 'schedule' ? 'schedule' : 'group');
-    liab = buildLines(sideGroups(ordered, 'Cr'), 'Cr', ticked, isCondensed, withStation);
-    asset = buildLines(sideGroups(ordered, 'Dr'), 'Dr', ticked, isCondensed, withStation);
+    liab = splitByHead(ordered, 'Cr', ticked, isCondensed, withStation);
+    asset = splitByHead(ordered, 'Dr', ticked, isCondensed, withStation);
   }
   if (!withProfit) {
     return { left: { title: 'LIABILITIES', lines: liab.lines }, right: { title: 'ASSETS', lines: asset.lines }, title, period };

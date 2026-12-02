@@ -10,6 +10,7 @@ const { orderRows, inList, inDateRange, round } = require('../jcEngine');
 const billSrc = require('../sources/billRegister');
 const mrSrc = require('../sources/millReceipt');
 const miSrc = require('../sources/millIssue');
+const { loadGreyShopRows } = require('../sources/stockDetail');
 
 async function loadItemsMeta(companyId) {
   const Item = require('../../../models/Item');
@@ -162,16 +163,6 @@ async function runSizeWise(companyId, p = {}, deps = {}) {
 
 /** Rpt_Stk_Grey_At_Shop_DateWise — date-wise grey item movement at shop. */
 async function runGreyAtShopDateWise(companyId, p = {}, deps = {}) {
-  const [meta, purchases, millIss, millRcp, sales, puRtn] = await Promise.all([
-    deps.items ? { items: deps.items } : loadItemsMeta(companyId),
-    deps.purchases || billSrc.loadPurchaseRegisterRows(companyId),
-    deps.millIssue || miSrc.loadMillIssueRows(companyId, 'millIssue'),
-    deps.millReceipt || mrSrc.loadMillReceiptRows(companyId),
-    deps.sales || billSrc.loadSalesRegisterRows(companyId),
-    deps.purchaseRtn || billSrc.loadReturnRegisterRows(companyId, 'Purchase'),
-  ]);
-
-  const greySet = new Set(meta.items.filter((i) => !i.CATEGORY || i.CATEGORY === 'Grey').map((i) => i.ITEM_NAME));
   const byKey = new Map();
   const ensure = (date, item, grit = '') => {
     const dt = date ? new Date(date).toISOString().slice(0, 10) : '';
@@ -182,32 +173,63 @@ async function runGreyAtShopDateWise(companyId, p = {}, deps = {}) {
     return byKey.get(k);
   };
 
-  for (const it of meta.items) {
-    if (greySet.size && !greySet.has(it.ITEM_NAME)) continue;
-    if (it.OP_QTY !== 0) ensure(p.from || new Date().toISOString().slice(0, 10), it.ITEM_NAME, it.GRIT_NAME).OP_STOCK = round(it.OP_QTY);
-  }
-  for (const b of inDateRange(purchases, 'BILL_DATE', p.from, p.to)) {
-    for (const l of b._lines || []) {
-      if (greySet.size && greySet.has(l.ITEM_NAME) === false) continue;
-      ensure(b.BILL_DATE, l.ITEM_NAME).PURCHASE = round(ensure(b.BILL_DATE, l.ITEM_NAME).PURCHASE + Number(l.IT_QTY || 0));
+  if (!deps.items && !deps.purchases && !deps.millIssue && !deps.millReceipt && !deps.sales && !deps.purchaseRtn) {
+    const all = await loadGreyShopRows(companyId, false);
+    const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+    for (const r of all) {
+      if (r.__master) {
+        if (round(r.OP_STOCK) !== 0) {
+          ensure(p.from || new Date().toISOString().slice(0, 10), r.ITEM_NAME, r.GRIT_NAME).OP_STOCK = round(r.OP_STOCK);
+        }
+        continue;
+      }
+      const dt = dayKey(r.BILL_DATE);
+      if (!dt || (p.from && dt < p.from) || (p.to && dt > p.to)) continue;
+      const row = ensure(dt, r.ITEM_NAME, r.GRIT_NAME);
+      row.PURCHASE = round(row.PURCHASE + Number(r.PURCHASE || 0));
+      row.MILL_GR_RTN = round(row.MILL_GR_RTN + Number(r.MILL_GR_RTN || 0));
+      row.MILL_SEND = round(row.MILL_SEND + Number(r.MILL_SEND || 0));
+      row.GREY_SL = round(row.GREY_SL + Number(r.GREY_SL || 0));
+      row.PU_RTN_GRY = round(row.PU_RTN_GRY + Number(r.PU_RTN_GRY || 0));
     }
-  }
-  for (const m of inDateRange(millIss, 'CHLN_DATE', p.from, p.to)) {
-    ensure(m.CHLN_DATE, m.ITEM).MILL_SEND = round(ensure(m.CHLN_DATE, m.ITEM).MILL_SEND + Number(m.ISS_QTY || 0));
-  }
-  for (const m of inDateRange(millRcp, 'BILL_DATE', p.from, p.to)) {
-    for (const l of m._lines || []) {
-      if (Number(l.GREY_RTN_QTY || 0)) ensure(m.BILL_DATE, l.ITEM_NAME).MILL_GR_RTN = round(ensure(m.BILL_DATE, l.ITEM_NAME).MILL_GR_RTN + Number(l.GREY_RTN_QTY || 0));
+  } else {
+    const [meta, purchases, millIss, millRcp, sales, puRtn] = await Promise.all([
+      deps.items ? { items: deps.items } : loadItemsMeta(companyId),
+      deps.purchases || billSrc.loadPurchaseRegisterRows(companyId),
+      deps.millIssue || miSrc.loadMillIssueRows(companyId, 'millIssue'),
+      deps.millReceipt || mrSrc.loadMillReceiptRows(companyId),
+      deps.sales || billSrc.loadSalesRegisterRows(companyId),
+      deps.purchaseRtn || billSrc.loadReturnRegisterRows(companyId, 'Purchase'),
+    ]);
+
+    const greySet = new Set(meta.items.filter((i) => !i.CATEGORY || i.CATEGORY === 'Grey').map((i) => i.ITEM_NAME));
+    for (const it of meta.items) {
+      if (greySet.size && !greySet.has(it.ITEM_NAME)) continue;
+      if (it.OP_QTY !== 0) ensure(p.from || new Date().toISOString().slice(0, 10), it.ITEM_NAME, it.GRIT_NAME).OP_STOCK = round(it.OP_QTY);
     }
-  }
-  for (const b of inDateRange(sales, 'BILL_DATE', p.from, p.to)) {
-    for (const l of b._lines || []) {
-      if (greySet.size && greySet.has(l.ITEM_NAME)) ensure(b.BILL_DATE, l.ITEM_NAME).GREY_SL = round(ensure(b.BILL_DATE, l.ITEM_NAME).GREY_SL + Number(l.IT_QTY || 0));
+    for (const b of inDateRange(purchases, 'BILL_DATE', p.from, p.to)) {
+      for (const l of b._lines || []) {
+        if (greySet.size && greySet.has(l.ITEM_NAME) === false) continue;
+        ensure(b.BILL_DATE, l.ITEM_NAME).PURCHASE = round(ensure(b.BILL_DATE, l.ITEM_NAME).PURCHASE + Number(l.IT_QTY || 0));
+      }
     }
-  }
-  for (const b of inDateRange(puRtn, 'BILL_DATE', p.from, p.to)) {
-    for (const l of b._lines || []) {
-      if (greySet.size && greySet.has(l.ITEM_NAME)) ensure(b.BILL_DATE, l.ITEM_NAME).PU_RTN_GRY = round(ensure(b.BILL_DATE, l.ITEM_NAME).PU_RTN_GRY + Number(l.IT_QTY || 0));
+    for (const m of inDateRange(millIss, 'CHLN_DATE', p.from, p.to)) {
+      ensure(m.CHLN_DATE, m.ITEM).MILL_SEND = round(ensure(m.CHLN_DATE, m.ITEM).MILL_SEND + Number(m.ISS_QTY || 0));
+    }
+    for (const m of inDateRange(millRcp, 'BILL_DATE', p.from, p.to)) {
+      for (const l of m._lines || []) {
+        if (Number(l.GREY_RTN_QTY || 0)) ensure(m.BILL_DATE, l.ITEM_NAME).MILL_GR_RTN = round(ensure(m.BILL_DATE, l.ITEM_NAME).MILL_GR_RTN + Number(l.GREY_RTN_QTY || 0));
+      }
+    }
+    for (const b of inDateRange(sales, 'BILL_DATE', p.from, p.to)) {
+      for (const l of b._lines || []) {
+        if (greySet.size && greySet.has(l.ITEM_NAME)) ensure(b.BILL_DATE, l.ITEM_NAME).GREY_SL = round(ensure(b.BILL_DATE, l.ITEM_NAME).GREY_SL + Number(l.IT_QTY || 0));
+      }
+    }
+    for (const b of inDateRange(puRtn, 'BILL_DATE', p.from, p.to)) {
+      for (const l of b._lines || []) {
+        if (greySet.size && greySet.has(l.ITEM_NAME)) ensure(b.BILL_DATE, l.ITEM_NAME).PU_RTN_GRY = round(ensure(b.BILL_DATE, l.ITEM_NAME).PU_RTN_GRY + Number(l.IT_QTY || 0));
+      }
     }
   }
 

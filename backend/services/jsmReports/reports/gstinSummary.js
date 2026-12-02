@@ -54,9 +54,10 @@ function enrichBill(b) {
     T_TDS_PER: round(b.T_TDS_PER || 0),
     T_TDS_AMT: round(b.T_TDS_AMT || 0),
     TCS_AMT: round(b.TCS_AMT || 0),
-    TO_QTY1: round(b.TO_QTY || 0),
+    TO_QTY1: round(b.TO_QTY1 ?? b.TO_QTY ?? 0),
     TO_KGS: round(b.TO_KGS || 0),
-    SUB_TOT: round(b.TAXABLE_AMT || 0),
+    // JSM's SUB_TOT is the bill's gross (lines) before its add / less
+    SUB_TOT: round(b.SUB_TOT ?? b.TAXABLE_AMT ?? 0),
     RVRS_CHRG_YN: b.RVRS_CHRG_YN || 'No',
   };
 }

@@ -13,6 +13,7 @@ import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { Plus, Trash2 } from 'lucide-react';
 import { lineShortagePct, lineShtgKgs, lineJobAmt, UNIT_PQ } from './millReceiveCalc';
 import { isMillWorkEntry } from '../../utils/jobWorkKind';
+import { isMillParty } from '../../utils/partyFilter';
 
 const today = () => new Date().toISOString().substring(0, 10);
 
@@ -557,9 +558,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const jobPartyOptions = useMemo(() => {
       const uniqueParties = {};
       (parties || []).forEach((p) => {
-         const type = String(p.type || '');
-         const group = String(p.group || '').toUpperCase();
-         if (group.includes('PROCESS') || group.includes('MILL') || type === 'Job Worker' || type === 'Both') {
+         if (isMillParty(p)) {
             uniqueParties[String(p._id || p.id)] = p.name;
          }
       });

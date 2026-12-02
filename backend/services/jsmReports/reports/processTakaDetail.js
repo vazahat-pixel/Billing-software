@@ -75,23 +75,14 @@ async function loadTakaRows(companyId) {
           DSHORT_QTY: round(t.shortQty || 0, 2),
         });
       });
-    } else if (Array.isArray(j.receipts) && j.receipts.length) {
-      j.receipts.forEach((r, idx) => {
-        rows.push({
-          ...base,
-          DSR_NO: idx + 1,
-          DISS_QTY: idx === 0 ? round(j.issueQty || 0, 3) : 0,
-          DREC_QTY: round(r.greyQty || r.finishQty || 0, 2),
-          DSHORT_QTY: round(r.shortQty || 0, 2),
-        });
-      });
     } else {
+      // JSM_VW_PROCESS_STOCK_TAKADETAIL_WISE outputs one row per challan when I_MILL_CH_TAKA has no sub-rows
       rows.push({
         ...base,
         DSR_NO: 1,
         DISS_QTY: round(j.issueQty || 0, 3),
-        DREC_QTY: round(j.receivedGreyQty ?? j.receivedQty ?? 0, 2),
-        DSHORT_QTY: round(j.wastage || 0, 2),
+        DREC_QTY: 0,
+        DSHORT_QTY: 0,
       });
     }
   }

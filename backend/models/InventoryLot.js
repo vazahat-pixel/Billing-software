@@ -18,9 +18,11 @@ const InventoryLotSchema = new mongoose.Schema({
     ref: 'Purchase',
     default: null
   },
+  /** JSM import: a cutting entry's pieces (I_CUT_DETAIL) — its bill no. and party, for the stock reports. */
+  jsmCut: { billNo: String, partyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Party' } },
   source: {
     type: String,
-    enum: ['purchase', 'opening', 'jobwork', 'job_receive', 'return'],
+    enum: ['purchase', 'opening', 'jobwork', 'job_receive', 'return', 'cutting'],
     default: 'purchase'
   },
   totalPcs: {
@@ -41,7 +43,7 @@ const InventoryLotSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['Available', 'Partially Used', 'Closed'],
+    enum: ['Available', 'Partially Used', 'Closed', 'Negative Stock'],
     default: 'Available'
   },
   /** Operational hold — blocks issue/sale (Sprint 2.3) */

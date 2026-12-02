@@ -70,6 +70,11 @@ const DebitCreditNoteSchema = new mongoose.Schema({
 
   /** Original document this note adjusts. */
   billNo: { type: String, default: '' },
+  /** The supplier's own note number as filed on the GST portal (JSM A2_BILLNO) — GSTR-2B matching keys on it. */
+  portalBillNo: { type: String, default: '' },
+  /** JSM import: the journal's own DR / CR account names (JSM's daily transaction prints them as book and party). */
+  jsmDrAccount: { type: String },
+  jsmCrAccount: { type: String },
   billDate: { type: Date },
   againstInvoiceNo: { type: String },
   /** Real reference, not free text — set when picked through Adjust Against Bill. */
@@ -79,6 +84,16 @@ const DebitCreditNoteSchema = new mongoose.Schema({
     enum: ['SalesInvoice', 'PurchaseBill', 'JobWorkCharges', ''],
     default: '',
   },
+  /** Bills this note was adjusted against, as JSM keeps them (T_JV_GST_BILL) — one note can close several bills. */
+  billAdjustments: [{
+    _id: false,
+    invoiceId: { type: mongoose.Schema.Types.ObjectId },
+    invoiceNo: { type: String, default: '' },
+    billType: { type: String, default: '' },
+    amount: { type: Number, default: 0 },
+    /** false where JSM's outstanding does not take it off (a last-year purchase / mill / job bill). */
+    countsInOutstanding: { type: Boolean, default: undefined },
+  }],
 
   amount: {
     type: Number,

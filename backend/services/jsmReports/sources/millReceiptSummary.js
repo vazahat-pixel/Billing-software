@@ -21,7 +21,40 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
   // Job Receipt and Mill Receipt are separate registers in JSM — each report shows only its own side.
   const mine = ofKind(jobs, bookModule === 'jobRec' ? 'Job' : 'Mill');
 
-  return mine.map((j) => {
+  // JSM import: one row per mill / job work bill (I_MILL_GP / I_JOB_RECEIPT), as JSM lists them — a challan can
+  // carry several bills and a bill several challans; pcs / qty come from the receipts booked on that bill.
+  const recByBill = new Map();
+  for (const j of mine) {
+    if (!j.jsmBilled) continue;
+    for (const r of j.receipts || []) {
+      const k = `${String(j.workerId?._id || j.workerId)}|${r.billNo}`;
+      const t = recByBill.get(k) || { pcs: 0, qty: 0, grey: 0, fold: 0 };
+      t.pcs += Number(r.pcs || 0); t.qty = round(t.qty + Number(r.finishQty || 0)); t.grey = round(t.grey + Number(r.greyQty || 0)); t.fold = round(t.fold + Number(r.foldQty || 0));
+      recByBill.set(k, t);
+    }
+  }
+  const units = [];
+  for (const j of mine) {
+    if (!j.jsmBilled) { units.push({ j }); continue; }
+    (j.processBills || []).forEach((b, i) => units.push({ j, b, i, rec: recByBill.get(`${String(j.workerId?._id || j.workerId)}|${b.billNo}`) || { pcs: 0, qty: 0, grey: 0 } }));
+  }
+
+  return units.map(({ j, b, i, rec }) => {
+    if (b) {
+      const date = b.billDate ? new Date(b.billDate) : null;
+      const gross = round(Number(b.taxable || 0));
+      const tds = round(Number(b.tdsAmount || 0));
+      return {
+        CO_ENT_NO: `${j._id}-${i}`, ENT_NO: `${j._id}-${i}`, BOOK: bookName, REGISTER: bookName,
+        MILL: j.workerId?.name || '', PARTY: j.workerId?.name || '', MSME_TYPE: j.workerId?.msmeType || '', GSTIN_NO: j.workerId?.gstin || '', PARTY_MOBILE: j.workerId?.mobile || '',
+        SRAL_NO: '', NCBILL_NO: String(b.billNo || ''), A2_BILLNO: String(b.portalBillNo || ''), BILL_DATE: date, DATEWISE: date,
+        MONTH: date ? MONTHS[date.getUTCMonth()] : '', MONTH_NO: date ? date.getUTCMonth() + 1 : null, YEAR_NO: date ? date.getUTCFullYear() : null,
+        SGC: '1', TO_PCS: rec.pcs, TO_REC_QTY: rec.qty, TO_SND_QTY: rec.grey, TO_SND_KGS: 0, TO_REC_KGS: 0,
+        SUB_TOT: b.subTot != null ? round(b.subTot) : gross, T_ADDLESS: b.subTot != null ? round(gross - b.subTot) : 0, TAXABLE_AMT: gross, TO_FOLD_QTY: rec.fold || 0,
+        SGST_AMT: round(Number(b.sgst || 0)), CGST_AMT: round(Number(b.cgst || 0)), IGST_AMT: round(Number(b.igst || 0)),
+        TDS_PER: gross ? round((tds / gross) * 100) : 0, TDS_AMT: tds, NET_TOT: round(Number(b.netAmount || 0)), FNL_AMT: round(Number(b.netAmount || 0) - tds),
+      };
+    }
     const date = j.receiveDate ? new Date(j.receiveDate) : (j.issueDate ? new Date(j.issueDate) : null);
     const qty = Number(j.receivedQty || 0);
     const gross = Number(j.processCharges || 0) || round(qty * Number(j.jobRate || 0));

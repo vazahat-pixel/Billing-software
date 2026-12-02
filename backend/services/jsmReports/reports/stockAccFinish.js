@@ -13,7 +13,8 @@
 const { orderRows, inList, groupBy, round, MONTHS } = require('../jcEngine');
 const src = require('../sources/billRegister');
 
-const BILL_VALUE = { 1: 'IT_QTY', 2: 'IT_PCS', 3: 'IT_KGS' };
+// JSM reads the lines' own it_qty / it_pcs / it_kgs (IT_QTY as typed, not the folded IT_QTY1)
+const BILL_VALUE = { 1: 'IT_QTY_RAW', 2: 'IT_PCS', 3: 'IT_KGS' };
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const bad = (m) => Object.assign(new Error(m), { status: 400 });
 const G1 = { Item: 'ITEM_NAME', Category: 'GRIT_NAME' };
@@ -33,7 +34,7 @@ async function movements(companyId, by) {
     for (const b of bills) {
       for (const l of b._lines || []) {
         rows.push({
-          ITEM_NAME: l.ITEM_NAME || '', GRIT_NAME: l.ITEM_CATEGORY || l.ITEM_GROUP || '',
+          ITEM_NAME: l.ITEM_NAME || '', GRIT_NAME: l.ITEM_GRIT_NAME || l.ITEM_CATEGORY || l.ITEM_GROUP || '',
           BILL_DATE: b.BILL_DATE, BOOK_NAME: b.BOOK || '', [field]: round(Number(l[value] || 0)),
         });
       }
@@ -43,12 +44,15 @@ async function movements(companyId, by) {
   add(sl, 'SALES');
   add(slr, 'SL_RTN');
   add(pur, 'PU_RTN');
-  if (by === 1) {
+  {
+    // JSM: the item master's op_qty / op_pcs / op_kgs (the finish opening; a JSM import keeps it apart from the grey one)
     const Item = require('../../../models/Item');
-    const items = await Item.find({ companyId }).select('name group category openingQty').lean();
+    const items = await Item.find({ companyId, isDeleted: { $ne: true } }).select('name group category categoryLabel openingQty openingPcs jsmOpening').lean();
     for (const i of items) {
-      const op = round(Number(i.openingQty || 0));
-      if (op) rows.push({ ITEM_NAME: i.name || '', GRIT_NAME: i.category || i.group || '', BILL_DATE: null, BOOK_NAME: '', OP_STOCK: op, __master: true });
+      const j = i.jsmOpening;
+      const raw = j && j.qty != null ? ({ 1: j.qty, 2: j.pcs, 3: j.kgs })[by] : (by === 1 ? i.openingQty : (by === 2 ? i.openingPcs : 0));
+      const op = round(Number(raw || 0));
+      if (op) rows.push({ ITEM_NAME: i.name || '', GRIT_NAME: i.categoryLabel || i.category || i.group || '', BILL_DATE: null, BOOK_NAME: '', OP_STOCK: op, __master: true });
     }
   }
   return rows;

@@ -14,6 +14,7 @@ const { orderRows, inList, groupBy, round, MONTHS } = require('../jcEngine');
 const src = require('../sources/billRegister');
 const { loadMillIssueRows } = require('../sources/millIssue');
 const { loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadStockDetailRows, finishColumns, finishClosing, FINISH_COLS } = require('../sources/stockDetail');
 
 const UNITS = { 1: 'QTY', 2: 'PCS', 3: 'KGS' };
 const BILL_VALUE = { QTY: 'IT_QTY', PCS: 'IT_PCS', KGS: 'IT_KGS' };
@@ -29,50 +30,18 @@ const unitOf = (v) => {
 };
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 
+// JSM: JSM_VW_STOCK_DETAIL_FINISH over JSM_VW_STOCK_DETAIL — the same movements, read from the books by stockDetail
 async function movements(companyId, U) {
-  const [purchases, sales, salesRtn, purchaseRtn, millRec, jobIss, jobRec] = await Promise.all([
-    src.loadPurchaseRegisterRows(companyId),
-    src.loadSalesRegisterRows(companyId),
-    src.loadReturnRegisterRows(companyId, 'Sales'),
-    src.loadReturnRegisterRows(companyId, 'Purchase'),
-    loadMillReceiptRows(companyId, 'millRec'),
-    loadMillIssueRows(companyId, 'jobIssue'),
-    loadMillReceiptRows(companyId, 'jobRec'),
-  ]);
   const rows = [];
-  const bills = (list, field) => {
-    for (const b of list) {
-      for (const l of b._lines || []) {
-        if (!isFinish(l.ITEM_CATEGORY)) continue;
-        rows.push({ ITEM_NAME: l.ITEM_NAME || '', GRIT_NAME: l.ITEM_CATEGORY || l.ITEM_GROUP || '', BILLDATE: b.BILL_DATE, [field]: round(Number(l[BILL_VALUE[U]] || 0)) });
-      }
-    }
-  };
-  bills(purchases, 'FNS_PU');
-  bills(sales, 'FNS_SL');
-  bills(salesRtn, 'FNS_SLR');
-  bills(purchaseRtn, 'FNS_PUR');
-  const jobs = (list, field, item, valueKey, date) => {
-    for (const j of list) rows.push({ ITEM_NAME: j[item] || '', GRIT_NAME: '', BILLDATE: j[date], [field]: round(Number(j[valueKey] || 0)) });
-  };
-  jobs(millRec, 'ML_REC', 'RECITEM', JOB_REC_VALUE[U], 'BILL_DATE');
-  jobs(jobIss, 'JB_ISS', 'ITEM', JOB_ISS_VALUE[U], 'CHLN_DATE');
-  jobs(jobRec, 'JB_REC', 'RECITEM', JOB_REC_VALUE[U], 'BILL_DATE');
-
-  const Item = require('../../../models/Item');
-  const items = await Item.find({ companyId }).select('name group category openingQty').lean();
-  for (const i of items) {
-    if (!isFinish(i.category || i.group)) continue;
-    // The item master holds one opening figure (metres); the other units have none recorded.
-    const opening = U === 'QTY' ? round(Number(i.openingQty || 0)) : 0;
-    if (opening) rows.push({ ITEM_NAME: i.name || '', GRIT_NAME: i.category || i.group || '', BILLDATE: null, __opening: true, OP: opening });
+  for (const r of await loadStockDetailRows(companyId)) {
+    const cols = finishColumns(r, U);
+    if (!cols) continue;
+    rows.push({ ITEM_NAME: r.ITEM_NAME, GRIT_NAME: r.GRIT_NAME, BILLDATE: r.BILLDATE, __opening: r.BK_TYPE === 'OPENING', ...cols });
   }
   return rows;
 }
 
-const IN = ['OP', 'ML_REC', 'FNS_PU', 'FNS_SLR', 'JB_REC'];
-const OUT = ['FNS_SL', 'FNS_PUR', 'JB_ISS', 'ML_RF'];
-const ALL = ['OP', 'ML_RF', 'ML_REC', 'FNS_PU', 'FNS_SL', 'FNS_SLR', 'FNS_PUR', 'JB_ISS', 'JB_REC', 'ML_RECRF'];
+const ALL = FINISH_COLS;
 
 const monthLabel = (d) => {
   const t = new Date(d);
@@ -91,8 +60,7 @@ async function run(companyId, p = {}, deps = {}) {
   const within = all.filter((r) => !r.__opening && r.BILLDATE && (!p.from || dayKey(r.BILLDATE) >= p.from) && (!p.to || dayKey(r.BILLDATE) <= p.to));
   const openingOf = new Map();
   for (const r of before) {
-    const net = r.__opening ? r.OP
-      : IN.reduce((t, f) => t + Number(r[f] || 0), 0) - OUT.reduce((t, f) => t + Number(r[f] || 0), 0);
+    const net = finishClosing(r, U);
     const k = r.ITEM_NAME;
     const cur = openingOf.get(k) || { net: 0, cat: r.GRIT_NAME };
     cur.net += net;
@@ -112,7 +80,7 @@ async function run(companyId, p = {}, deps = {}) {
   const grouped = groupBy(rows, keys, { sum: ALL }, (first) => ({ GRIT_NAME: first.GRIT_NAME, ITEM_NAME: first.ITEM_NAME, BILLDATE: first.BILLDATE }))
     .map((g) => {
       for (const f of ALL) g[f] = round(g[f] || 0);
-      const cl = round(IN.reduce((t, f) => t + g[f], 0) - OUT.reduce((t, f) => t + g[f], 0));
+      const cl = round(finishClosing(g, U));
       const out = { ITEM_NAME: byCategory && mode === 'summary' ? g.GRIT_NAME : g.ITEM_NAME, GRIT_NAME: g.GRIT_NAME, BILLDATE: mode === 'summary' ? null : (g.__period ?? g.BILLDATE), [`CL_${U}`]: cl };
       for (const f of ALL) out[`${f}_${U}`] = g[f];
       if (mode !== 'summary') out.BILLDATE = g.__period;

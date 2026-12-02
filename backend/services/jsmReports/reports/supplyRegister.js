@@ -25,6 +25,7 @@
  */
 const { orderRows, inList, inDateRange, groupBy, round, MONTHS } = require('../jcEngine');
 const src = require('../sources/billRegister');
+const mrSrc = require('../sources/millReceipt');
 
 /** The Order By choices and the column each one gathers on. */
 const GROUP_FIELDS = {
@@ -77,29 +78,29 @@ function supplyRow(r, entType, bookName) {
   };
 }
 
-/** The notes of one side, which JSM lists under CREDIT NOTE and DEBIT NOTE. */
-async function noteRows(companyId, noteType) {
+/** The notes of one side, separated into Expense JVs (EXP) vs Credit/Debit Notes. */
+async function noteRows(companyId) {
   const DebitCreditNote = require('../../../models/DebitCreditNote');
   require('../../../models/Party');
-  const notes = await DebitCreditNote.find({ companyId, noteType })
+  const notes = await DebitCreditNote.find({ companyId })
     .populate('partyId', 'name state gstin type')
     .lean();
 
-  return notes.map((n) => {
+  const mapNote = (n, entType, bookName) => {
     const date = n.date ? new Date(n.date) : null;
     return {
       ENT_NO: String(n._id),
-      ENT_TYPE: `${noteType.toUpperCase()} NOTE`,
-      BOOK: `${noteType.toUpperCase()} NOTE`,
-      REGISTER: `${noteType.toUpperCase()} NOTE`,
+      ENT_TYPE: entType,
+      BOOK: bookName,
+      REGISTER: bookName,
       BILL_NO: n.vNo || n.noteNo || '',
       BILL_DATE: n.date,
       PARTY: n.partyName || n.partyId?.name || '',
-      GST_NO: n.partyId?.gstin || '',
-      STATE_NAME: n.partyId?.state || '',
+      GST_NO: n.partyId?.gstin || n.partyGstin || '',
+      STATE_NAME: n.partyId?.state || n.placeOfSupply || '',
       TYPE: n.partyId?.type || '',
       TAX_RATE: round(n.gstRate),
-      BILL_AMT: round(n.totalAmount ?? n.amount ?? 0),
+      BILL_AMT: round(n.netAmount ?? n.totalAmount ?? n.amount ?? 0),
       TAXABLE_AMT: round(n.taxableAmount),
       SGST_AMT: round(n.sgst),
       CGST_AMT: round(n.cgst),
@@ -107,20 +108,64 @@ async function noteRows(companyId, noteType) {
       MONTH_NAME: date ? MONTHS[date.getUTCMonth()] : '',
       MONTH_NO: date ? date.getUTCMonth() + 1 : 0,
       YEAR_NO: date ? date.getUTCFullYear() : 0,
+      _expInc: String(n.expInc || '').toUpperCase(),
+      _noteType: n.noteType,
+      _gstSum: round((Number(n.cgst) || 0) + (Number(n.sgst) || 0) + (Number(n.igst) || 0)),
     };
-  });
+  };
+
+  return {
+    credit: notes.filter((n) => n.noteType === 'Credit').map((n) => mapNote(n, 'SCN', 'CREDIT NOTE')),
+    debitParty: notes.filter((n) => n.noteType === 'Debit' && String(n.expInc || '').toUpperCase() !== 'E')
+      .map((n) => mapNote(n, 'PDN', 'DEBIT NOTE')),
+    expenseGst: notes.filter((n) => n.noteType === 'Debit' && String(n.expInc || '').toUpperCase() === 'E')
+      .map((n) => mapNote(n, 'EXP', 'EXPENSE GST'))
+      .filter((r) => r._gstSum > 0),
+  };
+}
+
+function receiptSupplyRow(r, entType, bookName) {
+  const date = r.BILL_DATE ? new Date(r.BILL_DATE) : null;
+  const sgst = round(r.SGST_AMT || 0);
+  const cgst = round(r.CGST_AMT || 0);
+  const igst = round(r.IGST_AMT || 0);
+  const taxable = round(r.TAXABLE_AMT ?? r.SUB_TOT ?? 0);
+  const gst = round(sgst + cgst + igst);
+  return {
+    ENT_NO: r.ENT_NO || '',
+    ENT_TYPE: entType,
+    BOOK: bookName || r.BOOK || '',
+    REGISTER: bookName || r.BOOK || '',
+    BILL_NO: r.NCBILL_NO || '',
+    BILL_DATE: r.BILL_DATE,
+    PARTY: r.PARTY || '',
+    GST_NO: r.GSTIN_NO || '',
+    STATE_NAME: r.STATION || '',
+    TYPE: r.TYPE || '',
+    TAX_RATE: taxable > 0 ? round((gst / taxable) * 100) : round(r.TAX_RATE || 0),
+    BILL_AMT: round(r.NET_TOT ?? (taxable + gst)),
+    TAXABLE_AMT: taxable,
+    SGST_AMT: sgst,
+    CGST_AMT: cgst,
+    IGST_AMT: igst,
+    MONTH_NAME: date ? MONTHS[date.getUTCMonth()] : '',
+    MONTH_NO: date ? date.getUTCMonth() + 1 : 0,
+    YEAR_NO: date ? date.getUTCFullYear() : 0,
+  };
 }
 
 function supplyReport(spec) {
   async function allRows(companyId) {
-    const [bills, returns, notes] = await Promise.all([
+    const [bills, returns, allNotes, millRows, jobRows] = await Promise.all([
       spec.loadBills(companyId),
       src.loadReturnRegisterRows(companyId, spec.returnType),
-      noteRows(companyId, spec.noteType),
+      noteRows(companyId),
+      spec.includeReceipts ? mrSrc.loadReceiptGstRows(companyId, 'Mill') : Promise.resolve([]),
+      spec.includeReceipts ? mrSrc.loadJobReceiptRows(companyId) : Promise.resolve([]),
     ]);
     // JSM's ALL_OUTWARD_SUPPLY_SALES_MAIN / ALL_INWARD_SUPPLY_PURCHASE_MAIN take a return (SLR / PUR) and
     // the note that cuts the supply (Credit Note on sales, Debit Note on purchase) as MINUS figures, so
-    // the totals are the net supply GSTR-3B reports. They were added here as plus figures.
+    // the totals are the net supply GSTR-3B reports.
     const minus = (r) => ({
       ...r,
       BILL_AMT: -Math.abs(r.BILL_AMT || 0),
@@ -129,10 +174,21 @@ function supplyReport(spec) {
       CGST_AMT: -Math.abs(r.CGST_AMT || 0),
       IGST_AMT: -Math.abs(r.IGST_AMT || 0),
     });
+    if (spec.side === 'inward') {
+      return [
+        ...bills.map((r) => supplyRow(r, 'BILL')),
+        ...returns.map((r) => minus(supplyRow(r, spec.returnLabel, spec.returnLabel))),
+        ...millRows.map((r) => receiptSupplyRow(r, 'ML', 'PROCESS CHARGE')),
+        ...jobRows.map((r) => receiptSupplyRow(r, 'WK', 'JOBWORK BOOK')),
+        ...allNotes.expenseGst,
+        ...allNotes.debitParty.map(minus),
+      ];
+    }
     return [
       ...bills.map((r) => supplyRow(r, 'BILL')),
       ...returns.map((r) => minus(supplyRow(r, spec.returnLabel, spec.returnLabel))),
-      ...notes.map(minus),
+      ...allNotes.debitParty,
+      ...allNotes.credit.map(minus),
     ];
   }
 
@@ -208,20 +264,22 @@ function supplyReport(spec) {
 
 module.exports = {
   outward: supplyReport({
+    side: 'outward',
     noun: 'Outward',
     loadBills: (c) => src.loadSalesRegisterRows(c),
     returnType: 'Sales',
     returnLabel: 'SALES RETURN',
-    noteType: 'Credit',
+    includeReceipts: false,
     detailView: 'JSM_VW_ALL_OUTWARD_SUPPLY_SALES_DET',
     summaryView: 'JSM_VW_ALL_OUTWARD_SUPPLY_SALES_SUM',
   }),
   inward: supplyReport({
+    side: 'inward',
     noun: 'Inward',
     loadBills: (c) => src.loadPurchaseRegisterRows(c),
     returnType: 'Purchase',
     returnLabel: 'PURCHASE RETURN',
-    noteType: 'Debit',
+    includeReceipts: true,
     detailView: 'JSM_VW_ALL_INWARD_SUPPLY_PURCHASE_DET',
     summaryView: 'JSM_VW_ALL_INWARD_SUPPLY_PURCHASE_SUM',
   }),

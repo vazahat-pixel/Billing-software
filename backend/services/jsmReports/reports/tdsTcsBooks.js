@@ -82,7 +82,7 @@ async function loadTdsBook(companyId) {
     out.push(tdsRow(base, {
       ENT_NO: 0, ENT_DATE: d.transactionDate, TDSHEAD: d.section || 'TDS ACCOUNT', PARTY: d.partyName || '',
       PANNO: d.pan || '', AMOUNT: round(d.taxableAmount), TDS_PER: num(d.rate), TDS_AMT: round(d.deductedAmount),
-      NCBILL_NO: d.refNo || '', SP_TYPE: d.refType || '',
+      NCBILL_NO: d.refNo || '', SP_TYPE: d.jsmSpType || d.refType || '',
     }));
   }
   for (const b of purchases) {
@@ -115,6 +115,9 @@ async function loadTdsBook(companyId) {
     }));
   }
   for (const j of receipts) covered.add(String(j._id));
+  // a purchase bill or note listed above is not listed again from its ledger posting (the TDS line of its own voucher)
+  for (const b of purchases) covered.add(String(b._id));
+  for (const n of notes) covered.add(String(n._id));
   out.push(...await ledgerTdsRows(companyId, base, covered));
   return out.map((r, i) => ({ ...r, ENT_NO: i + 1, SRAL_NO: i + 1 }));
 }

@@ -27,8 +27,9 @@ async function loadLedgerStats(companyId, deps = {}) {
       if (!id) continue;
       if (!totals.has(id)) totals.set(id, { dr: 0, cr: 0, clrDr: 0, clrCr: 0 });
       const t = totals.get(id);
-      const d = Number(l.debit || 0);
-      const c = Number(l.credit || 0);
+      const amt = Number(l.amount || 0);
+      const d = l.type === 'Dr' ? amt : Number(l.debit || 0);
+      const c = l.type === 'Cr' ? amt : Number(l.credit || 0);
       t.dr += d;
       t.cr += c;
       if (cleared) { t.clrDr += d; t.clrCr += c; }
@@ -42,7 +43,7 @@ async function loadLedgerStats(companyId, deps = {}) {
     })
     .map((l) => {
       const t = totals.get(String(l._id)) || { dr: 0, cr: 0, clrDr: 0, clrCr: 0 };
-      const op = String(l.openingType || '').toUpperCase() === 'CR' ? -Number(l.openingBalance || 0) : Number(l.openingBalance || 0);
+      const op = String(l.openingBalanceType || l.openingType || '').toUpperCase() === 'CR' ? -Number(l.openingBalance || 0) : Number(l.openingBalance || 0);
       const gn = String(l.accountGroupId?.name || l.name || '').toUpperCase();
       const isCash = l.isCashAccount || gn.includes('CASH');
       return {

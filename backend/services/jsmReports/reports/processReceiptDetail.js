@@ -2,7 +2,7 @@
 
 /** JSM: Reports › Process Reports › Receipt Detail (Rpt_Process_Receipt_Detail). */
 const { detailReport } = require('../detailReport');
-const { loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadMillReceiptLineRows: loadMillReceiptRows } = require('../sources/millReceipt');
 
 module.exports = detailReport({
   load: loadMillReceiptRows,

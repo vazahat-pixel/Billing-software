@@ -15,7 +15,7 @@
  * Reads the same mill receipts the Process Receipt reports already use; nothing is recomputed.
  */
 const { orderRows, inList, inDateRange, groupBy, round } = require('../jcEngine');
-const { loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadMillReceiptLineRows: loadMillReceiptRows } = require('../sources/millReceipt');
 
 /**
  * JSM's own levels per Category Wise option, and the same with its Month Wise box ticked.

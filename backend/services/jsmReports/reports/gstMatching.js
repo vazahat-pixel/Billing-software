@@ -136,9 +136,11 @@ async function loadPurchasesForMatch(companyId, p0, deps) {
       const sign = kind === 'D' ? -1 : 1;
       const vno = n.vNo || n.billNo || '';
       const prefix = kind === 'E' ? '' : kind;
+      // JSM: A2_BILLNO (the supplier's own note number on the portal) when filled, else D / C + voucher no
+      const a2 = String(n.portalBillNo || '').trim();
       return [{
-        ENT_NO: String(n._id), CO_PATH: '', BILL_DATE: n.date, NCBILL_NO: kind === 'E' ? (n.billNo || vno) : `${prefix}${vno}`,
-        MATCH_NO: kind === 'E' ? `PU-${n.billNo || vno}` : `${kind === 'D' ? 'DN' : 'CN'}-${vno}`, BOOK: n.accountHeadName || (kind === 'E' ? 'EXPENSE' : kind === 'D' ? 'DEBIT NOTE' : 'CREDIT NOTE'),
+        ENT_NO: String(n._id), CO_PATH: '', BILL_DATE: n.date, NCBILL_NO: kind === 'E' ? (n.billNo || vno) : (a2 || `${prefix}${vno}`),
+        MATCH_NO: kind === 'E' ? `PU-${n.billNo || vno}` : `${kind === 'D' ? 'DN' : 'CN'}-${a2 || vno}`, BOOK: n.accountHeadName || (kind === 'E' ? 'EXPENSE' : kind === 'D' ? 'DEBIT NOTE' : 'CREDIT NOTE'),
         PARTY: n.partyName || '', GSTIN_NO: n.partyGstin || gstinOf.get(String(n.partyId)) || '', TAX_RATE: round(n.gstRate || 0),
         BILL_AMT: sign * round(n.netAmount ?? n.amount ?? 0), TAXABLE_AMT: sign * round(n.taxableAmount || 0),
         SGST_AMT: sign * round(n.sgst || 0), CGST_AMT: sign * round(n.cgst || 0), IGST_AMT: sign * round(n.igst || 0),
@@ -149,22 +151,23 @@ async function loadPurchasesForMatch(companyId, p0, deps) {
   const hasGst = (r) => Math.abs(Number(r.SGST_AMT || 0)) + Math.abs(Number(r.CGST_AMT || 0)) + Math.abs(Number(r.IGST_AMT || 0)) > 0.004;
   const rows = [
     ...inDateRange(pu, 'BILL_DATE', p.from, p.to).filter(hasGst).map((r) => ({
-      ENT_NO: r.ENT_NO, CO_PATH: r.CO_PATH, BILL_DATE: r.BILL_DATE, NCBILL_NO: r.NCBILL_NO,
-      MATCH_NO: `PU-${r.NCBILL_NO}`, BOOK: r.BOOK, PARTY: r.PARTY, GSTIN_NO: r.GSTIN_NO,
+      // JSM: ORD_NO (the supplier's portal bill no.) when filled, else the bill no.
+      ENT_NO: r.ENT_NO, CO_PATH: r.CO_PATH, BILL_DATE: r.BILL_DATE, NCBILL_NO: r.A2_BILLNO || r.NCBILL_NO,
+      MATCH_NO: `PU-${r.A2_BILLNO || r.NCBILL_NO}`, BOOK: r.BOOK, PARTY: r.PARTY, GSTIN_NO: r.GSTIN_NO,
       TAX_RATE: round(r.GST_RATE || 0), BILL_AMT: round(r.NET_TOT), TAXABLE_AMT: round(r.TAXABLE_AMT),
       SGST_AMT: round(r.SGST_AMT), CGST_AMT: round(r.CGST_AMT), IGST_AMT: round(r.IGST_AMT),
       PU_TYPE: 'PU', INV_TYPE: 'B2B', RVRS_CHRG_YN: r.RVRS_CHRG_YN || 'No', R_CON_DATE: null,
     })),
     ...inDateRange(mill, 'BILL_DATE', p.from, p.to).filter(hasGst).map((r) => ({
-      ENT_NO: r.ENT_NO, CO_PATH: r.CO_PATH, BILL_DATE: r.BILL_DATE, NCBILL_NO: r.NCBILL_NO || r.CHALLAN_NO,
-      MATCH_NO: `PU-${r.NCBILL_NO || r.CHALLAN_NO}`, BOOK: 'MILL', PARTY: r.PARTY, GSTIN_NO: r.GSTIN_NO || '',
+      ENT_NO: r.ENT_NO, CO_PATH: r.CO_PATH, BILL_DATE: r.BILL_DATE, NCBILL_NO: r.A2_BILLNO || r.NCBILL_NO || r.CHALLAN_NO,
+      MATCH_NO: `PU-${r.A2_BILLNO || r.NCBILL_NO || r.CHALLAN_NO}`, BOOK: 'MILL', PARTY: r.PARTY, GSTIN_NO: r.GSTIN_NO || '',
       TAX_RATE: round(r.TAX_RATE || 0), BILL_AMT: round(r.NET_TOT), TAXABLE_AMT: round(r.TAXABLE_AMT || r.SUB_TOT),
       SGST_AMT: round(r.SGST_AMT), CGST_AMT: round(r.CGST_AMT), IGST_AMT: round(r.IGST_AMT),
       PU_TYPE: 'ML', INV_TYPE: 'B2B', RVRS_CHRG_YN: 'No', R_CON_DATE: null,
     })),
     ...inDateRange(job, 'BILL_DATE', p.from, p.to).filter(hasGst).map((r) => ({
-      ENT_NO: r.ENT_NO, CO_PATH: r.CO_PATH, BILL_DATE: r.BILL_DATE, NCBILL_NO: r.NCBILL_NO || r.CHALLAN_NO,
-      MATCH_NO: `PU-${r.NCBILL_NO || r.CHALLAN_NO}`, BOOK: 'WORK', PARTY: r.PARTY, GSTIN_NO: r.GSTIN_NO || '',
+      ENT_NO: r.ENT_NO, CO_PATH: r.CO_PATH, BILL_DATE: r.BILL_DATE, NCBILL_NO: r.A2_BILLNO || r.NCBILL_NO || r.CHALLAN_NO,
+      MATCH_NO: `PU-${r.A2_BILLNO || r.NCBILL_NO || r.CHALLAN_NO}`, BOOK: 'WORK', PARTY: r.PARTY, GSTIN_NO: r.GSTIN_NO || '',
       TAX_RATE: round(r.TAX_RATE || 0), BILL_AMT: round(r.NET_TOT), TAXABLE_AMT: round(r.TAXABLE_AMT || r.SUB_TOT),
       SGST_AMT: round(r.SGST_AMT), CGST_AMT: round(r.CGST_AMT), IGST_AMT: round(r.IGST_AMT),
       PU_TYPE: 'WK', INV_TYPE: 'B2B', RVRS_CHRG_YN: 'No', R_CON_DATE: null,
@@ -330,6 +333,15 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
     };
   }
 
+  // JSM: a portal row missing in the books shows the account's own name for that GSTIN (MST_AC_MAST), else the portal's
+  const nameByGstin = new Map();
+  if (portal.length && require('mongoose').isValidObjectId(companyId)) {
+    const Party = require('../../../models/Party');
+    const gstins = [...new Set(portal.map((x) => normStr(x.GSTIN_NO)).filter(Boolean))];
+    for (const pa of await Party.find({ companyId, gstin: { $in: gstins }, isDeleted: { $ne: true } }).select('name gstin gstinSeq').sort({ gstinSeq: 1 }).lean()) {
+      if (!nameByGstin.has(normStr(pa.gstin))) nameByGstin.set(normStr(pa.gstin), pa.name);
+    }
+  }
   const pMap = new Map();
   for (const x of portal) {
     const k = keyOf(x.GSTIN_NO, x.XINV_NO || x.INV_NO, x.SL_TYPE === 'CDNR' ? 'DN' : 'PU');
@@ -365,7 +377,7 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
     const k = keyOf(x.GSTIN_NO, x.XINV_NO || x.INV_NO, x.SL_TYPE === 'CDNR' ? 'DN' : 'PU');
     if (matched.has(k)) continue;
     const row = {
-      GSTIN_No: x.GSTIN_NO, Party: x.AC_NAME || '----', BOOK: 'Book Not Found',
+      GSTIN_No: x.GSTIN_NO, Party: nameByGstin.get(normStr(x.GSTIN_NO)) || x.AC_NAME || '----', BOOK: 'Book Not Found',
       Jsm_BillNO: '', Jsm_Bill_Date: null, Jsm_Bill_Amt: 0, Jsm_Taxable_Amt: 0, Jsm_Igst: 0, Jsm_Sgst: 0, Jsm_Cgst: 0,
       A2_BillNo: x.INV_NO, A2_Bill_Date: x.INV_DT || null, A2_Bill_Amt: round(x.INV_AMT), A2_Taxable_Amt: round(x.TAX_AMT),
       A2_Igst: round(x.IGST), A2_Sgst: round(x.SGST), A2_Cgst: round(x.CGST),

@@ -19,6 +19,8 @@ const PartySchema = new mongoose.Schema({
     uppercase: true,
     trim: true
   },
+  /** Set only on a second JSM account imported with the same GSTIN (its JSM account code); no default on purpose. */
+  gstinSeq: { type: Number },
   pan: {
     type: String,
     uppercase: true,
@@ -290,11 +292,13 @@ PartySchema.index(
     partialFilterExpression: { accd: { $type: 'number', $gt: 0 } },
   }
 );
+// One GSTIN = one party, except a second JSM account on the same GSTIN brought by an import (gstinSeq = its JSM
+// code); see config/db.js relaxPartyGstinIndex for the switch from the old uniq_company_gstin.
 PartySchema.index(
-  { companyId: 1, gstin: 1 },
+  { companyId: 1, gstin: 1, gstinSeq: 1 },
   {
     unique: true,
-    name: 'uniq_company_gstin',
+    name: 'uniq_company_gstin_seq',
     partialFilterExpression: { gstin: { $type: 'string', $gt: '' } },
   }
 );

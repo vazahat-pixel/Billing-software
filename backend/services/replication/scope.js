@@ -27,7 +27,7 @@ const BOTH = [
   'documenttemplates', 'einvoices', 'ewaybills', 'financialclosingruns', 'financialyears',
   'formconfigs', 'grns', 'gstconfigs', 'gstperiods', 'gstr2bimports', 'gstreturnsnapshots',
   'hsnmasters', 'inventories', 'inventorylots', 'investmententries', 'items', 'itemprocessmappings', 'jobs',
-  'ledgerentries', 'ledgermasters', 'notificationconfigs', 'orders', 'parties', 'paymentvouchers',
+  'ledgerentries', 'ledgermasters', 'notificationconfigs', 'openingunadjusteds', 'orders', 'parties', 'paymentvouchers',
   'permissionmatrixes', 'pricingruleconfigs', 'processchaintemplates', 'profitsnapshots',
   'purchases', 'purchaseindents', 'reconciliationruns', 'reminders', 'reportconfigs', 'returninvoices', 'sales',
   'salesquotations', 'stockadjustments', 'stockmovements', 'stockreservations', 'stocktransfers',

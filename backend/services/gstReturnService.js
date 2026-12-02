@@ -62,20 +62,33 @@ class GstReturnService {
     const [jobs, expenses] = await Promise.all([
       Job.find({
         companyId, status: { $ne: 'Cancelled' }, isDeleted: { $ne: true }, processGstAmount: { $gt: 0 },
-        $or: [{ processBillDate: inRange }, { processBillDate: null, receiveDate: inRange }],
+        $or: [{ processBillDate: inRange }, { processBillDate: null, receiveDate: inRange }, { 'processBills.billDate': inRange }],
       }).lean(),
       DebitCreditNote.find({ companyId, expInc: 'E', status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, date: inRange }).lean(),
     ]);
-    const rows = jobs.map((j) => {
+    const rows = [];
+    for (const j of jobs) {
+      const jobWork = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
+      // JSM import: a challan can carry several mill / job work bills — each goes in its own bill's month
+      if ((j.processBills || []).length) {
+        for (const b of j.processBills) {
+          const at = b.billDate ? new Date(b.billDate) : null;
+          if (!at || at < startDate || at > endDate) continue;
+          if (!(Number(b.cgst || 0) || Number(b.sgst || 0) || Number(b.igst || 0))) continue;
+          rows.push({ source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(b.taxable || 0), cgst: Number(b.cgst || 0), sgst: Number(b.sgst || 0), igst: Number(b.igst || 0), cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' });
+        }
+        continue;
+      }
+      const d = j.processBillDate ? new Date(j.processBillDate) : (j.receiveDate ? new Date(j.receiveDate) : null);
+      if (!d || d < startDate || d > endDate) continue;
       let cgst = Number(j.processCgst || 0); let sgst = Number(j.processSgst || 0); let igst = Number(j.processIgst || 0);
       if (!(cgst || sgst || igst)) {
         const gst = Number(j.processGstAmount || 0);
         if (String(j.gstType || '').toUpperCase().includes('IGST')) igst = gst;
         else { cgst = round2(gst / 2); sgst = round2(gst - cgst); }
       }
-      const jobWork = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
-      return { source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(j.processCharges || 0), cgst, sgst, igst, cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' };
-    });
+      rows.push({ source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(j.processCharges || 0), cgst, sgst, igst, cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' });
+    }
     for (const n of expenses) {
       rows.push({ source: 'Expense', taxableAmount: Number(n.taxableAmount || 0), cgst: Number(n.cgst || 0), sgst: Number(n.sgst || 0), igst: Number(n.igst || 0), cess: Number(n.cess || 0), itcEligibility: 'Input services', reverseCharge: 'No' });
     }

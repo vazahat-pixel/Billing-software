@@ -244,7 +244,7 @@ describe('JSM live SC27 parity: GST reports (Item Detail, Supply, 3B, GSTR-9/9C/
     const outRow = g3b.rows.find((r) => r.ZGROUP2 === 'OUTWARD');
     const inRow = g3b.rows.find((r) => r.ZGROUP2 === 'INWARD');
     assert.equal(r2(outRow.TAXABLE_AMT), sum(fx.gstSalesRateExpected, 'TAXABLE_AMT'));
-    assert.equal(r2(inRow.TAXABLE_AMT), sum(fx.gstPurchaseRateExpected, 'TAXABLE_AMT'));
+    assert.equal(r2(inRow.TAXABLE_AMT), -sum(fx.gstPurchaseRateExpected, 'TAXABLE_AMT'));
 
     const ex1 = await jsmReports.get('JS_GSTR1_RPT').run('sc27', {}, { sales: salesHeaders });
     const ex2 = await jsmReports.get('JS_GSTR2_RPT').run('sc27', {}, {

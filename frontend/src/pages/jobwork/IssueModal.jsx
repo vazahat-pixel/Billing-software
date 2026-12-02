@@ -12,6 +12,7 @@ import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { peekBillNo } from '../../utils/nextBillNo';
 import { isMillWorkEntry } from '../../utils/jobWorkKind';
+import { isMillParty } from '../../utils/partyFilter';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -230,17 +231,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   };
 
   const mills = useMemo(
-    () =>
-      parties.filter((p) => {
-        const type = String(p.type || '');
-        const group = String(p.group || '').toUpperCase();
-        return (
-          group.includes('PROCESS') ||
-          group.includes('MILL') ||
-          type === 'Job Worker' ||
-          type === 'Both'
-        );
-      }),
+    () => (parties || []).filter(isMillParty),
     [parties]
   );
 
@@ -886,13 +877,12 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         toast.error('Enter Iss Qty');
         return false;
       }
+      // JSM lets stock go below zero: issuing more than the lot holds only warns (the lot goes negative)
       if (selectedLot && qty > Number(selectedLot.remainingMtrs || 0) + 0.0001) {
-        toast.error(`Iss Qty exceeds stock (${Number(selectedLot.remainingMtrs || 0).toFixed(2)})`);
-        return false;
+        toast.warning(`Iss Qty exceeds stock (${Number(selectedLot.remainingMtrs || 0).toFixed(2)}) — stock will go negative`);
       }
       if (selectedLot && pcs > 0 && Number(selectedLot.remainingPcs || 0) > 0 && pcs > Number(selectedLot.remainingPcs || 0) + 0.0001) {
-        toast.error(`Iss Pcs exceeds available stock (${Number(selectedLot.remainingPcs || 0)})`);
-        return false;
+        toast.warning(`Iss Pcs exceeds available stock (${Number(selectedLot.remainingPcs || 0)}) — stock will go negative`);
       }
     } else {
       if (!pcs || pcs <= 0) {
@@ -900,8 +890,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         return false;
       }
       if (selectedLot && pcs > Number(selectedLot.remainingPcs || 0) + 0.0001) {
-        toast.error(`Iss Pcs exceeds stock (${Number(selectedLot.remainingPcs || 0)})`);
-        return false;
+        toast.warning(`Iss Pcs exceeds stock (${Number(selectedLot.remainingPcs || 0)}) — stock will go negative`);
       }
     }
 

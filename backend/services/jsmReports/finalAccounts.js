@@ -15,7 +15,10 @@
 const ledgerEngine = require('../ledgerEngineService');
 
 const round2 = (n) => Number(Number(n || 0).toFixed(2));
-const isTrading = (ledger) => /\bdirect\b|trading/i.test(ledger.subGroup || '');
+// JSM's own head decides (TRADING EXPENSE / INCOME vs PROFIT & LOSS ...); a ledger made here (no jsmHead) goes by its sub-group
+const isTrading = (ledger) => (ledger.jsmHead
+  ? /^TRADING\b/i.test(String(ledger.jsmHead).trim())
+  : /\bdirect\b|trading/i.test(ledger.subGroup || ''));
 
 async function jsmProfitAndLoss(companyId, { from, to } = {}) {
   const balances = await ledgerEngine.computeBalances(companyId, { asOn: to, from, includeOpening: false });

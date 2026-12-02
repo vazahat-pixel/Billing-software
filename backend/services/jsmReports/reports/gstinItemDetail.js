@@ -95,7 +95,7 @@ function itemDetailReport(spec) {
           IT_RATE: round(l.IT_RATE),
           IT_PCS: Number(l.IT_PCS || 0),
           IT_QTY: round(l.IT_QTY),
-          IT_QTY1: round(l.IT_QTY),
+          IT_QTY1: round(l.IT_QTY1 ?? l.IT_QTY),
           IT_TAXABLE: round(l.IT_TAXABLE),
           IT_SGST_P: round(l.IT_SGST_P),
           IT_SGST_A: round(l.IT_SGST_A),

@@ -41,7 +41,7 @@ function buildPlan(tables, { companyId }) {
   const warn = (m) => { if (warnings.length < 500) warnings.push(m); };
   const blockers = []; // problems that make the import unsafe (shown in preview, refuse apply)
   const docs = { Party: [], LedgerMaster: [], Item: [], Sales: [], Purchase: [], Job: [], InventoryLot: [], StockMovement: [],
-    PaymentVoucher: [], DebitCreditNote: [], ReturnInvoice: [], BillSettlement: [], AccountingEntry: [], SubMaster: [], Warehouse: [] };
+    PaymentVoucher: [], DebitCreditNote: [], ReturnInvoice: [], BillSettlement: [], AccountingEntry: [], SubMaster: [], Warehouse: [], OpeningUnadjusted: [], TaxDeduction: [] };
   const keys = {}; Object.keys(docs).forEach((k) => { keys[k] = {}; });
 
   // ---- company-years, oldest first -------------------------------------------------------------------
@@ -82,7 +82,7 @@ function buildPlan(tables, { companyId }) {
     }
   }
   const itemRowsFirst = new Map();
-  for (const r of byYear(rowsOf('MST_IT_MAST'))) { const c = str(r.ITEM_CODE); if (c && c !== '0' && !itemRowsFirst.has(c)) itemRowsFirst.set(c, r); }
+  for (const r of byYear(rowsOf('MST_IT_MAST'))) { const c = str(r.ITEM_CODE); if (c && !itemRowsFirst.has(c)) itemRowsFirst.set(c, r); }
 
   const ledgerNames = new Set(); const partyNames = new Set();
   const unique = (name, set) => { let n = name; let i = 2; while (set.has(n.toLowerCase())) { n = `${name} (${i})`; i += 1; } set.add(n.toLowerCase()); return n; };
@@ -129,8 +129,12 @@ function buildPlan(tables, { companyId }) {
     const p = makeParty(code, a, kind);
     const same = p.gstin && partyByGstin.get(p.gstin);
     if (same) {
-      warn(`Account "${str(a.first.AC_NAME)}" has the same GSTIN ${p.gstin} as "${same.name}": its bills are under "${same.name}"; it keeps its own ledger and balance`);
-      return same;
+      // JSM keeps the two accounts apart (own bills, own outstanding); so does this party — marked with
+      // gstinSeq (its JSM code) so the per-company GSTIN index allows it.
+      p.gstinSeq = num(code) || 1;
+      warn(`Account "${str(a.first.AC_NAME)}" has the same GSTIN ${p.gstin} as "${same.name}"; both are kept as separate parties, as in JSM`);
+      docs.Party.push(p);
+      return p;
     }
     if (p.gstin) partyByGstin.set(p.gstin, p);
     docs.Party.push(p);
@@ -192,12 +196,15 @@ function buildPlan(tables, { companyId }) {
     const u = unitName(path, r.UNIT_CODE);
     const openQty = num(r.OP_QTY) + num(r.G_OP_QTY);
     const doc = {
-      _id: oid(), companyId, name: unique(str(r.ITEM_NAME) || `ITEM ${code}`, itemNames), itemCode: str(r.CHR_CODE),
+      _id: oid(), companyId, name: unique(str(r.ITEM_NAME) || (code === '0' ? '(NO ITEM)' : `ITEM ${code}`), itemNames), itemCode: str(r.CHR_CODE),
       category: grey ? 'Grey' : 'Finished', categoryLabel: itemGroups.get(`${path}|${str(r.GRIT_CODE)}`) || '',
       hsnCode: str(r.HSN_CODE).replace(/\D/g, ''), gstRate: gstFromSlab(r.GST_PER), gstTaxLabel: str(r.GST_PER),
       unit: /PCS|PIECE/.test(u) ? 'PCS' : /KG/.test(u) ? 'KGS' : 'MTRS', purchaseRate: num(r.PU_RATE), salesRate: num(r.SL_RATE), mrp: num(r.MRP),
       openingStock: openQty, openingQty: openQty, openingPcs: num(r.OP_PCS) + num(r.G_OP_PCS), openingRate: num(r.OP_RATE) || num(r.G_OP_RATE),
       openingValue: r2(openQty * (num(r.OP_RATE) || num(r.G_OP_RATE))), cut: num(r.CUT), fold: num(r.FOLD),
+      // JSM keeps three openings apart (finish OP_, grey G_OP_, at mill M_OP_) and its stock reports read each on its own
+      jsmOpening: { qty: num(r.OP_QTY), pcs: num(r.OP_PCS), kgs: num(r.OP_KGS), greyQty: num(r.G_OP_QTY), greyPcs: num(r.G_OP_PCS), greyKgs: num(r.G_OP_KGS),
+        millQty: num(r.M_OP_QTY), millPcs: num(r.M_OP_PCS), millKgs: num(r.M_OP_KGS), itemCode: num(code) },
     };
     docs.Item.push(doc); keys.Item[`IT:${code}`] = doc._id; itemOf.set(code, { doc, row: r });
   }
@@ -237,23 +244,34 @@ function buildPlan(tables, { companyId }) {
     let mts = wantMts; let pcs = wantPcs; let first = null;
     for (const l of ordered) {
       if (mts <= 0 && pcs <= 0) break;
-      const tm = Math.min(mts, l.remainingMtrs); const tp = Math.min(pcs, l.remainingPcs);
+      const tm = Math.max(0, Math.min(mts, l.remainingMtrs)); const tp = Math.max(0, Math.min(pcs, l.remainingPcs));
       if (tm <= 0 && tp <= 0) continue;
       l.remainingMtrs = r2(l.remainingMtrs - tm); l.remainingPcs -= tp; mts = r2(mts - tm); pcs -= tp;
       l.status = l.remainingMtrs <= 0 && l.remainingPcs <= 0 ? 'Closed' : 'Partially Used'; l.updatedAt = at;
       move(l, type, tp, tm, refId, at, remarks, -tm, -tp);
       first = first || l;
     }
-    if (mts > 0.001 || pcs > 0) warn(`${remarks}: ${r2(mts)} mts / ${pcs} pcs of "${item.name}" had no stock lot to come from (stock would be negative in JSM); not deducted`);
+    if (mts > 0.001 || pcs > 0) {
+      // JSM lets stock go below zero: what has no lot to come from is taken off the item's last lot (or a new empty one),
+      // which goes negative — the item's stock then reads as JSM's does
+      const neg = list[list.length - 1] || addLot({ item, source: 'opening', no: '', pcs: 0, mts: 0, rate: 0, at });
+      neg.remainingMtrs = r2(neg.remainingMtrs - Math.max(0, mts)); neg.remainingPcs -= Math.max(0, pcs);
+      neg.status = neg.remainingMtrs < 0 || neg.remainingPcs < 0 ? 'Negative Stock' : 'Closed'; neg.updatedAt = at;
+      move(neg, type, Math.max(0, pcs), Math.max(0, mts), refId, at, remarks, -Math.max(0, mts), -Math.max(0, pcs));
+      first = first || neg;
+      warn(`${remarks}: ${r2(mts)} mts / ${pcs} pcs of "${item.name}" were more than its stock; taken off anyway, its stock is negative (as in JSM)`);
+    }
     return first;
   };
 
   // opening stock (own + grey) from the first year's item master
   for (const [code, it] of itemOf) {
     const q = it.doc.openingQty; const p = it.doc.openingPcs;
-    if (q > 0 || p > 0) {
+    // a negative opening (JSM allows it) comes in as a negative lot
+    if (q || p) {
       const at = years[0]?.from || new Date();
       const lot = addLot({ item: it.doc, source: 'opening', no: '', pcs: p, mts: q, rate: it.doc.openingRate, at });
+      if (q < 0 || p < 0) lot.status = 'Negative Stock';
       move(lot, 'OPENING', p, q, lot._id, at, 'Opening stock (migrated)', q, p);
     }
   }
@@ -305,6 +323,8 @@ function buildPlan(tables, { companyId }) {
 
   // ---- vouchers' reference tables -------------------------------------------------------------------------
   const bookName = (code) => accName(code) || `Book ${code}`;
+  const bookAbwml = (code) => str(acc.get(str(code))?.row?.ABWML_TYPE).toUpperCase();
+  const bookRowFinish = (code) => str(acc.get(str(code))?.row?.ROW_FINISH).toUpperCase();
   const gstSplit = (r, p = '') => ({ cgst: num(r[`SGST${p}`] ?? 0), sgst: num(r[`CGST${p}`] ?? 0) });
 
   // ---- purchases -----------------------------------------------------------------------------------------------
@@ -324,7 +344,11 @@ function buildPlan(tables, { companyId }) {
       const it = itemFor(l.ITEM_CODE, path, `Purchase ${str(h.NCBILL_NO)}`);
       const qty = num(l.IT_QTY1) || num(l.IT_QTY);
       return { itemId: it?._id, pcs: num(l.IT_PCS), mts: qty, cut: num(l.IT_CUT), rate: num(l.IT_RATE), amount: num(l.IT_AMOUNT), fold: num(l.FOLD_PER),
-        gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE), lotNo: str(l.IT_DISC4).slice(0, 40), desc: str(l.IT_DISC1) };
+        gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE), lotNo: str(l.IT_DISC4).slice(0, 40), desc: str(l.IT_DISC1),
+        // JSM stock: SGC F = finish, else grey; IT_QTY as typed (qty is IT_QTY1 when filled)
+        sgc: str(l.SGC).toUpperCase(), itQty: num(l.IT_QTY), kgs: num(l.IT_KGS), itTaxable: num(l.IT_TAXABLE), itNet: num(l.IT_NET_AMOUNT),
+        // JSM's GST line views (JSM_VW_GST_SALES_GSTR1 ...): IT_AMOUNT - DIS_AMT1 - DIS_AMT2 - RD_AMT1 + ADD_AMT1
+        gstrTaxable: r2(num(l.IT_AMOUNT) - num(l.DIS_AMT1) - num(l.DIS_AMT2) - num(l.RD_AMT1) + num(l.ADD_AMT1)) };
     }).filter((x) => x.itemId);
     const taxable = num(h.TAXABLE_AMT) || num(h.SUB_TOT);
     const net = num(h.NET_TOT);
@@ -343,6 +367,9 @@ function buildPlan(tables, { companyId }) {
       discountAmt: discAmt > 0 ? discAmt : undefined, discountPercent: discPer > 0 ? discPer : undefined,
       tcsAmt: num(h.TCS_AMT), tcsRate: num(h.TCS_PER), reverseCharge: /^y/i.test(str(h.RVRS_CHRG_YN)) ? 'Yes' : 'No', itcEligibility: str(h.ITC_ELIGI), challanNo: str(h.CHLN_NO),
       challanDate: date(h.CHLN_DATE), lrNo: str(h.LR_NO), transport: '', paidAmount: 0, status: 'active', createdAt: at, updatedAt: at,
+      // JSM's 2B matching takes ORD_NO as the supplier's portal bill number when it is filled
+      portalBillNo: str(h.ORD_NO),
+      jsmSralNo: num(h.SRAL_NO), bookAbwml: bookAbwml(h.TR_CODE), bookRowFinish: bookRowFinish(h.TR_CODE),
     };
     if (doc.supplierInvoiceNo === undefined) delete doc.supplierInvoiceNo;
     docs.Purchase.push(doc); keys.Purchase[sk] = id; purchaseByKey.set(`${path}|${num(h.ENT_NO)}`, { doc, supplier, billNo: supplierNo });
@@ -369,6 +396,8 @@ function buildPlan(tables, { companyId }) {
     return noMill;
   };
   const blankItem = () => {
+    // JSM's item 0 (no name): its master row (openings included) when JSM has one
+    if (!noItem) noItem = itemOf.get('0')?.doc || null;
     if (!noItem) { noItem = { _id: oid(), companyId, name: unique('(NO ITEM)', itemNames), category: 'Finished', gstRate: 0, unit: 'MTRS' }; docs.Item.push(noItem); }
     return noItem;
   };
@@ -387,7 +416,7 @@ function buildPlan(tables, { companyId }) {
       gstPer: num(h.TOT_GST_P), issueKgs: num(h.ISS_KGS), masterName: str(h.MASTER_NAME), transport: str(h.TRANSPORT), lrNo: str(h.LR_NO), markaNo: str(h.MARKA_NO),
       status: 'Issued', issueDate: at, receivedPcs: 0, receivedQty: 0, receivedGreyQty: 0, receivedGreyPcs: 0, wastage: 0, processCharges: 0, processGstAmount: 0,
       chargesPaidAmount: 0, remark: [str(h.REMARK_1), str(h.REMARK_2)].filter(Boolean).join('\n'), createdAt: at, updatedAt: at, lotId: null, workKind: kind === 'Job' ? 'Job' : 'Mill', receipts: [],
-      lotNo: str(h.LOT_NO), weaver: num(h.PU_CODE) ? accName(h.PU_CODE) : '', lastYear: carried ? 'LAST' : str(h.LAST_YEAR), finish: str(h.RE_FINISH) || '',
+      lotNo: str(h.LOT_NO), weaver: num(h.PU_CODE) ? accName(h.PU_CODE) : '', lastYear: carried ? 'LAST' : str(h.LAST_YEAR), finish: str(h.RE_FINISH) || '', bookAbwml: carried ? '' : bookAbwml(h.TR_CODE), jsmIssueItemCode: num(h.ITEM_CODE), ...(carried ? { jsmCarried: true } : {}), ...(carried ? {} : { jsmChallan: { recQty: num(h.REC_QTY), recPcs: num(h.REC_PCS), puAmount: num(h.PU_AMOUNT), balQty: num(h.BAL_QTY), balPcs: num(h.BAL_PCS), recKgs: num(h.REC_KGS), balKgs: num(h.BAL_KGS) } }),
     };
     docs.Job.push(doc);
     const sk = `${path}:${kind === 'Job' ? 'I_JOB_ISSUE' : 'I_MILL_CH'}:${num(h.ENT_NO)}${kind === 'Job' ? `:${num(h.NO_SR)}` : ''}`;
@@ -428,12 +457,20 @@ function buildPlan(tables, { companyId }) {
       const finishItem = (num(l.GP_CODE) ? itemFor(l.GP_CODE, path, `${kind} receive`) : null) || j.it;
       const rec = num(l.REC_QTY); const sendQ = num(l.SND_QTY) || num(l.SND_QTY_TP);
       const pcs = num(l.IT_PCS) || num(l.GP_PCS);
-      j.doc.receivedGreyQty = r2(j.doc.receivedGreyQty + sendQ); j.doc.receivedGreyPcs += pcs;
+      // JSM's job work stock (JSM_VW_JOBWORK_STOCK) clears a challan by what came back — REC + SHORT + CONS + PLAIN
+      // qty and GP + SHORT + CONS + PLAIN pcs; its process stock clears a mill challan by the grey sent (SND_QTY)
+      const backQ = kind === 'Job' ? num(l.REC_QTY) + num(l.SHORT_QTY) + num(l.CONS_QTY) + num(l.PLAIN_QTY) : sendQ;
+      const backP = kind === 'Job' ? num(l.GP_PCS) + num(l.SHORT_PCS) + num(l.CONS_PCS) + num(l.PLAIN_PCS) : pcs;
+      j.doc.receivedGreyQty = r2(j.doc.receivedGreyQty + backQ); j.doc.receivedGreyPcs += backP;
       j.doc.receivedQty = r2(j.doc.receivedQty + rec); j.doc.receivedPcs += pcs;
       j.doc.wastage = r2(j.doc.wastage + num(l.SH_TG) + num(l.SHORT_QTY));
       j.doc.receiveDate = at; j.doc.billGpNo = str(h.NCBILL_NO); j.doc.serialNo = str(h.SRAL_NO); j.doc.perKgs = num(l.REC_KGS);
       j.doc.processCharges = r2(j.doc.processCharges + num(l.IT_AMOUNT));
-      j.doc.receipts.push({ date: at, billNo: str(h.NCBILL_NO), serialNo: str(h.SRAL_NO), greyQty: r2(sendQ), finishQty: r2(rec), pcs, kgs: num(l.REC_KGS), shortQty: r2(num(l.SH_TG) + num(l.SHORT_QTY)), rate: num(l.IT_RATE), amount: r2(num(l.IT_AMOUNT)) });
+      j.doc.receipts.push({ date: at, billNo: str(h.NCBILL_NO), serialNo: str(h.SRAL_NO), greyQty: r2(backQ), finishQty: r2(rec), pcs: backP, kgs: num(l.REC_KGS), shortQty: r2(num(l.SH_TG) + num(l.SHORT_QTY)), rate: num(l.IT_RATE), amount: r2(num(l.IT_AMOUNT)),
+        // JSM_VW_STOCK_DETAIL: received item (GP_CODE, else ITEM_CODE), REC / FOLD / SHORT / SND / PLAIN qty, GP / IT / PLAIN pcs, the bill's SGC (2 = goods back from the mill) and book
+        itemId: finishItem?._id, itemCode: num(l.ITEM_CODE), gpCode: num(l.GP_CODE), recQty: rec, foldQty: num(l.FOLD_QTY), sndQty: num(l.SND_QTY), shortOnly: num(l.SHORT_QTY),
+        plainQty: num(l.PLAIN_QTY), plainPcs: num(l.PLAIN_PCS), shortPcs: num(l.SHORT_PCS), gpPcs: num(l.GP_PCS), itPcs: num(l.IT_PCS), recKgs: num(l.REC_KGS), gpTp: num(l.GP_TP), consQty: num(l.CONS_QTY), consPcs: num(l.CONS_PCS), shTg: num(l.SH_TG),
+        sgc: str(h.SGC), lineSgc: str(l.SGC), procType: str(l.PROC_TYPE), bookAbwml: bookAbwml(h.TR_CODE) });
       j.doc.updatedAt = at;
       events.push({ at, order: 3, run: () => {
         const lot = addLot({ item: finishItem, source: 'job_receive', no: `${j.doc.jobCardNo}-R${str(l.ENT_NO)}-${num(l.SR_NO)}`, pcs, mts: rec, rate: num(l.IT_RATE), at, jobId: j.doc._id });
@@ -445,21 +482,44 @@ function buildPlan(tables, { companyId }) {
   };
   applyReceipts('I_MILL_IT', millGp, 'Mill'); applyReceipts('I_JOB_REC_IT', jobGp, 'Job');
   for (const d of openingChallans) { d.issueQty = r2(d.receivedGreyQty); d.issuePcs = d.receivedGreyPcs; }
-  // bill level amounts (GST, add/less, TDS) go on the first challan of each bill
+  // cutting (I_CUT_MAIN / I_CUT_DETAIL): the pieces cut come into stock as JSM's stock view counts them (ML_REC rows)
+  const cutHeads = new Map(byYear(rowsOf('I_CUT_MAIN')).map((c) => [`${str(c.CO_PATH)}|${num(c.ENT_NO)}`, c]));
+  for (const d of rowsOf('I_CUT_DETAIL')) {
+    const h = cutHeads.get(`${str(d.CO_PATH)}|${num(d.ENT_NO)}`); if (!h) continue;
+    const path = str(h.CO_PATH); const it = itemFor(d.ITEM_CODE, path, `Cutting ${str(h.NCBILL_NO)}`); if (!it) continue;
+    const at = date(h.ENT_DATE) || years[yearIdx.get(path)]?.from || new Date();
+    const pcs = num(d.IT_PCS); const mts = num(d.IT_QTY);
+    events.push({ at, order: 3, run: () => {
+      const lot = addLot({ item: it, source: 'cutting', no: `CUT-${str(h.NCBILL_NO) || num(h.ENT_NO)}-${num(d.SR_NO)}`, pcs, mts, rate: 0, at });
+      lot.jsmCut = { billNo: str(h.NCBILL_NO), partyId: acc.get(str(h.AC_CODE))?.partyId || null };
+      move(lot, 'RECEIVE', pcs, mts, lot._id, at, `Cutting ${str(h.NCBILL_NO)}`, mts, pcs);
+    } });
+  }
+  // bill level amounts (GST, add/less, TDS) go on the first challan of each bill; a challan that carries more
+  // than one bill sums them (each bill is also kept in processBills, which the process / job outstanding lists)
   const seenBill = new Set();
   const billJob = new Map(); // "Mill|path|ENT_NO" -> the challan that carries the bill (ledger rows open it)
+  const billEntry = new Map(); // same key -> its processBills entry (payments / notes settle it)
+  const carriers = new Set();
+  for (const b of receiptBills) b.doc.jsmBilled = true;
   for (const b of receiptBills) {
     const k = `${b.kind}|${str(b.header.CO_PATH)}|${num(b.header.ENT_NO)}`;
     if (seenBill.has(k)) continue; seenBill.add(k);
     billJob.set(k, b.doc._id);
+    const first = !carriers.has(b.doc); carriers.add(b.doc);
+    const add = (field, v) => { b.doc[field] = r2((first ? 0 : Number(b.doc[field]) || 0) + v); };
     const gst = num(b.header.SGST_AMT) + num(b.header.CGST_AMT) + num(b.header.IGST_AMT);
     const taxable = num(b.header.TAXABLE_AMT) || num(b.header.SUB_TOT);
-    b.doc.processCharges = r2(taxable); b.doc.processGstAmount = r2(gst); b.doc.roundOff = num(b.header.ROUND_OFF);
+    add('processCharges', taxable); add('processGstAmount', gst); add('roundOff', num(b.header.ROUND_OFF));
     // the bill's own GST split and date (GSTR-3B takes mill and job work bills into ITC, as JSM does)
-    b.doc.processCgst = r2(num(b.header.CGST_AMT)); b.doc.processSgst = r2(num(b.header.SGST_AMT)); b.doc.processIgst = r2(num(b.header.IGST_AMT));
+    add('processCgst', num(b.header.CGST_AMT)); add('processSgst', num(b.header.SGST_AMT)); add('processIgst', num(b.header.IGST_AMT));
     b.doc.processBillDate = date(b.header.BILL_DATE) || b.doc.receiveDate; b.doc.processBillNo = str(b.header.NCBILL_NO);
     b.doc.gstType = num(b.header.IGST_AMT) > 0 ? 'IGST' : 'CGST+SGST';
-    b.doc.billNet = r2(num(b.header.NET_TOT));
+    add('billNet', num(b.header.NET_TOT));
+    if (first) b.doc.processBills = [];
+    const entry = { billNo: str(b.header.NCBILL_NO), portalBillNo: str(b.header.A2_BILLNO), billDate: date(b.header.BILL_DATE) || b.doc.receiveDate, netAmount: r2(num(b.header.NET_TOT)), tdsAmount: r2(num(b.header.TDS_AMT)), paidAmount: 0,
+      taxable: r2(taxable), subTot: r2(num(b.header.SUB_TOT)), cgst: r2(num(b.header.CGST_AMT)), sgst: r2(num(b.header.SGST_AMT)), igst: r2(num(b.header.IGST_AMT)) };
+    b.doc.processBills.push(entry); billEntry.set(k, entry);
   }
   for (const j of docs.Job) {
     const full = j.receivedGreyQty >= j.issueQty - 0.05 && (j.receivedGreyPcs >= j.issuePcs || j.issuePcs === 0) && j.receivedGreyQty > 0;
@@ -481,9 +541,12 @@ function buildPlan(tables, { companyId }) {
     const items = lines.map((l) => {
       const it = itemFor(l.ITEM_CODE, path, `Sales ${str(h.NCBILL_NO)}`);
       return { itemId: it?._id, lotNo: str(l.REF_LOTNO), pcs: num(l.IT_PCS), mts: num(l.IT_QTY1) || num(l.IT_QTY), rate: num(l.IT_RATE), amount: num(l.IT_AMOUNT), fold: num(l.FOLD_PER), cut: num(l.IT_CUT),
-        gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE), desc: str(l.IT_DISC1), mrp: num(l.IT_MRP) };
+        gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE), desc: str(l.IT_DISC1), mrp: num(l.IT_MRP),
+        sgc: str(l.SGC).toUpperCase(), itQty: num(l.IT_QTY), kgs: num(l.IT_KGS), itTaxable: num(l.IT_TAXABLE), itNet: num(l.IT_NET_AMOUNT),
+        // JSM's GST line views (JSM_VW_GST_SALES_GSTR1 ...): IT_AMOUNT - DIS_AMT1 - DIS_AMT2 - RD_AMT1 + ADD_AMT1
+        gstrTaxable: r2(num(l.IT_AMOUNT) - num(l.DIS_AMT1) - num(l.DIS_AMT2) - num(l.RD_AMT1) + num(l.ADD_AMT1)) };
     }).filter((x) => x.itemId);
-    const cg = num(h.SGST_AMT); const sg = num(h.CGST_AMT); const ig = num(h.IGST_AMT);
+    const cg = num(h.CGST_AMT); const sg = num(h.SGST_AMT); const ig = num(h.IGST_AMT);
     let add = 0; let less = 0; for (let i = 1; i <= 7; i += 1) { const a = num(h[`AMT_${i}`]); if (str(h[`PM_${i}`]) === '-') less += a; else add += a; }
     const taxable = num(h.TAXABLE_AMT) || num(h.SUB_TOT);
     const brk = num(h.BR_CODE) ? (acc.get(str(h.BR_CODE))?.partyId || partyFor(h.BR_CODE, 'Broker', `Sales broker ${str(h.NCBILL_NO)}`)?.partyId) : null;
@@ -493,7 +556,7 @@ function buildPlan(tables, { companyId }) {
     const resolvedTransport = tr ? (str(tr.TRNS_NAME) || '') : '';
     const doc = {
       _id: id, companyId, customerId: cust.partyId, jsmType: tyName(h), invoiceNo: uniqueNo(str(h.NCBILL_NO) || `SL-${path}-${num(h.ENT_NO)}`, saleNos, [path, `B${str(h.TR_CODE)}`]),
-      date: at, bookId: bookName(h.TR_CODE), challanNo: str(h.NCCHLN_NO), chDate: date(h.CHLN_DATE), orderNo: str(h.ORD_NO), orderDate: date(h.ORD_DATE),
+      date: at, bookId: bookName(h.TR_CODE), bookAbwml: bookAbwml(h.TR_CODE), bookRowFinish: bookRowFinish(h.TR_CODE), challanNo: str(h.NCCHLN_NO), chDate: date(h.CHLN_DATE), orderNo: str(h.ORD_NO), orderDate: date(h.ORD_DATE),
       invoiceType: 'Tax', haste: str(h.HASTE), brokerId: brk || null, transport: resolvedTransport, station: resolvedStation, lrNo: str(h.LR_NO), lrDate: date(h.LR_DATE), weight: num(h.WEIGHT), eway: str(h.EWAY_NO),
       items, taxableAmount: r2(taxable), gstType: ig > 0 ? 'IGST' : (cg + sg > 0 ? 'CGST+SGST' : 'Exempt'), cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig),
       netAmount: r2(num(h.NET_TOT)), roundOff: num(h.ROUND_OFF), totalAdd: r2(add), totalLess: r2(less), tcsPer: num(h.TCS_PER), tcsAmount: num(h.TCS_AMT),
@@ -513,9 +576,9 @@ function buildPlan(tables, { companyId }) {
     const path = str(h.CO_PATH); const cust = partyFor(h.AC_CODE, 'Customer', `Sales return ${str(h.NCBILL_NO)}`); if (!cust) continue;
     const at = date(h.BILL_DATE) || new Date(); const id = oid();
     const orig = saleByKey.get(`${path}|${num(h.XX_ENT)}`);
-    const items = (retLines.get(`${path}|${num(h.ENT_NO)}`) || []).map((l) => ({ itemId: itemFor(l.ITEM_CODE, path, 'Sales return')?._id, pcs: num(l.IT_PCS), mts: num(l.IT_QTY1) || num(l.IT_QTY), rate: num(l.IT_RATE), amount: num(l.IT_AMOUNT), gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE) })).filter((x) => x.itemId);
-    const cg = num(h.SGST_AMT); const sg = num(h.CGST_AMT); const ig = num(h.IGST_AMT);
-    const doc = { _id: id, companyId, jsmType: tyName(h), returnType: 'Sales', invoiceNo: uniqueNo(str(h.NCBILL_NO), retNos, [path]), originalInvoiceNo: orig?.doc.invoiceNo || '', originalSaleId: orig?.doc._id || null, partyId: cust.partyId,
+    const items = (retLines.get(`${path}|${num(h.ENT_NO)}`) || []).map((l) => ({ itemId: itemFor(l.ITEM_CODE, path, 'Sales return')?._id, pcs: num(l.IT_PCS), mts: num(l.IT_QTY1) || num(l.IT_QTY), sgc: str(l.SGC).toUpperCase(), itQty: num(l.IT_QTY), kgs: num(l.IT_KGS), rate: num(l.IT_RATE), amount: num(l.IT_AMOUNT), gstPer: num(l.TOT_GST_P), gstAmt: num(l.TOT_GST_A), unit: unitName(path, l.UNIT_CODE) })).filter((x) => x.itemId);
+    const cg = num(h.CGST_AMT); const sg = num(h.SGST_AMT); const ig = num(h.IGST_AMT);
+    const doc = { _id: id, companyId, jsmType: tyName(h), returnType: 'Sales', bookAbwml: bookAbwml(h.TR_CODE), bookRowFinish: bookRowFinish(h.TR_CODE), jsmSralNoSr: num(h.SRAL_NOSR), invoiceNo: uniqueNo(str(h.NCBILL_NO), retNos, [path]), originalInvoiceNo: orig?.doc.invoiceNo || '', originalSaleId: orig?.doc._id || null, partyId: cust.partyId,
       date: at, items, taxableAmount: r2(num(h.TAXABLE_AMT) || num(h.SUB_TOT)), gstType: ig > 0 ? 'IGST' : 'CGST+SGST', cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), netAmount: r2(num(h.NET_TOT)), roundOff: num(h.ROUND_OFF), createdAt: at, updatedAt: at };
     docs.ReturnInvoice.push(doc); keys.ReturnInvoice[`${path}:T_SL_RETU:${num(h.ENT_NO)}`] = id;
     for (const [i, line] of items.entries()) {
@@ -534,9 +597,14 @@ function buildPlan(tables, { companyId }) {
     const path = str(h.CO_PATH); const isSale = str(h.SPO).toUpperCase() === 'S';
     const a = partyFor(h.AC_CODE, isSale ? 'Customer' : 'Supplier', `Last-year bill ${str(h.NCBILL_NO)}`); if (!a) continue;
     const at = date(h.BILL_DATE) || years[yearIdx.get(path)]?.from || new Date(); const id = oid();
-    const cg = num(h.SGST_AMT); const sg = num(h.CGST_AMT); const ig = num(h.IGST_AMT);
+    const cg = num(h.CGST_AMT); const sg = num(h.SGST_AMT); const ig = num(h.IGST_AMT);
     const base = { _id: id, companyId, date: at, items: [], taxableAmount: r2(num(h.TAXABLE_AMT)), gstType: ig > 0 ? 'IGST' : (cg + sg > 0 ? 'CGST+SGST' : 'Exempt'), cgst: cg, sgst: sg, igst: ig,
-      gstAmount: r2(cg + sg + ig), netAmount: r2(num(h.NET_TOT)), paidAmount: 0, status: 'active', type: 'Opening Bill', bookId: bookName(h.TR_CODE), createdAt: at, updatedAt: at };
+      gstAmount: r2(cg + sg + ig), netAmount: r2(num(h.NET_TOT)), paidAmount: 0, status: 'active', type: 'Opening Bill', bookId: bookName(h.TR_CODE), createdAt: at, updatedAt: at,
+      // received / goods returned on it in the earlier years (JSM's balance: NET_TOT - REC_AMT - RG_AMT - this year's adjustments)
+      // (mill J / job work W bills: NET_TOT - REC_AMT only, JSM's process / job views do not take RG_AMT)
+      openingPaid: r2(num(h.REC_AMT) + (['J', 'W'].includes(str(h.SPO).toUpperCase()) ? 0 : num(h.RG_AMT))),
+      // S sale, P purchase, J mill (process) bill, W job work bill, V other — JSM's outstanding views split them so
+      osType: str(h.SPO).toUpperCase(), jsmBillNo: str(h.NCBILL_NO) };
     if (isSale) {
       docs.Sales.push({ ...base, customerId: a.partyId, invoiceNo: uniqueNo(str(h.NCBILL_NO) || `OS-${num(h.ENT_NO)}`, saleNos, ['LASTYEAR', path]) });
       keys.Sales[`${path}:T_OS_BILL:${num(h.ENT_NO)}`] = id; saleByKey.set(`OS|${path}|${num(h.ENT_NO)}`, { doc: docs.Sales[docs.Sales.length - 1], cust: a });
@@ -561,11 +629,14 @@ function buildPlan(tables, { companyId }) {
     if (spType === '1SL') return { kind: 'sales', t: saleByKey.get(`${path}|${num(ent)}`) };
     if (spType === '1PU') return { kind: 'purchase', t: purchaseByKey.get(`${path}|${num(ent)}`) };
     if (spType === '1LAST') return { kind: 'last', t: saleByKey.get(`OS|${path}|${num(ent)}`) || purchaseByKey.get(`OS|${path}|${num(ent)}`) };
-    if (spType === '1JB') { const b = receiptBills.find((x) => x.kind === 'Mill' && str(x.header.CO_PATH) === path && num(x.header.ENT_NO) === num(ent)); return { kind: 'jobs', t: b && { doc: b.doc } }; }
-    if (spType === '1WK') { const b = receiptBills.find((x) => x.kind === 'Job' && str(x.header.CO_PATH) === path && num(x.header.ENT_NO) === num(ent)); return { kind: 'jobs', t: b && { doc: b.doc } }; }
+    if (spType === '1JB') { const b = receiptBills.find((x) => x.kind === 'Mill' && str(x.header.CO_PATH) === path && num(x.header.ENT_NO) === num(ent)); return { kind: 'jobs', t: b && { doc: b.doc, bill: billEntry.get(`Mill|${path}|${num(ent)}`) } }; }
+    if (spType === '1WK') { const b = receiptBills.find((x) => x.kind === 'Job' && str(x.header.CO_PATH) === path && num(x.header.ENT_NO) === num(ent)); return { kind: 'jobs', t: b && { doc: b.doc, bill: billEntry.get(`Job|${path}|${num(ent)}`) } }; }
     return { kind: null, t: null };
   };
   const addSettle = (map, key, amt) => map.set(key, r2((map.get(key) || 0) + amt));
+  // a last-year mill (J) / job work (W) bill: JSM's process / job views take only ADJUST - TOT_DISC off it, never the TDS
+  const isJobOs = (doc) => doc && (doc.osType === 'J' || doc.osType === 'W');
+  const settleJobBill = (t, amt) => { addSettle(settleOf.jobs, String(t.doc._id), amt); if (t.bill) t.bill.paidAmount = r2(t.bill.paidAmount + amt); };
   for (const v of byYear(rowsOf('T_CASH_MN'))) {
     const path = str(v.CO_PATH); const rec = str(v.REC_PAY).toUpperCase() === 'R';
     const party = acc.get(str(v.AC_CODE)); const book = acc.get(str(v.TR_CODE));
@@ -580,10 +651,15 @@ function buildPlan(tables, { companyId }) {
         const settled = adjust + disc + num(r.TDS_AMT);
         if (tgt.kind === 'sales') addSettle(settleOf.sales, String(tgt.t.doc._id), settled);
         else if (tgt.kind === 'purchase') addSettle(settleOf.purchase, String(tgt.t.doc._id), settled);
+        else if (tgt.kind === 'last' && isJobOs(tgt.t.doc)) addSettle(settleOf.purchase, String(tgt.t.doc._id), adjust - num(r.TOT_DISC));
         else if (tgt.kind === 'last') { const isS = docs.Sales.includes(tgt.t.doc); addSettle(isS ? settleOf.sales : settleOf.purchase, String(tgt.t.doc._id), settled); }
-        else if (tgt.kind === 'jobs') addSettle(settleOf.jobs, String(tgt.t.doc._id), settled);
-      } else warn(`Voucher ${str(v.NCSRAL_NO)} (${path}): bill ${str(r.INVOICE)} (${str(r.SP_TYPE)}) not found`);
-      return { invoiceId: tgt.t?.doc?._id, invoiceNo: str(r.INVOICE), billDate: date(r.BILL_DATE), billAmt: num(r.BILL_AMT), osAmt: num(r.OUT_AMT), amount: adjust, discount: disc, tds: num(r.TDS_AMT), billType: str(r.SP_TYPE) };
+        // JSM process / job outstanding: NET_TOT - bill TDS - ADJUST + TOT_DISC (signed); the voucher's TDS is the bill's, not taken twice
+        else if (tgt.kind === 'jobs') settleJobBill(tgt.t, adjust - num(r.TOT_DISC));
+      } else if (str(r.SP_TYPE) !== '1JVGST') warn(`Voucher ${str(v.NCSRAL_NO)} (${path}): bill ${str(r.INVOICE)} (${str(r.SP_TYPE)}) not found`);
+      // JSM prints the discount as stored (TOT_DISC is kept minus; a plus one is an addition): shown signed, as JSM's totals add it.
+      // A payment adjusted against a GST journal note (1JVGST) points at that note once the notes are built.
+      return { invoiceId: tgt.t?.doc?._id, invoiceNo: str(r.INVOICE), billDate: date(r.BILL_DATE), billAmt: num(r.BILL_AMT), osAmt: num(r.OUT_AMT), amount: adjust, discount: r2(-num(r.TOT_DISC)), tds: num(r.TDS_AMT), billType: str(r.SP_TYPE),
+        ...(str(r.SP_TYPE) === '1JVGST' ? { _jvKey: `${path}:T_JV_GST:${num(r.XX_ENT)}` } : {}) };
     });
     const isCash = book.info.acct === 'Cash' || /CASH/i.test(str(book.row.AC_NAME));
     const pBank = str(drawBankOf(path, v.CHQ_CODE)?.MST_NAME)
@@ -595,14 +671,40 @@ function buildPlan(tables, { companyId }) {
       date: at, voucherType: rec ? 'Receipt' : 'Payment', partyLedgerId: party.ledgerId, partyName: str(party.row.AC_NAME), amount: r2(amount),
       paymentMode: isCash ? 'Cash' : (str(v.CHQ_NO) ? 'Cheque' : 'NEFT'), bankLedgerId: book.ledgerId, chequeNo: str(v.CHQ_NO), chequeDate: date(v.CHQ_DATE), slipNo: str(v.SLIP_NO),
       accBill: str(v.ACC_BILL), bookName: str(book.row.AC_NAME), bookKind: isCash ? 'cash' : 'bank', narration: str(v.REMARK_1), partyBank: pBank,
-      againstInvoices: against.filter((a) => a.invoiceId), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at,
+      againstInvoices: against.filter((a) => a.invoiceId || a._jvKey), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at,
     };
     docs.PaymentVoucher.push(doc); keys.PaymentVoucher[`${path}:T_CASH_MN:${num(v.ENT_NO)}`] = id;
   }
+  // GST journal notes adjusted against bills (T_JV_GST_BILL): JSM takes them off the bill's balance too
+  // (its outstanding views: ... - SUM(T_JV_GST_BILL.ADJUST)). Kept on the note as billAdjustments.
+  const jvBillAdj = new Map(); // `${path}|${note ENT_NO}` -> [{ invoiceId, invoiceNo, billType, amount }]
+  for (const r of rowsOf('T_JV_GST_BILL')) {
+    const path = str(r.CO_PATH); const amount = r2(num(r.ADJUST));
+    if (Math.abs(amount) < 0.005) continue;
+    const spType = str(r.SP_TYPE);
+    // NEW = 'O': the note settles a last-year bill (T_OS_BILL) of that kind — JSM's purchase / process / job views take it off there
+    const oldBill = str(r.NEW).toUpperCase() === 'O' && ['1PU', '1JB', '1WK'].includes(spType) ? purchaseByKey.get(`OS|${path}|${num(r.XX_ENT)}`) : null;
+    const tgt = oldBill ? { kind: 'lastOwn', t: oldBill } : billTarget(path, spType, r.XX_ENT, r.SR_NO);
+    if (!tgt.t) { warn(`GST note ${str(r.VOU_NO)} (${path}): bill ${str(r.INVOICE)} (${str(r.SP_TYPE)}) not found`); continue; }
+    let billType = 'Job'; let counts = true;
+    if (tgt.kind === 'sales') { addSettle(settleOf.sales, String(tgt.t.doc._id), amount); billType = 'SalesInvoice'; }
+    else if (tgt.kind === 'purchase') { addSettle(settleOf.purchase, String(tgt.t.doc._id), amount); billType = 'PurchaseBill'; }
+    else if (tgt.kind === 'last') {
+      const isS = docs.Sales.includes(tgt.t.doc); billType = isS ? 'SalesInvoice' : 'PurchaseBill';
+      // JSM: the sales outstanding view takes these off a last-year sale; its purchase / process / job views do not
+      if (isS) addSettle(settleOf.sales, String(tgt.t.doc._id), amount); else counts = false;
+    }
+    else if (tgt.kind === 'lastOwn') { addSettle(settleOf.purchase, String(tgt.t.doc._id), amount); billType = 'PurchaseBill'; }
+    else if (tgt.kind === 'jobs') settleJobBill(tgt.t, amount);
+    const k = `${path}|${num(r.ENT_NO)}`;
+    if (!jvBillAdj.has(k)) jvBillAdj.set(k, []);
+    jvBillAdj.get(k).push({ invoiceId: tgt.t.doc._id, invoiceNo: str(r.INVOICE) || tgt.t.doc.invoiceNo || tgt.t.doc.jobCardNo || '', billType, amount, ...(counts ? {} : { countsInOutstanding: false }) });
+  }
+
   // bill status from what was settled
   const applySettle = (list, map, field) => {
     for (const d of list) {
-      const paid = map.get(String(d._id)) || 0;
+      const paid = (map.get(String(d._id)) || 0) + (Number(d.openingPaid) || 0);
       if (field === 'chargesPaidAmount') d.chargesPaidAmount = r2(paid);
       else { d.paidAmount = r2(paid); d.status = paid >= d.netAmount - 0.01 && d.netAmount > 0 ? 'paid' : paid > 0.009 ? 'partial' : 'active'; }
     }
@@ -626,12 +728,42 @@ function buildPlan(tables, { companyId }) {
     const pa = [acc.get(str(n.DR_CODE)), acc.get(str(n.CR_CODE))].find((a) => a && a.partyId) || partyFor(side === 'Sales' ? n.DR_CODE : n.CR_CODE, side === 'Sales' ? 'Customer' : 'Supplier', `Note ${str(n.VOU_NO)}`);
     if (!pa) continue;
     const at = date(n.ENT_DATE) || new Date(); const id = oid();
-    const cg = num(n.SGST_AMT); const sg = num(n.CGST_AMT); const ig = num(n.IGST_AMT);
+    const cg = num(n.CGST_AMT); const sg = num(n.SGST_AMT); const ig = num(n.IGST_AMT);
     const doc = { _id: id, companyId, jsmType: tyName(n), noteType, noteSide: side, expInc: str(n.EXP_INC).toUpperCase(), noteNo: uniqueNo(str(n.VOU_NO) || String(num(n.ENT_NO)), noteNos, [noteType[0] + side[0], path]), vNo: str(n.VOU_NO), partyLedgerId: pa.ledgerId, partyId: pa.partyId, partyName: str(pa.row.AC_NAME),
-      date: at, billNo: str(n.NCBILL_NO), billDate: date(n.BILL_DATE), amount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)), taxableAmount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)),
-      gstRate: num(n.TOTGST_PER), cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), roundOff: num(n.ROUND_OFF), netAmount: r2(num(n.NET_AMOUNT)), finalAmount: r2(num(n.FINAL_AMT)),
-      reasonCode: str(n.Reason_IssNote), reason: str(n.Reason_IssNote), quc: str(n.QUC), hsnSac: str(n.HSN_CODE), narration: str(n.REMARK_1), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at };
+      date: at, billNo: str(n.NCBILL_NO), portalBillNo: str(n.A2_BILLNO), billDate: date(n.BILL_DATE), amount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)), taxableAmount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)),
+      gstRate: num(n.TOTGST_PER), cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), roundOff: num(n.ROUND_OFF), netAmount: r2(num(n.NET_AMOUNT)), finalAmount: r2(num(n.FINAL_AMT)), tdsAmount: r2(num(n.TDS_AMT)), tdsPercent: num(n.TDS_PER), tdsRemark: str(n.TDS_REMARK), ...(num(n.TDS_AMT) && acc.get(str(n.TDS_CODE))?.ledgerId ? { tdsLedgerId: acc.get(str(n.TDS_CODE)).ledgerId } : {}),
+      jsmDrAccount: accName(n.DR_CODE), jsmCrAccount: accName(n.CR_CODE), reasonCode: str(n.Reason_IssNote), reason: str(n.Reason_IssNote), quc: str(n.QUC), hsnSac: str(n.HSN_CODE), narration: str(n.REMARK_1), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at,
+      billAdjustments: jvBillAdj.get(`${path}|${num(n.ENT_NO)}`) || [] };
     docs.DebitCreditNote.push(doc); keys.DebitCreditNote[`${path}:T_JV_GST:${num(n.ENT_NO)}`] = id;
+  }
+
+  // JSM's TDS book (T_TDS_BOOK) as the TDS register, exactly as JSM keeps it (head, amount, %, TDS). refId is the
+  // bill / note the TDS was cut on, so the TDS reports do not list that deduction a second time from its posting.
+  for (const t of byYear(rowsOf('T_TDS_BOOK'))) {
+    const path = str(t.CO_PATH); const a = acc.get(str(t.AC_CODE));
+    if (!a || !a.partyId) { warn(`TDS book ${str(t.NCBILL_NO)} (${path}): account ${str(t.AC_CODE)} is not a party; left out`); continue; }
+    const sp = str(t.SP_TYPE).toUpperCase(); const ent = num(t.XX_ENT);
+    const refId = sp === '1JOB' ? billJob.get(`Mill|${path}|${ent}`) : sp === '1WK' ? billJob.get(`Job|${path}|${ent}`)
+      : sp === '1JVGST' ? keys.DebitCreditNote[`${path}:T_JV_GST:${ent}`] : sp === '1PU' ? keys.Purchase[`${path}:T_PURCHASE:${ent}`] : null;
+    const at = date(t.ENT_DATE) || new Date();
+    docs.TaxDeduction.push({ _id: oid(), companyId, deductionType: 'TDS', section: accName(t.HD_CODE) || 'TDS ACCOUNT', partyId: a.partyId, partyName: str(a.row.AC_NAME),
+      pan: str(a.row.PAN_NO || a.row.IT_PAN_NO).toUpperCase(), refType: 'Manual', ...(refId ? { refId } : {}), refNo: str(t.NCBILL_NO), transactionDate: at,
+      taxableAmount: r2(num(t.AMOUNT)), rate: num(t.TDS_PER), deductedAmount: r2(num(t.TDS_AMT)), status: 'Posted', narration: str(t.REMARK_1), jsmSpType: sp, createdAt: at, updatedAt: at });
+  }
+
+  // vouchers adjusted against a GST journal note: point them at the note now that it exists
+  for (const v of docs.PaymentVoucher) {
+    if (!(v.againstInvoices || []).some((a) => a._jvKey)) continue;
+    v.againstInvoices = v.againstInvoices.map((a) => { if (!a._jvKey) return a; const id = keys.DebitCreditNote[a._jvKey]; const { _jvKey, ...rest } = a; return id ? { ...rest, invoiceId: id } : null; }).filter(Boolean);
+  }
+
+  // ---- last year's unadjusted receipts / payments (T_UNADJUST): listed by Outstanding, nothing posts ------------------------
+  for (const u of byYear(rowsOf('T_UNADJUST'))) {
+    const a = acc.get(str(u.AC_CODE));
+    if (!a) { warn(`Unadjusted entry ${str(u.NCSRAL_NO)} (${str(u.CO_PATH)}): account ${str(u.AC_CODE)} not found`); continue; }
+    const at = date(u.REC_DATE) || new Date();
+    docs.OpeningUnadjusted.push({ _id: oid(), companyId, partyId: a.partyId || null, partyLedgerId: a.ledgerId || null, voucherNo: str(u.NCSRAL_NO) || String(num(u.SRAL_NO)),
+      date: at, amount: r2(num(u.REC_AMT)), bookName: accName(u.TR_CODE), remark: str(u.REMARK_1), status: str(u.STATUS).toUpperCase(), accBill: str(u.ACC_BILL).toUpperCase(), createdAt: at, updatedAt: at });
   }
 
   // ---- ledger postings = JSM's posted ledger (T_TRANDATA), one entry per voucher ---------------------------------------------------------------------------
@@ -660,6 +792,11 @@ function buildPlan(tables, { companyId }) {
       // TR_CODE is the account on the other side of this row: JSM's ledger shows its name (bank or discount ...)
       const contraName = str(t.TR_CODE) && str(t.TR_CODE) !== code ? accName(t.TR_CODE) : '';
       const extra = contraName ? { contraName } : {};
+      // JSM ACC_PAY='A' and still open: posted on account (Outstanding lists it as "Unadj")
+      if (str(t.ACC_PAY).toUpperCase() === 'A' && ['', 'P'].includes(str(t.OPEN_CLOSE).toUpperCase())) { extra.onAccount = true; extra.docNo = str(t.NCBILL_NO) || String(num(t.ENT_NO)); }
+      // JSM shows such a row in its own column with a minus (Round Off: Dr -0.85): keep that column for the ledger to print
+      const col = Math.abs(dr) >= 0.005 && Math.abs(cr) < 0.005 ? 'Dr' : (Math.abs(cr) >= 0.005 && Math.abs(dr) < 0.005 ? 'Cr' : '');
+      if (col && ((col === 'Dr' && signed < 0) || (col === 'Cr' && signed > 0))) extra.jsmColumn = col;
       if (signed >= 0.005) lines.push({ ledgerId: led.ledgerId, ledgerName: led.ledgerName, type: 'Dr', amount: signed, ...extra });
       else if (signed <= -0.005) lines.push({ ledgerId: led.ledgerId, ledgerName: led.ledgerName, type: 'Cr', amount: -signed, ...extra });
       expectedBal.set(code, r2((expectedBal.get(code) || 0) + dr - cr));
@@ -714,6 +851,8 @@ function buildPlan(tables, { companyId }) {
   if (docs.Warehouse.length) expected.masters.Godown = docs.Warehouse.map((w) => w.name);
 
   docs.InventoryLot = lots; // final state of every lot after all stock events
+  // JSM lets stock go below zero: the lots this import leaves negative (reconciliation expects exactly these)
+  expected.negativeLots = lots.filter((l) => l.remainingMtrs < 0 || l.remainingPcs < 0).length;
   for (const [label, set] of [['sales bill', saleNos], ['purchase bill', purchaseNos], ['mill/job challan', jobNos], ['voucher', voucherNosR], ['voucher', voucherNosP], ['GST note', noteNos]]) {
     if (set.renamed) warn(`${set.renamed} ${label} number(s) were already used by another book or year in JSM; they were saved with a suffix (e.g. 101/SCC28) so the number stays unique here. The original number is the part before the slash.`);
   }

@@ -71,38 +71,54 @@ function dateParts(value) {
   };
 }
 
-/** Every posted receipt and payment as one row, in the view's own column names. */
+/**
+ * JSM's VW_DAILY_TRANS_DATEWISE, one row per bill / challan / voucher / journal, with its TYPE:
+ *   SALES (CR = net, ISS_QTY = TO_QTY1), PURCHASE (DR = net, REC_QTY = TO_QTY1), PROCESS_REC / WORK_REC (mill and job
+ *   work bills: DR = net, REC_QTY = TO_REC_QTY), PROCESS_ISS / WORKS_ISS (challans: ISS_QTY only), CASHBANK_REC
+ *   (CR = amount), CASHBANK_PAID (DR = amount), JVENTRY (GST journals: CR = the DR_AMOUNT, book = DR account, party = CR account).
+ */
 async function transactionRows(companyId, p) {
+  const src = require('../sources/billRegister');
+  const { loadMillReceiptSummaryRows } = require('../sources/millReceiptSummary');
   const PaymentVoucher = require('../../../models/PaymentVoucher');
-  const match = { companyId, status: 'Posted' };
-  if (p.from || p.to) {
-    match.date = {};
-    if (p.from) match.date.$gte = new Date(p.from);
-    if (p.to) match.date.$lte = new Date(`${p.to}T23:59:59.999Z`);
+  const Job = require('../../../models/Job');
+  const Book = require('../../../models/Book');
+  const DebitCreditNote = require('../../../models/DebitCreditNote');
+  require('../../../models/Party');
+  const day = (d) => (d ? new Date(new Date(d).getTime() + 19800000).toISOString().slice(0, 10) : '');
+  const inside = (d) => (!p.from || day(d) >= p.from) && (!p.to || day(d) <= p.to);
+  const [sales, purchases, millBills, jobBills, vouchers, challans, notes, books] = await Promise.all([
+    src.loadSalesRegisterRows(companyId), src.loadPurchaseRegisterRows(companyId),
+    loadMillReceiptSummaryRows(companyId, 'millRec'), loadMillReceiptSummaryRows(companyId, 'jobRec'),
+    PaymentVoucher.find({ companyId, status: 'Posted' }).select('voucherNo date voucherType partyName amount bookName partyBank narration remark2 chequeNo').lean(),
+    Job.find({ companyId, status: { $ne: 'Cancelled' }, jsmCarried: { $ne: true } }).select('workKind processType challanNo jobCardNo issueDate issueQty workerId remark').populate('workerId', 'name').lean(),
+    DebitCreditNote.find({ companyId, isDeleted: { $ne: true } }).select('vNo noteNo date taxableAmount amount partyName accountHeadName jsmDrAccount jsmCrAccount narration').lean(),
+    Book.find({ companyId, module: { $in: ['millIssue', 'jobIssue'] } }).select('name module').lean(),
+  ]);
+  const bookOf = (m, fb) => books.find((x) => x.module === m)?.name || fb;
+  const rows = [];
+  const push = (o) => { if (inside(o.BILL_DATE)) rows.push({ CR_AMOUNT: 0, DR_AMOUNT: 0, ISS_QTY: 0, REC_QTY: 0, PARTY_BANK: '', CHQ_NO: '', REMARK_1: '', REMARK_2: '', ...o, ...dateParts(o.BILL_DATE) }); };
+  for (const b of sales) push({ TYPE: 'SALES', BILL_DATE: b.BILL_DATE, SRAL_NO: b.NCBILL_NO || b.SRAL_NO, BOOK: b.BOOK, AC_NAME: b.PARTY, CR_AMOUNT: round(b.NET_TOT), ISS_QTY: round(b.TO_QTY1 ?? b.TO_QTY) });
+  for (const b of purchases) push({ TYPE: 'PURCHASE', BILL_DATE: b.BILL_DATE, SRAL_NO: b.SRAL_NO, BOOK: b.BOOK, AC_NAME: b.PARTY, DR_AMOUNT: round(b.NET_TOT), REC_QTY: round(b.TO_QTY1 ?? b.TO_QTY) });
+  for (const [list, type] of [[millBills, 'PROCESS_REC'], [jobBills, 'WORK_REC']]) {
+    for (const b of list) push({ TYPE: type, BILL_DATE: b.BILL_DATE, SRAL_NO: b.NCBILL_NO, BOOK: b.BOOK, AC_NAME: b.MILL || b.PARTY, DR_AMOUNT: round(b.NET_TOT), REC_QTY: round(b.TO_REC_QTY) });
   }
-  const vouchers = await PaymentVoucher.find(match)
-    .select('voucherNo date voucherType partyName amount bookName partyBank narration remark2 chequeNo')
-    .lean();
-
-  return vouchers.map((v) => {
+  for (const j of challans) {
+    const job = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
+    push({ TYPE: job ? 'WORKS_ISS' : 'PROCESS_ISS', BILL_DATE: j.issueDate, SRAL_NO: j.challanNo || j.jobCardNo, BOOK: job ? bookOf('jobIssue', 'JOB ISSUE') : bookOf('millIssue', 'MILL ISSUE'),
+      AC_NAME: j.workerId?.name || '', ISS_QTY: round(j.issueQty) });
+  }
+  for (const v of vouchers) {
     const amount = round(Number(v.amount || 0));
-    return {
-      BILL_DATE: v.date,
-      SRAL_NO: v.voucherNo || '',
-      BOOK: v.bookName || '',
-      TYPE: v.voucherType || '',
-      AC_NAME: v.partyName || '',
-      PARTY_BANK: v.partyBank || '',
-      CHQ_NO: v.chequeNo || '',
-      DR_AMOUNT: v.voucherType === 'Receipt' ? amount : 0,
-      CR_AMOUNT: v.voucherType === 'Payment' ? amount : 0,
-      ISS_QTY: 0,
-      REC_QTY: 0,
-      REMARK_1: v.narration || '',
-      REMARK_2: v.remark2 || '',
-      ...dateParts(v.date),
-    };
-  });
+    const rec = v.voucherType === 'Receipt';
+    push({ TYPE: rec ? 'CASHBANK_REC' : 'CASHBANK_PAID', BILL_DATE: v.date, SRAL_NO: v.voucherNo || '', BOOK: v.bookName || '', AC_NAME: v.partyName || '',
+      PARTY_BANK: v.partyBank || '', CHQ_NO: v.chequeNo || '', CR_AMOUNT: rec ? amount : 0, DR_AMOUNT: rec ? 0 : amount, REMARK_1: v.narration || '', REMARK_2: v.remark2 || '' });
+  }
+  for (const n of notes) {
+    push({ TYPE: 'JVENTRY', BILL_DATE: n.date, SRAL_NO: n.vNo || n.noteNo, BOOK: n.jsmDrAccount || n.accountHeadName || '', AC_NAME: n.jsmCrAccount || n.partyName || '',
+      CR_AMOUNT: round(n.taxableAmount ?? n.amount), REMARK_1: n.narration || '' });
+  }
+  return rows;
 }
 
 async function run(companyId, p = {}, deps = {}) {

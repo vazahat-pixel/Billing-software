@@ -99,3 +99,54 @@ async function loadReceiptGstRows(companyId, kind = 'Mill') {
 const loadJobReceiptRows = (companyId) => loadReceiptGstRows(companyId, 'Job');
 
 module.exports = { loadMillReceiptRows, loadReceiptGstRows, loadJobReceiptRows };
+
+/**
+ * JSM_VW_PROCESS_RECEIPT_DETAIL / JSM_VW_JOBWORK_RECEIPT_DETAIL: one row per receipt LINE, with the bill's header
+ * figures (TO_*, SUB_TOT, TAXABLE, GST, NET_TOT, TDS, FNL_AMT = NET_TOT - TDS) repeated on each of its lines, as JSM's
+ * views do. Challans the JSM import brought carry their lines; challans made here keep loadMillReceiptRows' one row.
+ */
+async function loadMillReceiptLineRows(companyId, bookModule = 'millRec') {
+  const base = await loadMillReceiptRows(companyId, bookModule);
+  const ids = base.map((r) => r.ENT_NO);
+  const jobs = await Job.find({ _id: { $in: ids } }).select('jsmBilled receipts processBills workerId jobCardNo challanNo issueDate issuePcs issueQty lotId')
+    .populate({ path: 'lotId', select: 'itemId', populate: { path: 'itemId', select: 'name' } }).lean();
+  const Item = require('../../../models/Item');
+  const itemIds = [...new Set(jobs.flatMap((j) => (j.receipts || []).map((r) => String(r.itemId || ''))).filter(Boolean))];
+  const itemName = new Map((await Item.find({ _id: { $in: itemIds } }).select('name').lean()).map((i) => [String(i._id), i.name]));
+  // the bill's header (it may sit on another challan of the same mill): worker | bill no -> processBills entry
+  const allBilled = await Job.find({ companyId, jsmBilled: true, 'processBills.0': { $exists: true } }).select('workerId processBills').lean();
+  const billOf = new Map();
+  for (const j of allBilled) for (const b of j.processBills || []) billOf.set(`${j.workerId}|${b.billNo}`, b);
+  const byId = new Map(jobs.map((j) => [String(j._id), j]));
+  const out = [];
+  for (const row of base) {
+    const j = byId.get(String(row.ENT_NO));
+    const lines = (j?.receipts || []).filter((r) => r.recQty != null);
+    if (!j || !j.jsmBilled || !lines.length) { out.push(row); continue; }
+    lines.forEach((r, i) => {
+      const b = billOf.get(`${j.workerId}|${r.billNo}`) || {};
+      const date = r.date ? new Date(r.date) : row.BILL_DATE;
+      const job = bookModule === 'jobRec';
+      out.push({
+        ...row,
+        CO_ENT_NO: `${row.CO_ENT_NO}-${i}`, ENT_NO: `${row.ENT_NO}-${i}`,
+        NCBILL_NO: String(r.billNo || ''), SRAL_NO: String(r.serialNo || ''), BILL_DATE: date,
+        MONTH: date ? MONTHS[date.getUTCMonth()] : '',
+        FINISHITEM: itemName.get(String(r.itemId)) || row.FINISHITEM, RECITEM: itemName.get(String(r.itemId)) || row.RECITEM,
+        // line figures
+        REC_PCS: Number((job ? r.gpPcs : r.itPcs) || 0), GP_PCS: Number(r.gpPcs || 0), SND_QTY: round(Number(r.sndQty || 0)), SND_PCS: Number(r.itPcs || 0),
+        REC_QTY: round(Number(r.recQty || 0)), SH_TG: round(Number(r.shTg || 0)), SHORT_QTY: round(Number(r.shortOnly || 0)),
+        FOLD_QTY: round(Number(r.foldQty || 0)), FINAL_QTY: round(Number(r.foldQty || 0) || Number(r.recQty || 0)), REC_KGS: round(Number(r.recKgs || 0)),
+        PLAIN_PCS: Number(r.plainPcs || 0), PLAIN_QTY: round(Number(r.plainQty || 0)), SHORT_PCS: Number(r.shortPcs || 0),
+        CONS_PCS: Number(r.consPcs || 0), CONS_QTY: round(Number(r.consQty || 0)),
+        IT_RATE: Number(r.rate || 0), IT_AMOUNT: round(Number(r.amount || 0)),
+        // the bill's header, on every line (JSM's view joins it in)
+        TAXABLE_AMT: round(Number(b.taxable || 0)), SGST_AMT: round(Number(b.sgst || 0)), CGST_AMT: round(Number(b.cgst || 0)), IGST_AMT: round(Number(b.igst || 0)),
+        NET_TOT: round(Number(b.netAmount || 0)), TDS_AMT: round(Number(b.tdsAmount || 0)), FNL_AMT: round(Number(b.netAmount || 0) - Number(b.tdsAmount || 0)),
+      });
+    });
+  }
+  return out;
+}
+
+module.exports.loadMillReceiptLineRows = loadMillReceiptLineRows;

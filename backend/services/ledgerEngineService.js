@@ -435,8 +435,10 @@ class LedgerEngineService {
             narration: line.narration || entry.narration || '',
             particulars,
             contraAccount: particulars,
-            debit: line.type === 'Dr' ? round2(line.amount) : 0,
-            credit: line.type === 'Cr' ? round2(line.amount) : 0,
+            // a JSM-imported row JSM printed with a minus in the other column (Round Off Dr -0.85) prints as JSM did;
+            // the running balance is the same either way
+            debit: line.jsmColumn && line.jsmColumn !== line.type ? (line.jsmColumn === 'Dr' ? -round2(line.amount) : 0) : (line.type === 'Dr' ? round2(line.amount) : 0),
+            credit: line.jsmColumn && line.jsmColumn !== line.type ? (line.jsmColumn === 'Cr' ? -round2(line.amount) : 0) : (line.type === 'Cr' ? round2(line.amount) : 0),
             runningBalance: round2(Math.abs(current)),
             balanceType: current >= 0 ? 'Dr' : 'Cr',
             refType: entry.refType,

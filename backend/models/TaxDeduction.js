@@ -36,6 +36,8 @@ const TaxDeductionSchema = new mongoose.Schema({
     default: 'Posted',
   },
   narration: { type: String, default: '' },
+  /** JSM import: the TDS book row's SP_TYPE (1JOB mill bill, 1WK job work bill, 1JVGST note, 1PU purchase). */
+  jsmSpType: { type: String },
 }, { timestamps: true });
 
 TaxDeductionSchema.index({ companyId: 1, deductionType: 1, transactionDate: 1 });

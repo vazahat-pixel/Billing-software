@@ -72,19 +72,19 @@ async function loadJobRows(companyId) {
   ]);
   const mapJob = (r, book, entType) => {
     const m = monthMeta(r.BILL_DATE);
-    const sgst = Number(r.SGST_AMT || 0);
-    const cgst = Number(r.CGST_AMT || 0);
-    const igst = Number(r.IGST_AMT || 0);
-    const tax = Number(r.TAXABLE_AMT || r.SUB_TOT || 0);
-    const rate = tax > 0 ? round(((sgst + cgst + igst) / tax) * 100) : 0;
+    const sgst = -Math.abs(Number(r.SGST_AMT || 0));
+    const cgst = -Math.abs(Number(r.CGST_AMT || 0));
+    const igst = -Math.abs(Number(r.IGST_AMT || 0));
+    const tax = -Math.abs(Number(r.TAXABLE_AMT || r.SUB_TOT || 0));
+    const rate = Math.abs(tax) > 0 ? round((Math.abs(sgst + cgst + igst) / Math.abs(tax)) * 100) : 0;
     return {
       ENT_NO: r.ENT_NO || '', CO_PATH: r.CO_PATH || '', BOOK: book,
       BILL_NO: r.NCBILL_NO || r.CHALLAN_NO || '', SRAL_NO: r.CHALLAN_NO || '', BILL_DATE: r.BILL_DATE,
       PARTY: r.PARTY || '', GST_NO: '', STATE_NAME: r.STATION || '', TYPE: entType,
       TaxRate: rate, TAX_RATE_LABEL: String(rate),
       TAXABLE_AMT: round(tax), SGST_AMT: round(sgst), CGST_AMT: round(cgst), IGST_AMT: round(igst),
-      BILL_AMT: round(r.NET_TOT || tax + sgst + cgst + igst),
-      HEAD: 'JOBWORK', TO_PCS: Number(r.TO_PCS || 0), TO_QTY: round(r.TO_QTY || 0), TO_KGS: 0,
+      BILL_AMT: -Math.abs(round(r.NET_TOT || Math.abs(tax) + Math.abs(sgst + cgst + igst))),
+      HEAD: 'JOBWORK', TO_PCS: -Math.abs(Number(r.TO_PCS || 0)), TO_QTY: -Math.abs(round(r.TO_REC_QTY ?? r.TO_QTY ?? 0)), TO_KGS: 0,
       HSN_CODE: '', ENT_TYPE: entType, ...m,
     };
   };
@@ -94,22 +94,30 @@ async function loadJobRows(companyId) {
 async function loadNoteRows(companyId) {
   const DebitCreditNote = require('../../../models/DebitCreditNote');
   const notes = await DebitCreditNote.find({ companyId }).lean();
-  return notes.map((n) => {
-    const isOutward = n.noteType === 'Credit';
-    const entType = isOutward ? 'SCN' : 'PDN';
+  const out = [];
+  for (const n of notes) {
+    const isExp = String(n.expInc || '').toUpperCase() === 'E';
+    const gstSum = round((Number(n.cgst) || 0) + (Number(n.sgst) || 0) + (Number(n.igst) || 0));
+    if (isExp && gstSum === 0) continue;
+    // B_MONTHLY_DETAIL_INWARD_OUTWARD: Outward (PDN) is +, Inward (SCN, EXP) is -
+    const isOutward = n.noteType === 'Debit' && !isExp;
+    const sign = isOutward ? 1 : -1;
+    const entType = n.noteType === 'Credit' ? 'SCN' : (isExp ? 'EXP' : 'PDN');
     const m = monthMeta(n.date);
-    return {
-      ENT_NO: String(n._id), CO_PATH: '', BOOK: n.accountHeadName || (isOutward ? 'CREDIT NOTE' : 'DEBIT NOTE'),
+    out.push({
+      ENT_NO: String(n._id), CO_PATH: '', BOOK: n.accountHeadName || (n.noteType === 'Credit' ? 'CREDIT NOTE' : 'DEBIT NOTE'),
       BILL_NO: n.vNo || n.billNo || '', SRAL_NO: n.vNo || '', BILL_DATE: n.date,
       PARTY: n.partyName || '', GST_NO: n.partyGstin || '', STATE_NAME: n.placeOfSupply || '',
       TYPE: entType, TaxRate: round(n.gstRate || 0), TAX_RATE_LABEL: String(round(n.gstRate || 0)),
-      TAXABLE_AMT: round(n.taxableAmount || 0), SGST_AMT: round(n.sgst || 0),
-      CGST_AMT: round(n.cgst || 0), IGST_AMT: round(n.igst || 0),
-      BILL_AMT: round(n.netAmount ?? n.totalAmount ?? n.amount ?? 0),
+      TAXABLE_AMT: round(sign * Math.abs(n.taxableAmount || 0)), SGST_AMT: round(sign * Math.abs(n.sgst || 0)),
+      CGST_AMT: round(sign * Math.abs(n.cgst || 0)), IGST_AMT: round(sign * Math.abs(n.igst || 0)),
+      BILL_AMT: round(sign * Math.abs(n.netAmount ?? n.totalAmount ?? n.amount ?? 0)),
       HEAD: isOutward ? 'OUTWARD NOTE' : 'INWARD NOTE',
       TO_PCS: 0, TO_QTY: 0, TO_KGS: 0, HSN_CODE: n.hsnSac || '', ENT_TYPE: entType, ...m,
-    };
-  });
+      _isOutward: isOutward,
+    });
+  }
+  return out;
 }
 
 async function run(companyId, p = {}, deps = {}) {
@@ -127,7 +135,7 @@ async function run(companyId, p = {}, deps = {}) {
       deps.purchaseRtn || billSrc.loadReturnRegisterRows(companyId, 'Purchase'),
       deps.jobs || loadJobRows(companyId),
     ]);
-    return [...pu.map((b) => toBillRow(b, 'PUR', 'INWARD', 1)), ...puRtn.map((b) => toBillRow(b, 'PUR_RTN', 'INWARD RTN', -1)), ...jobs];
+    return [...pu.map((b) => toBillRow(b, 'PUR', 'INWARD', -1)), ...puRtn.map((b) => toBillRow(b, 'PUR_RTN', 'INWARD RTN', 1)), ...jobs];
   };
 
   let raw = [];
@@ -137,7 +145,7 @@ async function run(companyId, p = {}, deps = {}) {
 
   const notes = deps.notes || await loadNoteRows(companyId);
   for (const n of notes) {
-    const isOut = n.ENT_TYPE === 'SCN';
+    const isOut = n._isOutward ?? (n.ENT_TYPE === 'PDN');
     if (inOut === 'Both' || (inOut === 'OutwardSupply' && isOut) || (inOut === 'InwardSupply' && !isOut)) raw.push(n);
   }
 

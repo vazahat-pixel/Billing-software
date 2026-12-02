@@ -13,43 +13,16 @@
  * What was dated before From joins OP_STOCK.
  */
 const { orderRows, inList, groupBy, round, MONTHS } = require('../jcEngine');
-const src = require('../sources/billRegister');
-const { loadMillIssueRows } = require('../sources/millIssue');
+const { loadGreyShopRows } = require('../sources/stockDetail');
 
 const bad = (m) => Object.assign(new Error(m), { status: 400 });
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const FIELDS = ['OP_STOCK', 'PURCHASE', 'MILL_GR_RTN', 'MILL_SEND', 'GREY_SL', 'PU_RTN_GRY'];
 const isGrey = (category) => String(category || '').toLowerCase() === 'grey';
 
+// JSM's own SQL for this report (TMP_VW_GREY_STK), read from the books by stockDetail
 async function movements(companyId, pcs) {
-  const value = pcs ? 'IT_PCS' : 'IT_QTY';
-  const [pu, sl, pur, iss] = await Promise.all([
-    src.loadPurchaseRegisterRows(companyId),
-    src.loadSalesRegisterRows(companyId),
-    src.loadReturnRegisterRows(companyId, 'Purchase'),
-    loadMillIssueRows(companyId, 'millIssue'),
-  ]);
-  const rows = [];
-  const bills = (list, field) => {
-    for (const b of list) {
-      for (const l of b._lines || []) {
-        if (!isGrey(l.ITEM_CATEGORY)) continue;
-        rows.push({ ITEM_NAME: l.ITEM_NAME || '', GRIT_NAME: l.ITEM_CATEGORY || '', BILL_DATE: b.BILL_DATE, [field]: round(Number(l[value] || 0)) });
-      }
-    }
-  };
-  bills(pu, 'PURCHASE');
-  bills(sl, 'GREY_SL');
-  bills(pur, 'PU_RTN_GRY');
-  for (const j of iss) rows.push({ ITEM_NAME: j.ITEM || '', GRIT_NAME: 'GREY', BILL_DATE: j.CHLN_DATE, MILL_SEND: round(Number(pcs ? j.ISS_PCS : j.ISS_QTY) || 0) });
-  const Item = require('../../../models/Item');
-  const items = await Item.find({ companyId }).select('name group category openingQty').lean();
-  for (const i of items) {
-    if (!isGrey(i.category || i.group)) continue;
-    const op = pcs ? 0 : round(Number(i.openingQty || 0));
-    if (op) rows.push({ ITEM_NAME: i.name || '', GRIT_NAME: i.category || i.group || '', BILL_DATE: null, OP_STOCK: op, __master: true });
-  }
-  return rows;
+  return loadGreyShopRows(companyId, pcs);
 }
 
 const closing = (g) => round(g.OP_STOCK + g.PURCHASE + g.MILL_GR_RTN - g.MILL_SEND - g.GREY_SL - g.PU_RTN_GRY);
@@ -60,8 +33,9 @@ async function run(companyId, p = {}, deps = {}) {
   const pcs = Boolean(p.pcs);
   const all = deps.rows || await movements(companyId, pcs);
 
-  const net = (r) => (r.__master ? r.OP_STOCK : (r.PURCHASE || 0) - (r.MILL_SEND || 0) - (r.GREY_SL || 0) - (r.PU_RTN_GRY || 0));
-  const before = all.filter((r) => r.__master || (p.from && r.BILL_DATE && dayKey(r.BILL_DATE) < p.from));
+  const net = (r) => (r.__master ? r.OP_STOCK : (r.PURCHASE || 0) + (r.MILL_GR_RTN || 0) - (r.MILL_SEND || 0) - (r.GREY_SL || 0) - (r.PU_RTN_GRY || 0));
+  // JSM (TMP_VW_GREY_STK): OP_STOCK is the item master's grey opening only; what is dated before From is left out
+  const before = all.filter((r) => r.__master);
   const within = all.filter((r) => !r.__master && r.BILL_DATE && (!p.from || dayKey(r.BILL_DATE) >= p.from) && (!p.to || dayKey(r.BILL_DATE) <= p.to));
 
   const opening = new Map();

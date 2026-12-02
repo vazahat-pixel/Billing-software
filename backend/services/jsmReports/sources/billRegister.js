@@ -101,6 +101,8 @@ function mapBill(doc, o) {
     CO_ENT_NO: `${doc._id}${o.coShort}`,
     SRAL_NO: doc.invoiceNo || '',
     NCBILL_NO: isSales ? (doc.invoiceNo || '') : (doc.supplierInvoiceNo || ''),
+    // the supplier's bill number as filed on the GST portal, when it differs (JSM ORD_NO; 2B matching)
+    A2_BILLNO: isSales ? '' : (doc.portalBillNo || ''),
     BILL_DATE: date,
     BOOK: book,
     REGISTER: book,
@@ -122,7 +124,8 @@ function mapBill(doc, o) {
     YEAR_NO: date ? date.getUTCFullYear() : null,
 
     TO_PCS: items.reduce((s, it) => s + Number(it.pcs || 0), 0),
-    TO_QTY: round(items.reduce((s, it) => s + Number(it.mts || 0), 0)),
+    // JSM: TO_QTY = the lines' IT_QTY as typed, TO_QTY1 = the folded IT_QTY1 (MERN keeps the folded one in mts)
+    TO_QTY: round(items.reduce((s, it) => s + Number(it.itQty != null ? it.itQty : (it.mts || 0)), 0)),
     // GROSS.AMT is the bill's own line total, summed with the very lineTaxable its totals engine
     // uses, so SUB_TOT + T_ADD − T_LESS reproduces the stored taxable amount instead of being
     // back-derived from it (which would hide a mismatch rather than show one).
@@ -145,17 +148,24 @@ function mapBill(doc, o) {
       ITEM_NAME: it.itemId?.name || it.desc || '',
       ITEM_GROUP: it.itemId?.group || '',
       ITEM_CATEGORY: it.itemId?.category || '',
+      // JSM's item group name (MST_ITG_MAST.GRIT_NAME), which its stock reports gather Category on
+      ITEM_GRIT_NAME: it.itemId?.categoryLabel || it.itemId?.category || '',
       IT_PCS: Number(it.pcs || 0),
-      IT_QTY: round(Number(it.mts || 0)),
+      IT_QTY: round(Number(it.itQty != null ? it.itQty : (it.mts || 0))),
+      IT_QTY1: round(Number(it.mts || 0)),
+      // JSM's own IT_QTY as typed (IT_QTY above is IT_QTY1 when filled) and the line's grey / finish flag (SGC F = finish)
+      IT_QTY_RAW: round(Number(it.itQty != null ? it.itQty : (it.mts || 0))),
+      SGC: it.sgc || '',
       IT_RATE: round(Number(it.rate || 0)),
       IT_AMOUNT: round(Number(it.amount || 0)),
       // JSM's IT_KGS, which the Kgs stock reports add up.
-      IT_KGS: round(Number(it.netKgs || 0)),
+      IT_KGS: round(Number(it.netKgs || it.kgs || 0)),
       // The line's own GST, which the GSTIN item-detail screens print per line. A bill taxed
       // inter-state carries its tax as IGST and one taxed inside the state splits it half and
       // half — the same rule JSM's own GSTR-1 view applies, read off the bill's stored split.
       HSN_CODE: it.itemId?.hsnCode || '',
-      IT_TAXABLE: round(Number(it.amount || 0)),
+      // JSM's own line taxable (IT_TAXABLE) when the JSM import kept it; the line amount otherwise
+      IT_TAXABLE: round(Number(it.gstrTaxable != null ? it.gstrTaxable : (it.amount || 0))),
       IT_GST_PER: round(Number(it.gstPer || 0)),
       IT_GST_AMT: round(Number(it.gstAmt || 0)),
       IT_IGST_P: interState ? round(Number(it.gstPer || 0)) : 0,
@@ -187,7 +197,7 @@ require('../../../models/Party');
 require('../../../models/Item');
 
 const PARTY_FIELDS = 'name group city state type gstin';
-const ITEM_POPULATE = { path: 'items.itemId', select: 'name group category hsnCode unit' };
+const ITEM_POPULATE = { path: 'items.itemId', select: 'name group category hsnCode unit categoryLabel jsmOpening' };
 
 async function bookContext(companyId, module, fallback) {
   const [books, company] = await Promise.all([

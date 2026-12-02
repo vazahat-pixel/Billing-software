@@ -178,11 +178,12 @@ test('Finish At Shop Stock (new): opening = master + earlier movement, Summary k
   await assert.rejects(() => rpt.run('507f1f77bcf86cd799439011', { ...base, unit: '9-Bad' }, { rows }), /Unknown Unit/);
 });
 
-test('Grey At Mill (Format 1): issue less receipt and shortage; earlier movement rolls into opening', async () => {
-  const mk = (ent, chDate, iss, recs) => recs.map((r) => ({ ENT_NO: ent, ITEM_NAME: 'GREY-A', CHLN_DATE: new Date(chDate), ISS_QTY: iss, REC_BILLDATE: new Date(r.d), R_GRY_REC_QTY: r.g, R_SHORT_QTY: r.s }));
-  const rows = [...mk('c1', '2026-03-01', 1000, [{ d: '2026-05-10', g: 400, s: 10 }, { d: '2026-06-10', g: 300, s: 0 }]), ...mk('c2', '2026-06-01', 500, [{ d: '2026-06-20', g: 0, s: 0 }])];
+test('Grey At Mill (Format 1): issue less receipt and shortage; earlier movement rolls into opening (JSM_VW_STOCK_DETAIL_MILL)', async () => {
+  const r = (BK_TYPE, d, IT_QTY) => ({ BK_TYPE, ITEM_NAME: 'GREY-A', GRIT_NAME: 'GREY', BILLDATE: d ? new Date(d) : null, IT_QTY });
+  const stockRows = [r('MILL_OPENING', null, 0), r('ML_ISS', '2026-03-01', 1000), r('ML_REC', '2026-05-10', 400), r('ML_REC_SHRT', '2026-05-10', 10),
+    r('ML_REC', '2026-06-10', 300), r('ML_ISS', '2026-06-01', 500), r('FNS_SL', '2026-06-01', 99)];
   const rpt = require('../../services/jsmReports').get('Rpt_Jsm_Stock_Grey_At_Mill');
-  const out = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31', summary: true }, { rows, items: [] });
+  const out = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31', summary: true }, { stockRows });
   const a = out.rows[0];
   assert.equal(a.OP_QTY, 1000); // issued 1-Mar, before the period
   assert.equal(a.ML_ISS_QTY, 500);
@@ -190,10 +191,11 @@ test('Grey At Mill (Format 1): issue less receipt and shortage; earlier movement
   assert.equal(a.ML_SHRT_QTY, 10);
   assert.equal(a.CL_QTY, 790);
   assert.equal(out.grid.layout, 'JSM_VW_STOCK_MILL');
-  const dated = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31' }, { rows, items: [] });
+  const dated = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31' }, { stockRows });
   assert.equal(dated.grid.variant, 3);
-  assert.ok(dated.rows.some((r) => r.BILLDATE === '2026-05-10' && r.ML_REC_QTY === 400));
+  assert.ok(dated.rows.some((x) => x.BILLDATE === '2026-05-10' && x.ML_REC_QTY === 400));
 });
+
 
 test('Stock Ledger New (book-acc): earlier movement and master join OP.STOCK; detail keeps date and book', async () => {
   const rows = [
@@ -271,10 +273,10 @@ test('Chek Diff Os.Bill/Op.Balance: opening vs pending old bills, Summary only, 
   await assert.rejects(() => rpt.run('507f1f77bcf86cd799439011', { book: 'Sale', detail: true }, { fas }), /Detail/);
 });
 
-test('Grey At Shop: opening rolls forward, closing = OP + purchase - mill send - sales - returns; month wise groups by month', async () => {
+test('Grey At Shop: OP is the master grey opening only (JSM TMP_VW_GREY_STK), closing = OP + purchase - mill send - sales - returns; month wise groups by month', async () => {
   const rows = [
     { ITEM_NAME: 'G1', GRIT_NAME: 'GREY', BILL_DATE: null, OP_STOCK: 100, __master: true },
-    { ITEM_NAME: 'G1', GRIT_NAME: 'GREY', BILL_DATE: new Date('2026-03-01'), PURCHASE: 50 },
+    { ITEM_NAME: 'G1', GRIT_NAME: 'GREY', BILL_DATE: new Date('2026-03-01'), PURCHASE: 50 }, // before From: JSM leaves it out
     { ITEM_NAME: 'G1', GRIT_NAME: 'GREY', BILL_DATE: new Date('2026-05-03'), PURCHASE: 200 },
     { ITEM_NAME: 'G1', GRIT_NAME: 'GREY', BILL_DATE: new Date('2026-05-09'), MILL_SEND: 120 },
     { ITEM_NAME: 'G1', GRIT_NAME: 'GREY', BILL_DATE: new Date('2026-06-09'), GREY_SL: 30 },
@@ -282,25 +284,31 @@ test('Grey At Shop: opening rolls forward, closing = OP + purchase - mill send -
   const rpt = require('../../services/jsmReports').get('Rpt_Stk_Grey_At_Shop');
   const base = { from: '2026-04-01', to: '2027-03-31' };
   const item = await rpt.run('507f1f77bcf86cd799439011', { ...base, mode: 'item' }, { rows });
-  assert.equal(item.rows[0].OP_STOCK, 150);
-  assert.equal(item.rows[0].CL_STOCK, 200);
+  assert.equal(item.rows[0].OP_STOCK, 100);
+  assert.equal(item.rows[0].CL_STOCK, 150);
   const month = await rpt.run('507f1f77bcf86cd799439011', { ...base, mode: 'month' }, { rows });
   assert.deepEqual(month.rows.map((r) => r.MONTH), ['April', 'May', 'June']);
 });
 
-test('Grey At Mill Format 2: sent, came back, net grey; earlier movement becomes opening', async () => {
-  const mk = (ent, ch, pcs, qty, recs) => recs.map((r) => ({ ENT_NO: ent, ITEM_NAME: 'G', CHLN_DATE: new Date(ch), ISS_PCS: pcs, ISS_QTY: qty, REC_BILLDATE: new Date(r.d), R_REC_PCS: r.p, R_FNS_REC_QTY: r.f, R_GRY_REC_QTY: r.g, R_SHORT_QTY: r.s }));
-  const rows = [...mk('c1', '2026-03-01', 10, 1000, [{ d: '2026-05-01', p: 4, f: 380, g: 400, s: 5 }]), ...mk('c2', '2026-06-01', 5, 500, [{ d: '2026-06-15', p: 5, f: 480, g: 500, s: 0 }])];
+
+test('Grey At Mill Format 2: OP is the master mill opening (JSM TMP_VW_GR_ML_STK); sent, came back, net grey; receipts up to the Upto Rec Date', async () => {
+  const millRows = [
+    { ITEM_NAME: 'G', GRIT_NAME: 'GREY', DATE: null, __master: true, OP_MTS: 1000, OP_PCS: 10 },
+    { ITEM_NAME: 'G', GRIT_NAME: 'GREY', DATE: new Date('2026-06-01'), ML_SND_PCS: 5, ML_SND_MTS: 500 },
+    { ITEM_NAME: 'G', GRIT_NAME: 'GREY', DATE: new Date('2026-05-01'), __rec: true, ML_PCS: 4, ML_RCPT: 380, NET_MTS: 400, SHRTG_MTS: 5 },
+    { ITEM_NAME: 'G', GRIT_NAME: 'GREY', DATE: new Date('2026-06-15'), __rec: true, ML_PCS: 5, ML_RCPT: 480, NET_MTS: 500, SHRTG_MTS: 0 },
+  ];
   const rpt = require('../../services/jsmReports').get('Rpt1_Stk_Grey_At_Mill');
-  const out = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31', mode: 'item' }, { rows, items: [] });
+  const out = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31', mode: 'item' }, { millRows });
   const g = out.rows[0];
   assert.equal(g.OP_MTS, 1000);
   assert.equal(g.ML_SND_MTS, 500);
   assert.equal(g.NET_MTS, 900);
   assert.equal(g.CL_MTS, 600);
-  const upto = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31', mode: 'item', recTo: '2026-05-31' }, { rows, items: [] });
+  const upto = await rpt.run('507f1f77bcf86cd799439011', { from: '2026-04-01', to: '2027-03-31', mode: 'item', recTo: '2026-05-31' }, { millRows });
   assert.equal(upto.rows[0].NET_MTS, 400);
 });
+
 
 test('Stock Mts statement reproduces the figures of JSM own printout (Monthwise_Stock_Mts.pdf)', async () => {
   // JSM printed: Grey purchase 2482, issue 1202, G.Sales 2969 -> -1689; mill 1202 - 602 -> 600; finish 602 + 360 - 1880 -> -918
@@ -356,23 +364,23 @@ test('TDS certificate and challan: per party/month with quarter; challan splits 
 });
 
 test('Stock With Value: closing times the item PU_RATE, /100 divides, category sums items', async () => {
-  const rows = [
-    { ITEM_NAME: 'A', GRIT_NAME: 'FINISH', BILLDATE: new Date('2026-05-01'), FNS_PU: 100 },
-    { ITEM_NAME: 'A', GRIT_NAME: 'FINISH', BILLDATE: new Date('2026-05-02'), FNS_SL: 40 },
-    { ITEM_NAME: 'B', GRIT_NAME: 'FINISH', BILLDATE: new Date('2026-05-03'), FNS_PU: 10 },
+  const z = { OP_STOCK: 0, PROCESS: 0, FNS_SL: 0, SL_RTN: 0, FNS_RTN: 0 };
+  const valueRows = [
+    { ...z, ITEM_NAME: 'A', GRIT_NAME: 'FINISH', PU_RATE: 50, FNS_PU: 100, FNS_SL: 40 },
+    { ...z, ITEM_NAME: 'B', GRIT_NAME: 'FINISH', PU_RATE: 10, FNS_PU: 10 },
   ];
-  const rates = new Map([['A', 50], ['B', 10]]);
   const rpt = require('../../services/jsmReports').get('Rpt_Stk_Acc_Finish_Summary_Value');
   const base = { from: '2026-04-01', to: '2027-03-31' };
-  const out = await rpt.run('507f1f77bcf86cd799439011', base, { rows, rates });
+  const out = await rpt.run('507f1f77bcf86cd799439011', base, { valueRows });
   const a = out.rows.find((r) => r.ITEM_NAME === 'A');
   assert.deepEqual([a.CL_STOCK, a.PU_RATE, a.STOCK_VALUE], [60, 50, 3000]);
-  const div = await rpt.run('507f1f77bcf86cd799439011', { ...base, div100: true }, { rows, rates });
+  const div = await rpt.run('507f1f77bcf86cd799439011', { ...base, div100: true }, { valueRows });
   assert.equal(div.rows.find((r) => r.ITEM_NAME === 'A').STOCK_VALUE, 30);
-  const cat = await rpt.run('507f1f77bcf86cd799439011', { ...base, byCategory: true }, { rows, rates });
+  const cat = await rpt.run('507f1f77bcf86cd799439011', { ...base, byCategory: true }, { valueRows });
   assert.equal(cat.rows.length, 1);
   assert.equal(cat.rows[0].STOCK_VALUE, 3100);
 });
+
 
 test('Stock Qty And Value statement: opening rolls earlier movement, closing = adds - takes', async () => {
   const bill = (cat, d, qty, taxable) => ({ BILL_DATE: new Date(d), TO_QTY1: qty, TAXABLE_AMT: taxable, _lines: [{ ITEM_CATEGORY: cat }] });

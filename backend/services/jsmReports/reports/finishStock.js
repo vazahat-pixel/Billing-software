@@ -24,6 +24,7 @@ const { orderRows, inList, inDateRange, groupBy, round } = require('../jcEngine'
 const src = require('../sources/billRegister');
 const { loadMillIssueRows } = require('../sources/millIssue');
 const { loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadStockDetailRows, finishColumns } = require('../sources/stockDetail');
 
 /** The Order By choices and the columns each one gathers on. */
 const GROUPS = {
@@ -34,9 +35,11 @@ const GROUPS = {
   'Item+Date': ['ITEMNAME', 'ENTDATE'],
 };
 
-const IN = ['OP_QTY', 'FNS_PU_QTY', 'ML_REC_QTY', 'FNS_SLR_QTY', 'JB_REC_QTY'];
-const OUT = ['FNS_SL_QTY', 'FNS_PUR_QTY', 'JB_ISS_QTY', 'ML_RF_QTY'];
-const SUM = [...IN, ...OUT, 'ML_RECRF_QTY'];
+// JSM's columns and closing for this report: OP + ML_REC + ML_RECRF + FNS_PU - FNS_SL + FNS_SLR - FNS_PUR - ML_RF
+// - JB_ISS + JB_REC + JB_RSHRT + JB_RPLN (its own formula — job short is added here, unlike Finish At Shop)
+const SUM = ['OP_QTY', 'ML_REC_QTY', 'ML_RECRF_QTY', 'FNS_PU_QTY', 'FNS_SL_QTY', 'FNS_SLR_QTY', 'FNS_PUR_QTY', 'ML_RF_QTY', 'JB_ISS_QTY', 'JB_REC_QTY', 'JB_RSHRT_QTY', 'JB_RPLN_QTY'];
+const closingOf = (g) => ['OP_QTY', 'ML_REC_QTY', 'ML_RECRF_QTY', 'FNS_PU_QTY', 'FNS_SLR_QTY', 'JB_REC_QTY', 'JB_RSHRT_QTY', 'JB_RPLN_QTY'].reduce((t, f) => t + Number(g[f] || 0), 0)
+  - ['FNS_SL_QTY', 'FNS_PUR_QTY', 'ML_RF_QTY', 'JB_ISS_QTY'].reduce((t, f) => t + Number(g[f] || 0), 0);
 
 const blank = () => Object.fromEntries(SUM.map((f) => [f, 0]));
 
@@ -53,69 +56,16 @@ function fieldsOf(choice) {
   return { name, keys: GROUPS[name] };
 }
 
-/** Every quantity that moved, one row per bill line, in the view's own column names. */
-async function movementRows(companyId, p) {
-  const [purchases, sales, salesRtn, purchaseRtn, millRec, jobIss, jobRec] = await Promise.all([
-    src.loadPurchaseRegisterRows(companyId),
-    src.loadSalesRegisterRows(companyId),
-    src.loadReturnRegisterRows(companyId, 'Sales'),
-    src.loadReturnRegisterRows(companyId, 'Purchase'),
-    loadMillReceiptRows(companyId, 'millRec'),
-    loadMillIssueRows(companyId, 'jobIssue'),
-    loadMillReceiptRows(companyId, 'jobRec'),
-  ]);
-
+/** JSM_VW_STOCK_DETAIL_FINISH rows (from stockDetail, the same movements JSM's stock view has), in this report's columns. */
+async function movementRows(companyId) {
   const rows = [];
-  const fromBills = (bills, field) => {
-    for (const b of bills) {
-      for (const l of b._lines || []) {
-        if (!isFinish(l.ITEM_CATEGORY)) continue;
-        rows.push({
-          ITEMNAME: l.ITEM_NAME || '',
-          CATEGORY: l.ITEM_CATEGORY || l.ITEM_GROUP || '',
-          ENTDATE: b.BILL_DATE,
-          ...blank(),
-          [field]: round(Number(l.IT_QTY || 0)),
-        });
-      }
-    }
-  };
-  fromBills(purchases, 'FNS_PU_QTY');
-  fromBills(sales, 'FNS_SL_QTY');
-  fromBills(salesRtn, 'FNS_SLR_QTY');
-  fromBills(purchaseRtn, 'FNS_PUR_QTY');
-
-  const fromJobs = (jobs, field, itemField, qtyField, dateField) => {
-    for (const j of jobs) {
-      rows.push({
-        ITEMNAME: j[itemField] || '',
-        CATEGORY: '',
-        ENTDATE: j[dateField],
-        ...blank(),
-        [field]: round(Number(j[qtyField] || 0)),
-      });
-    }
-  };
-  fromJobs(millRec, 'ML_REC_QTY', 'RECITEM', 'REC_QTY', 'BILL_DATE');
-  fromJobs(jobIss, 'JB_ISS_QTY', 'ITEM', 'ISS_QTY', 'CHLN_DATE');
-  fromJobs(jobRec, 'JB_REC_QTY', 'RECITEM', 'REC_QTY', 'BILL_DATE');
-
-  // The item master's own opening, dated at the start of the period as JSM's opening union is.
-  const Item = require('../../../models/Item');
-  const items = await Item.find({ companyId }).select('name group category openingQty').lean();
-  for (const i of items) {
-    if (!isFinish(i.category || i.group)) continue;
-    const opening = round(Number(i.openingQty || 0));
-    if (!opening) continue;
-    rows.push({
-      ITEMNAME: i.name || '',
-      CATEGORY: i.category || i.group || '',
-      ENTDATE: p.from ? new Date(p.from) : null,
-      ...blank(),
-      OP_QTY: opening,
-    });
+  for (const r of await loadStockDetailRows(companyId)) {
+    const cols = finishColumns(r, 'QTY');
+    if (!cols || cols.STK_JV != null || cols.STK_JV_AD != null) continue;
+    const row = { ITEMNAME: r.ITEM_NAME, CATEGORY: r.GRIT_NAME, ENTDATE: r.BILLDATE, __opening: r.BK_TYPE === 'OPENING', ...blank() };
+    for (const [k, v] of Object.entries(cols)) row[`${k}_QTY`] = round(Number(v || 0));
+    rows.push(row);
   }
-
   return rows;
 }
 
@@ -124,23 +74,24 @@ async function run(companyId, p = {}, deps = {}) {
   const all = deps.rows || await movementRows(companyId, p);
 
   // What moved before the period joins the opening; what moved inside it stays in its own column.
-  const before = p.from ? all.filter((r) => r.ENTDATE && new Date(r.ENTDATE) < new Date(p.from)) : [];
-  const within = inDateRange(all, 'ENTDATE', p.from, p.to);
+  const before = all.filter((r) => r.__opening || (p.from && r.ENTDATE && new Date(r.ENTDATE) < new Date(p.from)));
+  const within = inDateRange(all.filter((r) => !r.__opening), 'ENTDATE', p.from, p.to);
 
   const openingOf = new Map();
   for (const r of before) {
     const key = r.ITEMNAME;
-    const moved = IN.reduce((t, f) => t + Number(r[f] || 0), 0)
-      - OUT.reduce((t, f) => t + Number(r[f] || 0), 0);
-    openingOf.set(key, round((openingOf.get(key) || 0) + moved));
+    const moved = closingOf(r);
+    const cur = openingOf.get(key) || { net: 0, cat: r.CATEGORY };
+    cur.net = round(cur.net + moved);
+    openingOf.set(key, cur);
   }
 
   let rows = within;
-  for (const [item, opening] of openingOf) {
+  for (const [item, { net: opening, cat }] of openingOf) {
     if (!opening) continue;
     rows = [...rows, {
       ITEMNAME: item,
-      CATEGORY: '',
+      CATEGORY: cat || '',
       ENTDATE: p.from ? new Date(p.from) : null,
       ...blank(),
       OP_QTY: opening,
@@ -160,7 +111,7 @@ async function run(companyId, p = {}, deps = {}) {
     for (const f of SUM) g[f] = round(g[f]);
     return {
       ...g,
-      CL_QTY: round(IN.reduce((t, f) => t + g[f], 0) - OUT.reduce((t, f) => t + g[f], 0)),
+      CL_QTY: round(closingOf(g)),
     };
   });
 

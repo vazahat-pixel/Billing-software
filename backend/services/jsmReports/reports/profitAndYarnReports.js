@@ -44,7 +44,7 @@ async function computeItemMovements(companyId, p, deps = {}) {
   for (const it of items) {
     const rec = ensure(it.name);
     rec.CATEGORY = it.group || it.category || '';
-    const opQty = Number(it.openingQty || it.openingPcs || 0);
+    const opQty = Number(it.openingQty || 0);
     const opRate = Number(it.openingRate || it.purchaseRate || 0);
     rec.OP_QTY = round(opQty);
     rec.OP_VAL = round(it.openingValue || (opQty * opRate));
@@ -59,8 +59,8 @@ async function computeItemMovements(companyId, p, deps = {}) {
       for (const l of b._lines || []) {
         const rec = ensure(l.ITEM_NAME);
         if (!rec.CATEGORY && l.ITEM_GROUP) rec.CATEGORY = l.ITEM_GROUP;
-        const q = Number(l.IT_QTY || l.IT_PCS || 0);
-        const a = Number(l.IT_AMT || l.NET_AMT || 0);
+        const q = Number(l.IT_QTY || 0);
+        const a = Number(l.IT_TAXABLE ?? l.IT_AMOUNT ?? l.IT_AMT ?? l.NET_AMT ?? 0);
         if (beforeFrom) {
           if (qtyF === 'PU_QTY') { rec.OP_QTY = round(rec.OP_QTY + q); rec.OP_VAL = round(rec.OP_VAL + a); }
           if (qtyF === 'SALE_QTY') { rec.OP_QTY = round(rec.OP_QTY - q); }

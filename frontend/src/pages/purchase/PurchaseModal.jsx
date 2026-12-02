@@ -9,6 +9,7 @@ import { toast } from '../../store/useToastStore';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { Trash2, Plus } from 'lucide-react';
 import AccountMasterModal from '../masters/AccountMasterModal';
+import { isPurchaseParty } from '../../utils/partyFilter';
 import ItemMasterModal from '../masters/ItemMasterModal';
 import BillSaveNextActions from '../../components/BillSaveNextActions';
 import BillAutoFill from '../../components/BillAutoFill';
@@ -1485,7 +1486,7 @@ const PurchaseModal = ({
   const vendorOptions = useMemo(
     () =>
       parties
-        .filter((p) => ['Supplier', 'Both'].includes(p.type) || !p.type)
+        .filter(isPurchaseParty)
         .map((p) => {
           let badge = null;
           const bal = Number(p.outstandingPayable || 0);

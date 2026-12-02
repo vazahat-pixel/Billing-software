@@ -11,29 +11,22 @@
  * consumed and shortage). Re-finish (RF) columns stay 0 — that flow is not recorded here.
  */
 const { orderRows, groupBy, round, inList } = require('../jcEngine');
-const { loadProcessStockRows } = require('../sources/processStock');
+const { loadStockDetailRows } = require('../sources/stockDetail');
 
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const FIELDS = ['OP_QTY', 'ML_ISS_QTY', 'ML_ISSRF_QTY', 'ML_REC_QTY', 'ML_RECRF_QTY', 'ML_SHRT_QTY', 'ML_RTN_QTY', 'ML_NET_QTY'];
 const closing = (g) => round(g.OP_QTY + g.ML_ISS_QTY + g.ML_ISSRF_QTY - g.ML_REC_QTY - g.ML_RECRF_QTY - g.ML_SHRT_QTY - g.ML_RTN_QTY);
 
+// JSM_VW_STOCK_DETAIL_MILL over the stock view (stockDetail): MILL_OPENING, ML_ISS, ML_REC (REC_QTY), ML_REC_SHRT and
+// GRY_ML_RTN; JSM's view fills the re-finish and net columns with 0
+const MILL_COL = { MILL_OPENING: 'OP_QTY', ML_ISS: 'ML_ISS_QTY', ML_REC: 'ML_REC_QTY', ML_REC_SHRT: 'ML_SHRT_QTY', GRY_ML_RTN: 'ML_RTN_QTY' };
 async function movements(companyId, deps) {
-  const challans = deps.rows || await loadProcessStockRows(companyId, { kind: 'Mill' });
-  const Item = deps.Item || require('../../../models/Item');
-  const items = deps.items || await Item.find({ companyId }).select('name category group').lean();
-  const category = new Map(items.map((i) => [String(i.name), i.category || i.group || '']));
-  const seen = new Set();
+  const rows = deps.stockRows || await loadStockDetailRows(companyId);
   const out = [];
-  for (const r of challans) {
-    const base = { ITEM_NAME: r.ITEM_NAME || '', GRIT_NAME: category.get(String(r.ITEM_NAME)) || '' };
-    if (!seen.has(r.ENT_NO)) {
-      seen.add(r.ENT_NO);
-      if (r.CHLN_DATE && Number(r.ISS_QTY)) out.push({ ...base, BILLDATE: r.CHLN_DATE, ML_ISS_QTY: Number(r.ISS_QTY) });
-    }
-    const date = r.REC_BILLDATE || r.BILL_DATE;
-    if (date && (Number(r.R_GRY_REC_QTY) || Number(r.R_SHORT_QTY))) {
-      out.push({ ...base, BILLDATE: date, ML_REC_QTY: Number(r.R_GRY_REC_QTY) || 0, ML_SHRT_QTY: Number(r.R_SHORT_QTY) || 0 });
-    }
+  for (const r of rows) {
+    const col = MILL_COL[r.BK_TYPE];
+    if (!col) continue;
+    out.push({ ITEM_NAME: r.ITEM_NAME, GRIT_NAME: r.GRIT_NAME, BILLDATE: r.BILLDATE, __opening: r.BK_TYPE === 'MILL_OPENING', [col]: Number(r.IT_QTY || 0) });
   }
   return out;
 }
@@ -41,10 +34,10 @@ async function movements(companyId, deps) {
 async function run(companyId, p = {}, deps = {}) {
   const byCategory = /^2/.test(String(p.category || '1'));
   const all = await movements(companyId, deps);
-  const before = p.from ? all.filter((r) => dayKey(r.BILLDATE) < p.from) : [];
-  const within = all.filter((r) => (!p.from || dayKey(r.BILLDATE) >= p.from) && (!p.to || dayKey(r.BILLDATE) <= p.to));
+  const before = all.filter((r) => r.__opening || (p.from && dayKey(r.BILLDATE) < p.from));
+  const within = all.filter((r) => !r.__opening && (!p.from || dayKey(r.BILLDATE) >= p.from) && (!p.to || dayKey(r.BILLDATE) <= p.to));
 
-  const net = (r) => (r.ML_ISS_QTY || 0) - (r.ML_REC_QTY || 0) - (r.ML_SHRT_QTY || 0);
+  const net = (r) => (r.OP_QTY || 0) + (r.ML_ISS_QTY || 0) - (r.ML_REC_QTY || 0) - (r.ML_SHRT_QTY || 0) - (r.ML_RTN_QTY || 0);
   const opening = new Map();
   for (const r of before) {
     const cur = opening.get(r.ITEM_NAME) || { net: 0, cat: r.GRIT_NAME };
@@ -64,7 +57,7 @@ async function run(companyId, p = {}, deps = {}) {
     .map((g) => {
       const o = { ITEM_NAME: byCategory ? g.GRIT_NAME : g.ITEM_NAME, GRIT_NAME: g.GRIT_NAME, BILLDATE: p.summary ? null : g.__day };
       for (const f of FIELDS) o[f] = round(g[f] || 0);
-      o.ML_NET_QTY = round(o.ML_REC_QTY - o.ML_SHRT_QTY);
+      o.ML_NET_QTY = 0; // JSM_VW_STOCK_DETAIL_MILL: CASE ... THEN 0 ELSE 0 — always 0
       o.CL_QTY = closing(o);
       return o;
     })

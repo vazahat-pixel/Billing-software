@@ -80,7 +80,7 @@ async function accountRows(companyId) {
 async function itemRows(companyId) {
   const Item = require('../../../models/Item');
   const items = await Item.find({ companyId })
-    .select('name group unit hsnCode gstRate salesRate purchaseRate openingQty openingPcs minLevel maxLevel')
+    .select('name group unit hsnCode gstRate salesRate purchaseRate openingQty openingPcs minLevel maxLevel jsmOpening')
     .lean();
   return items.map((i) => ({
     ITEM: i.name || '',
@@ -92,7 +92,8 @@ async function itemRows(companyId) {
     SL_RATE: round(Number(i.salesRate || 0)),
     PU_RATE: round(Number(i.purchaseRate || 0)),
     OP_PCS: Number(i.openingPcs || 0),
-    OP_QTY: round(Number(i.openingQty || 0)),
+    // JSM's item master OP_QTY is the finish opening (the grey one is G_OP_QTY), kept apart by the JSM import
+    OP_QTY: round(Number(i.jsmOpening && i.jsmOpening.qty != null ? i.jsmOpening.qty : (i.openingQty || 0))),
     MIN_LEVEL: Number(i.minLevel || 0),
     MAX_LEVEL: Number(i.maxLevel || 0),
   }));

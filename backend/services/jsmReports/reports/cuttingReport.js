@@ -83,6 +83,25 @@ async function loadCuttingStockRows(companyId) {
     REMARK: e.remark || '',
   }));
 
+  if (!entryRows.length) {
+    // JSM-imported cutting entries (I_CUT_MAIN / I_CUT_DETAIL) live as source='cutting' InventoryLots
+    for (const l of lots.filter((x) => x.source === 'cutting')) {
+      entryRows.push({
+        ENT_NO: String(l._id),
+        SRAL_NO: l.purchaseInvoiceNo || '',
+        ENT_DATE: l.purchaseDate || l.createdAt,
+        LOT_NO: l.lotId || '',
+        ITEM_NAME: l.itemId?.name || '',
+        ORIG_QTY: round(l.totalMtrs || 0),
+        CUT_PCS: Number(l.totalPcs || 0),
+        CUT_QTY: round(l.totalMtrs || 0),
+        WASTAGE_QTY: 0,
+        USED_QTY: round(l.totalMtrs || 0),
+        REMARK: '',
+      });
+    }
+  }
+
   return { stockRows, entryRows };
 }
 
