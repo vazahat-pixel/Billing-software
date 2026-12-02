@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import useStore from '../../store/useStore';
+import { accountingApi, subMastersApi } from '../../api';
 import { ERPCombobox, ErpKeyboardHintBar, FORM_KEYBOARD_HINTS } from '../../components/erp';
 import ErpWindowedModal from '../../components/erp/ErpWindowedModal';
 import { notifySuccess, notifyWarning, notifyError } from '../../utils/notify';
@@ -123,6 +124,19 @@ const CashBankBookModal = ({
   const [billLookupTargetIdx, setBillLookupTargetIdx] = useState(null);
   const [bankMasterOpen, setBankMasterOpen] = useState(false);
   const [bankLedgerOpen, setBankLedgerOpen] = useState(false);
+  const [partyBankSubMasters, setPartyBankSubMasters] = useState([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let live = true;
+    subMastersApi.list({ type: 'PartyBank' })
+      .then((res) => {
+        const list = Array.isArray(res) ? res : (res?.data || []);
+        if (live && Array.isArray(list)) setPartyBankSubMasters(list);
+      })
+      .catch((e) => console.warn('Could not load PartyBank submasters:', e));
+    return () => { live = false; };
+  }, [isOpen]);
   // Credit Note modal — opened directly after a discounted receipt/payment save
   const [creditNoteModal, setCreditNoteModal] = useState({ open: false, noteId: null, type: 'Credit', side: 'Sales' });
   const [showFindModal, setShowFindModal] = useState(false);
@@ -189,31 +203,67 @@ const CashBankBookModal = ({
 
   const partyBankOptions = useMemo(() => {
     const names = new Map();
+    // 1. Selected party's own configured banks (highest priority)
     (selectedParty?.banks || []).forEach((b) => {
       const name = String(b.name || b.bankName || '').trim();
       if (!name) return;
       names.set(name.toUpperCase(), {
         value: name,
         label: name,
-        meta: b.accountNo || '',
+        meta: b.accountNo ? `A/c: ${b.accountNo}` : 'Party Bank',
+        isPartyOwn: true,
       });
     });
-    (vouchers || []).forEach((v) => {
-      if (String(v.partyLedgerId?._id || v.partyLedgerId) !== String(header.partyId)) return;
-      const name = String(v.partyBank || '').trim();
+    // 2. Party Bank SubMasters (all banks imported from JSM MST_DRAW_BANK or entered in Party Bank Master)
+    (partyBankSubMasters || []).forEach((sm) => {
+      const name = String(sm.name || '').trim();
       if (!name) return;
-      if (!names.has(name.toUpperCase())) {
-        names.set(name.toUpperCase(), { value: name, label: name });
+      const upper = name.toUpperCase();
+      if (!names.has(upper)) {
+        names.set(upper, {
+          value: name,
+          label: name,
+          meta: sm.extraFields?.code ? `Code: ${sm.extraFields.code}` : '',
+        });
       }
     });
+    // 3. Banks from all parties across the company
+    (parties || []).forEach((p) => {
+      (p.banks || []).forEach((b) => {
+        const name = String(b.name || b.bankName || '').trim();
+        if (!name) return;
+        const upper = name.toUpperCase();
+        if (!names.has(upper)) {
+          names.set(upper, {
+            value: name,
+            label: name,
+            meta: b.accountNo ? `A/c: ${b.accountNo}` : '',
+          });
+        }
+      });
+    });
+    // 4. Banks from previous PaymentVouchers across the company
+    (vouchers || []).forEach((v) => {
+      const name = String(v.partyBank || '').trim();
+      if (!name) return;
+      const upper = name.toUpperCase();
+      if (!names.has(upper)) {
+        names.set(upper, { value: name, label: name });
+      }
+    });
+    // 5. Current typed/selected partyBank
     if (header.partyBank && !names.has(String(header.partyBank).toUpperCase())) {
       names.set(String(header.partyBank).toUpperCase(), {
         value: header.partyBank,
         label: header.partyBank,
       });
     }
-    return Array.from(names.values()).sort((a, b) => a.label.localeCompare(b.label));
-  }, [selectedParty, vouchers, header.partyId, header.partyBank]);
+    return Array.from(names.values()).sort((a, b) => {
+      if (a.isPartyOwn && !b.isPartyOwn) return -1;
+      if (!a.isPartyOwn && b.isPartyOwn) return 1;
+      return a.label.localeCompare(b.label);
+    });
+  }, [selectedParty, partyBankSubMasters, parties, vouchers, header.partyBank]);
 
   /**
    * Only genuine Cash/Bank ledgers may be picked. cashBook()/bankBook() select purely on
@@ -229,10 +279,35 @@ const CashBankBookModal = ({
     return bankCashLedgers.find((l) => String(l._id || l.id) === String(header.bankLedgerId));
   }, [bankCashLedgers, header.bankLedgerId]);
 
+  // Ledger balances (Dr +, Cr -) from the trial balance, refreshed on open and after each save.
+  const [ledgerBalances, setLedgerBalances] = useState(null);
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let live = true;
+    accountingApi.trialBalance()
+      .then((rows) => {
+        if (!live) return;
+        const map = new Map();
+        for (const r of (Array.isArray(rows) ? rows : rows?.lines || [])) {
+          const id = String(r.ledgerId || r.ledger?._id || r._id || '');
+          if (!id) continue;
+          const signed = r.debit != null || r.credit != null
+            ? Number(r.debit || 0) - Number(r.credit || 0)
+            : (r.type === 'Cr' ? -1 : 1) * Number(r.balance || 0);
+          map.set(id, signed);
+        }
+        setLedgerBalances(map);
+      })
+      .catch(() => { });
+    return () => { live = false; };
+  }, [isOpen, vouchers?.length]);
+
   const bankLedgerBal = useMemo(() => {
     if (!selectedBankLedger) return null;
+    const id = String(selectedBankLedger._id || selectedBankLedger.id);
+    if (ledgerBalances?.has(id)) return ledgerBalances.get(id);
     return Number(selectedBankLedger.closingBalance ?? selectedBankLedger.balance ?? 0);
-  }, [selectedBankLedger]);
+  }, [selectedBankLedger, ledgerBalances]);
 
   const noBookLedger = !bootLoading && bankCashLedgers.length === 0;
 
@@ -315,7 +390,9 @@ const CashBankBookModal = ({
       })
       .filter((inv) => inv.osAmt >= 0.01);
 
-    return [...regularBills, ...jobBills];
+    // Oldest bill first, as in JSM.
+    const when = (r) => new Date(r.billDt || r.billDate || r.date || 0).getTime() || 0;
+    return [...regularBills, ...jobBills].sort((a, b) => when(a) - when(b));
   }, [header.partyId, voucherType, sales, purchases, jobWorkEntries]);
 
   /** Outstanding across the listed bills — feeds Cl.Bal, not the UnPaid box. */
@@ -340,12 +417,10 @@ const CashBankBookModal = ({
   );
 
   const receivedAmount = useMemo(() => round2(header.amount), [header.amount]);
-  /** Amount blank ⇒ the voucher total is whatever the bill rows add up to. */
-  const effectiveReceived = receivedAmount > 0 ? receivedAmount : paidTotal;
   /** UnPaid = Amount − Paid. Zero on a correctly allocated bill-against voucher. */
   const unpaidTotal = useMemo(
-    () => round2(effectiveReceived - paidTotal),
-    [effectiveReceived, paidTotal]
+    () => round2(receivedAmount - paidTotal),
+    [receivedAmount, paidTotal]
   );
   /**
    * The backend's rule, surfaced before the operator hits Save: a bill-against voucher
@@ -354,7 +429,7 @@ const CashBankBookModal = ({
    */
   const hasBillAllocation = billRows.some((r) => r.invoiceId && Number(r.adjust) > 0);
   const amountMismatch =
-    hasBillAllocation && toPaise(paidTotal) !== toPaise(effectiveReceived);
+    hasBillAllocation && toPaise(paidTotal) !== toPaise(receivedAmount);
 
   /** Live per-column totals shown in the "(B.AMT-x)(TDS-x)..." breakdown bar. */
   const breakdownTotals = useMemo(() => {
@@ -371,6 +446,16 @@ const CashBankBookModal = ({
       oth2: sum('oth2'),
     };
   }, [billRows]);
+
+  /** The party's ledger balance (Dr +, Cr -), shown as soon as the party is picked, as in JSM. */
+  const partyLedgerBal = useMemo(() => {
+    if (!header.partyId || !ledgerBalances) return null;
+    const l = (ledgers || []).find((x) => String(x.linkedPartyId?._id || x.linkedPartyId || x.partyId || '') === String(header.partyId))
+      || (ledgers || []).find((x) => selectedParty && String(x.name || '').trim().toUpperCase() === String(selectedParty.name || '').trim().toUpperCase());
+    if (!l) return null;
+    const id = String(l._id || l.id);
+    return ledgerBalances.has(id) ? ledgerBalances.get(id) : 0;
+  }, [header.partyId, ledgers, ledgerBalances, selectedParty]);
 
   const closingBal = useMemo(() => {
     if (selectedParty) {
@@ -464,7 +549,7 @@ const CashBankBookModal = ({
     if (blocking.length) {
       setBootLoading(true);
       Promise.all(blocking)
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => {
           if (!cancelled) setBootLoading(false);
         });
@@ -478,7 +563,7 @@ const CashBankBookModal = ({
       state.purchases?.length ? Promise.resolve() : fetchPurchases(),
       state.vouchers?.length ? Promise.resolve() : fetchVouchers(),
       state.jobWorkEntries?.length ? Promise.resolve() : fetchJobs(),
-    ]).catch(() => {});
+    ]).catch(() => { });
 
     return () => {
       cancelled = true;
@@ -525,8 +610,8 @@ const CashBankBookModal = ({
     if (!isOpen || !initialVoucherId) return;
     const target = (vouchers || []).find(
       (v) => String(v._id || v.id) === String(initialVoucherId) ||
-             String(v.voucherNo || '').trim() === String(initialVoucherId).trim() ||
-             String(v.billNo || '').trim() === String(initialVoucherId).trim()
+        String(v.voucherNo || '').trim() === String(initialVoucherId).trim() ||
+        String(v.billNo || '').trim() === String(initialVoucherId).trim()
     );
     if (target) {
       if (target.voucherType) setVoucherType(target.voucherType);
@@ -575,7 +660,9 @@ const CashBankBookModal = ({
   }, [header.partyId, header.accBill]);
 
   const handlePartyChange = (val) => {
-    setHeader((h) => ({ ...h, partyId: val, partyBank: '' }));
+    const party = parties.find((p) => String(p._id || p.id) === String(val));
+    const defaultBank = party?.banks?.[0]?.name || '';
+    setHeader((h) => ({ ...h, partyId: val, partyBank: defaultBank }));
   };
 
   /** BillNo Entry — click, Enter, Space, or F4 on a row's BillNo cell opens the bill picker. */
@@ -746,26 +833,51 @@ const CashBankBookModal = ({
     });
   };
 
-  /** Party already has this bank — just select it, no master screen needed. New name?
-   *  Open the Party Master on Bank Details so Account No / IFSC get filled properly
-   *  instead of a bare name-only row. */
-  const handleAddPartyBank = (rawName = '') => {
-    const bankName = String(rawName || '').trim().toUpperCase();
+  /** Party Bank add/select handler. If a name is typed, saves to PartyBank submaster & party
+   *  master immediately. If empty, opens AccountMasterModal on Bank Details for full entry. */
+  const handleAddPartyBank = async (rawName = '') => {
+    const bankName = String(rawName || header.partyBank || '').trim().toUpperCase();
     if (!bankName) {
-      notifyWarning('Type bank name to add as P.Bank');
-      return;
-    }
-    if (!header.partyId) {
-      notifyWarning('Select Party first — a bank needs a party to belong to');
+      if (header.partyId) {
+        setBankMasterOpen(true);
+        return;
+      }
+      notifyWarning('Type bank name or select Party first');
       return;
     }
     setHeader((h) => ({ ...h, partyBank: bankName }));
-    const existing = selectedParty?.banks || [];
-    if (existing.some((b) => String(b.name || b.bankName || '').toUpperCase() === bankName)) {
-      notifySuccess('P.Bank selected');
-      return;
+
+    // 1. Create in SubMaster (PartyBank) if not already present
+    const inSub = (partyBankSubMasters || []).some(
+      (s) => String(s.name || '').trim().toUpperCase() === bankName
+    );
+    if (!inSub) {
+      try {
+        const created = await subMastersApi.create({ type: 'PartyBank', name: bankName });
+        if (created) {
+          const rec = created?.data || created;
+          setPartyBankSubMasters((prev) => [...prev, rec]);
+        }
+      } catch (err) {
+        console.warn('Could not save PartyBank submaster:', err);
+      }
     }
-    setBankMasterOpen(true);
+
+    // 2. Add to party's banks if party is selected and not already on party
+    if (header.partyId && selectedParty) {
+      const existing = selectedParty?.banks || [];
+      if (!existing.some((b) => String(b.name || b.bankName || '').toUpperCase() === bankName)) {
+        try {
+          await updateParty(header.partyId, {
+            banks: [...existing, { name: bankName, accountNo: '', ifsc: '' }],
+          });
+          await fetchParties();
+        } catch (err) {
+          console.warn('Could not update party banks:', err);
+        }
+      }
+    }
+    notifySuccess(`P.Bank "${bankName}" selected`);
   };
 
   const updateRow = (idx, key, value) => {
@@ -1013,7 +1125,7 @@ const CashBankBookModal = ({
       setError(`Please select a valid ${isBank ? 'Bank' : 'Cash'} account.`);
       return;
     }
-    if (effectiveReceived <= 0) {
+    if (receivedAmount <= 0) {
       setError(`Please enter a valid ${moneyWord} Amount.`);
       return;
     }
@@ -1031,7 +1143,7 @@ const CashBankBookModal = ({
     if (!isOnAccount && amountMismatch) {
       setError(
         `Check Amount: Total Bill Adjust must exactly equal ${moneyWord} Amount ` +
-        `(adjust ₹${paidTotal.toFixed(2)} vs amount ₹${effectiveReceived.toFixed(2)})`
+        `(adjust ₹${paidTotal.toFixed(2)} vs amount ₹${receivedAmount.toFixed(2)})`
       );
       return;
     }
@@ -1092,12 +1204,9 @@ const CashBankBookModal = ({
       })
       .filter(Boolean);
 
-    let numericAmount = Number(header.amount) || 0;
-    if (numericAmount <= 0 && againstInvoices.length) {
-      numericAmount = againstInvoices.reduce((s, a) => s + a.amount, 0);
-    }
+    const numericAmount = Number(header.amount) || 0;
     if (numericAmount <= 0) {
-      setError('Amount must be greater than zero (enter Amount or Adjust against bills)');
+      setError(`Please enter a valid ${moneyWord} Amount.`);
       return;
     }
 
@@ -1206,693 +1315,680 @@ const CashBankBookModal = ({
 
   return (
     <>
-    <ErpWindowedModal isOpen={isOpen} onClose={onClose} title={windowTitle} windowId={`cashbank-${bookKind}-${initialType || 'Receipt'}`} defaultMode="normal" className="cash-bank-window" bare>
-      {({ WindowControls }) => (
-      <div className="classic-erp-window erp-density flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined}>
-        <ErpBusyOverlay show={bootLoading} message="Loading cash/bank book…" />
-        <ErpBusyOverlay show={!bootLoading && saving} message="Saving voucher…" />
-        <div className="classic-erp-header shrink-0">
-          <span className="erp-window-title truncate">{windowTitle}</span>
-          <WindowControls />
-        </div>
+      <ErpWindowedModal isOpen={isOpen} onClose={onClose} title={windowTitle} windowId={`cashbank-${bookKind}-${initialType || 'Receipt'}`} defaultMode="normal" className="cash-bank-window" bare>
+        {({ WindowControls }) => (
+          <div className="classic-erp-window erp-density flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined} data-erp-bill data-erp-mode={mode}>
+            <ErpBusyOverlay show={bootLoading} message="Loading cash/bank book…" />
+            <ErpBusyOverlay show={!bootLoading && saving} message="Saving voucher…" />
+            <div className="classic-erp-header shrink-0">
+              <span className="erp-window-title truncate">{windowTitle}</span>
+              <WindowControls />
+            </div>
 
-        <div className="classic-erp-body cash-bank-form flex-1 overflow-y-auto flex flex-col">
-          <div className="classic-erp-frame cash-bank-header">
-            <div className="cash-bank-row cash-bank-row--pack">
-              <div className="classic-erp-field cb-f-voucher">
-                <span className="classic-erp-label">Voucher No:</span>
-                <div className="classic-erp-control">
-                  <input ref={voucherNoRef} type="text" data-enter-include className="classic-erp-input text-center" value={header.voucherNo} readOnly />
-                  <button type="button" className="classic-erp-btn" style={{ padding: '0 8px', minWidth: 28 }} title="Browse" onClick={handleFind} disabled={readOnly}>…</button>
-                </div>
-              </div>
-              <div className="classic-erp-field cb-f-int">
-                <span className="classic-erp-label">Int.B.No:</span>
-                <div className="classic-erp-control">
-                  <select className="classic-erp-select" value={header.intBillFlag} onChange={setH('intBillFlag')} disabled={locked}>
-                    <option value="N">N</option>
-                    <option value="Y">Y</option>
-                  </select>
-                  <input
-                    type="text"
-                    className="classic-erp-input"
-                    value={header.intBillNo}
-                    onChange={setH('intBillNo')}
-                    disabled={locked || header.intBillFlag !== 'Y'}
-                    data-enter-skip={header.intBillFlag !== 'Y' ? 'true' : undefined}
-                  />
-                </div>
-              </div>
-              {isBankReceipt && (
-                <div className="classic-erp-field cb-f-slip">
-                  <span className="classic-erp-label">Slip No:</span>
-                  <input type="text" className="classic-erp-input" value={header.slipNo} onChange={setH('slipNo')} disabled={locked} />
-                </div>
-              )}
-              <div className="classic-erp-field cb-f-date">
-                <span className="classic-erp-label">Date:</span>
-                <div className="classic-erp-control">
-                  <input type="date" className="classic-erp-input" value={header.date} onChange={setH('date')} disabled={locked} />
-                  <span className="cash-bank-day">{dayLabel(header.date)}</span>
-                </div>
-              </div>
-              {isBank && (
-                <>
-                  <div className="classic-erp-field cb-f-cheq">
-                    <span className="classic-erp-label">Cheq No:</span>
-                    <input type="text" className="classic-erp-input" value={header.chequeNo} onChange={setH('chequeNo')} disabled={locked} />
+            <div className="classic-erp-body cash-bank-form flex-1 overflow-y-auto flex flex-col">
+              <div className="classic-erp-frame cash-bank-header">
+                <div className="cash-bank-row cash-bank-row--pack">
+                  <div className="classic-erp-field cb-f-voucher">
+                    <span className="classic-erp-label">Voucher No:</span>
+                    <div className="classic-erp-control">
+                      <input ref={voucherNoRef} type="text" data-enter-include className="classic-erp-input text-center" value={header.voucherNo} readOnly />
+                      <button type="button" className="classic-erp-btn" style={{ padding: '0 8px', minWidth: 28 }} title="Browse" onClick={handleFind} disabled={readOnly}>…</button>
+                    </div>
                   </div>
-                  <div className="classic-erp-field cb-f-cdate">
-                    <span className="classic-erp-label">Date:</span>
-                    <input type="date" className="classic-erp-input" value={header.chequeDate} onChange={setH('chequeDate')} disabled={locked} />
-                  </div>
-                  <div className="classic-erp-field cb-f-clear">
-                    <span className="classic-erp-label">Clear Dt:</span>
-                    <input type="date" className="classic-erp-input" value={header.clearDate} onChange={setH('clearDate')} disabled={locked} title="Date the cheque/transfer cleared the bank" />
-                  </div>
-                  {voucherType === 'Payment' && (
-                    <div className="classic-erp-field cb-f-payee" title="Cheque Payee / In Favour Of (_txt_chqPayName)">
-                      <span className="classic-erp-label">In Favour:</span>
+                  <div className="classic-erp-field cb-f-int">
+                    <span className="classic-erp-label">Int.B.No:</span>
+                    <div className="classic-erp-control">
+                      <select className="classic-erp-select" value={header.intBillFlag} onChange={setH('intBillFlag')} disabled={locked}>
+                        <option value="N">N</option>
+                        <option value="Y">Y</option>
+                      </select>
                       <input
                         type="text"
                         className="classic-erp-input"
-                        placeholder="Payee name on cheque"
-                        value={header.chequePayee || ''}
-                        onChange={setH('chequePayee')}
-                        disabled={locked}
+                        value={header.intBillNo}
+                        onChange={setH('intBillNo')}
+                        disabled={locked || header.intBillFlag !== 'Y'}
+                        data-enter-skip={header.intBillFlag !== 'Y' ? 'true' : undefined}
                       />
                     </div>
+                  </div>
+                  {isBankReceipt && (
+                    <div className="classic-erp-field cb-f-slip">
+                      <span className="classic-erp-label">Slip No:</span>
+                      <input type="text" className="classic-erp-input" value={header.slipNo} onChange={setH('slipNo')} disabled={locked} />
+                    </div>
                   )}
-                </>
-              )}
-              <div className="cash-bank-meta-right">
-                <span>{fmtAmt(closingBal)}</span>
-                <span>{header.scCode || 'SC27'}</span>
-              </div>
-            </div>
+                  <div className="classic-erp-field cb-f-date">
+                    <span className="classic-erp-label">Date:</span>
+                    <div className="classic-erp-control">
+                      <input type="date" className="classic-erp-input" value={header.date} onChange={setH('date')} disabled={locked} />
+                      <span className="cash-bank-day">{dayLabel(header.date)}</span>
+                    </div>
+                  </div>
+                  {isBank && (
+                    <>
+                      <div className="classic-erp-field cb-f-cheq">
+                        <span className="classic-erp-label">Cheq No:</span>
+                        <input type="text" className="classic-erp-input" value={header.chequeNo} onChange={setH('chequeNo')} disabled={locked} />
+                      </div>
+                      <div className="classic-erp-field cb-f-cdate">
+                        <span className="classic-erp-label">Date:</span>
+                        <input type="date" className="classic-erp-input" value={header.chequeDate} onChange={setH('chequeDate')} disabled={locked} />
+                      </div>
+                      {/* Clear Dt is not asked here (client: not in JSM's entry screen); the bank reconciliation sets it. */}
+                      {voucherType === 'Payment' && (
+                        <div className="classic-erp-field cb-f-payee" title="Cheque Payee / In Favour Of (_txt_chqPayName)">
+                          <span className="classic-erp-label">In Favour:</span>
+                          <input
+                            type="text"
+                            className="classic-erp-input"
+                            placeholder="Payee name on cheque"
+                            value={header.chequePayee || ''}
+                            onChange={setH('chequePayee')}
+                            disabled={locked}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="cash-bank-meta-right">
+                    <span>{fmtAmt(closingBal)}</span>
+                    <span>{header.scCode || 'SC27'}</span>
+                  </div>
+                </div>
 
-            {/* Field order here IS the Enter-key order: Party → P.Bank → Bank/Cash → Amount → Acc/Bill → BillNo. */}
-            <div className="cash-bank-row cash-bank-row--pack">
-              <div className="classic-erp-field cb-f-party" ref={partyFieldRef}>
-                <span className="classic-erp-label">Party:</span>
-                <ERPCombobox
-                  value={header.partyId}
-                  onChange={handlePartyChange}
-                  options={partyOptions}
-                  placeholder="Search party…"
-                  disabled={locked}
-                  recentKey="cash-bank-party"
-                />
-              </div>
-
-              {isBank && (
-                <div className="classic-erp-field cb-f-pbank">
-                  <span className="classic-erp-label">P.Bank:</span>
-                  <div className="classic-erp-control">
+                {/* Field order here IS the Enter-key order: Party → P.Bank → Bank/Cash → Amount → Acc/Bill → BillNo. */}
+                <div className="cash-bank-row cash-bank-row--pack">
+                  <div className="classic-erp-field cb-f-party" ref={partyFieldRef}>
+                    <span className="classic-erp-label">Party:</span>
                     <ERPCombobox
-                      value={header.partyBank}
-                      onChange={(val) => setHeader((h) => ({ ...h, partyBank: val }))}
-                      options={partyBankOptions}
-                      placeholder={
-                        !header.partyId
-                          ? 'Select Party first…'
-                          : partyBankOptions.length
-                            ? 'Select party bank (optional)…'
-                            : 'No party bank (optional) — type & Add'
-                      }
-                      disabled={locked || !header.partyId}
-                      recentKey="cash-bank-pbank"
-                      onCreateNew={!locked && header.partyId ? handleAddPartyBank : undefined}
-                      createLabel="P.Bank"
-                      emptyMessage="No party bank. Type name & Add"
-                      allowClear
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          focusNextField(e.target);
-                        }
-                      }}
+                      value={header.partyId}
+                      onChange={handlePartyChange}
+                      options={partyOptions}
+                      placeholder="Search party…"
+                      disabled={locked}
+                      recentKey="cash-bank-party"
                     />
-                    {!locked && (
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        data-enter-skip="true"
-                        title={header.partyId ? 'Add P.Bank to party' : 'Select a Party first — a bank needs a party to belong to'}
-                        onClick={() => handleAddPartyBank(header.partyBank)}
-                        disabled={!header.partyId}
-                        style={{
-                          flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 2,
-                          padding: '3px 8px', fontSize: 11, fontWeight: 700, color: '#fff',
-                          background: header.partyId ? '#16a34a' : '#94a3b8',
-                          border: 'none', borderRadius: 4,
-                          cursor: header.partyId ? 'pointer' : 'not-allowed',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        <Plus size={11} /> Add
-                      </button>
-                    )}
                   </div>
-                </div>
-              )}
-              <div className="cash-bank-clbal">
-                <span className="classic-erp-label">Cl.Bal</span>
-                <span className="font-mono">{fmtAmt(closingBal)}</span>
-              </div>
-              <div className="classic-erp-field cb-f-bank">
-                <span className="classic-erp-label">{isBank ? 'Bank:' : 'Cash:'}</span>
-                <div className="classic-erp-control">
-                  <ERPCombobox
-                    value={header.bankLedgerId}
-                    onChange={(val) => setHeader((h) => ({ ...h, bankLedgerId: val }))}
-                    options={bankCashLedgers.map((l) => ({ value: l._id || l.id, label: l.name }))}
-                    placeholder={noBookLedger ? `No ${isBank ? 'Bank' : 'Cash'} ledger` : `Select ${isBank ? 'Bank' : 'Cash'}…`}
-                    disabled={locked}
-                    recentKey={`cash-bank-ledger-${settlementKind}`}
-                    emptyMessage={`No ledger with account type "${isBank ? 'Bank' : 'Cash'}"`}
-                  />
-                  {bankLedgerBal !== null && !isNaN(bankLedgerBal) && (
-                    <span
-                      className="cash-bank-book-bal"
-                      title="Bank/Cash Book Closing Balance (_lbl_clbal_Book)"
-                      style={{ fontSize: 11, fontWeight: 600, color: '#0369a1', padding: '0 4px', whiteSpace: 'nowrap' }}
-                    >
-                      Bal: ₹{fmtAmt(bankLedgerBal)}
+
+                  {isBank && (
+                    <div className="classic-erp-field cb-f-pbank">
+                      <span className="classic-erp-label">P.Bank:</span>
+                      <div className="classic-erp-control">
+                        <ERPCombobox
+                          value={header.partyBank}
+                          onChange={(val) => setHeader((h) => ({ ...h, partyBank: val }))}
+                          options={partyBankOptions}
+                          placeholder={
+                            partyBankOptions.length
+                              ? 'Select party bank (optional)…'
+                              : 'Type bank name & Add'
+                          }
+                          disabled={locked}
+                          recentKey="cash-bank-pbank"
+                          onCreateNew={!locked ? handleAddPartyBank : undefined}
+                          createLabel="P.Bank"
+                          emptyMessage="Type bank name & press Enter to add"
+                          allowClear
+                        />
+                        {!locked && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            data-enter-skip="true"
+                            title={header.partyBank ? 'Add P.Bank to master' : (header.partyId ? 'Add P.Bank to party' : 'Type bank name or select Party')}
+                            onClick={() => handleAddPartyBank(header.partyBank)}
+                            style={{
+                              flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 2,
+                              padding: '3px 8px', fontSize: 11, fontWeight: 700, color: '#fff',
+                              background: '#16a34a',
+                              border: 'none', borderRadius: 4,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <Plus size={11} /> Add
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  <div className="cash-bank-clbal">
+                    <span className="classic-erp-label">Cl.Bal</span>
+                    <span className="font-mono" title="Party ledger balance">
+                      {partyLedgerBal != null ? `${fmtAmt(Math.abs(partyLedgerBal))} ${partyLedgerBal < 0 ? 'Cr' : 'Dr'}` : fmtAmt(closingBal)}
                     </span>
-                  )}
-                  {header.bankLedgerId && (
-                    <button
-                      type="button"
-                      className="classic-erp-btn"
-                      onClick={() => setBankLedgerOpen(true)}
-                      title="Open this bank or cash ledger"
-                    >
-                      Ledger
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="classic-erp-field cb-f-amt">
-                <span className="classic-erp-label">Amount:</span>
-                <input type="number" className="classic-erp-input text-right font-bold" value={header.amount} onChange={setH('amount')} disabled={locked} />
-              </div>
-              <div className="classic-erp-field cb-f-acc">
-                <span className="classic-erp-label">Acc/Bill:</span>
-                <select className="classic-erp-select text-center" value={header.accBill} onChange={setH('accBill')} disabled={locked}>
-                  <option value="B">B</option>
-                  <option value="A">A</option>
-                </select>
-              </div>
-              <div className="classic-erp-field cb-f-type" data-enter-skip>
-                <span className="classic-erp-label">Type:</span>
-                <select className="classic-erp-select" value={voucherType} onChange={(e) => setVoucherType(e.target.value)} disabled={locked || mode === 'Edit'}>
-                  <option value="Receipt">Receipt</option>
-                  <option value="Payment">Payment</option>
-                </select>
-              </div>
-              {!isOnAccount && (
-                <div
-                  className="cash-bank-paid-indicator"
-                  title="Paid = sum of Adjust across bill rows · UnPaid = Amount not yet allocated to a bill"
-                >
-                  <div className={`cash-bank-paid-chip ${amountMismatch ? 'is-mismatch' : 'is-ok'}`}>
-                    <span>Paid</span>
-                    <b>{fmtAmt(paidTotal)}</b>
                   </div>
-                  <div className={`cash-bank-paid-chip ${amountMismatch ? 'is-mismatch' : ''}`}>
-                    <span>UnPaid</span>
-                    <b>{fmtAmt(unpaidTotal)}</b>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {!isOnAccount && amountMismatch && (
-              <p className="cash-bank-mismatch-hint">
-                ⚠ Save is locked —{' '}
-                {unpaidTotal > 0
-                  ? `₹${unpaidTotal.toFixed(2)} of the Amount is not yet adjusted against a bill. Raise Adjust on a row (or add another Bill Row).`
-                  : `Adjust exceeds the Amount by ₹${Math.abs(unpaidTotal).toFixed(2)}. Lower Adjust on a row or raise the Amount.`}
-                {' '}Total Adjust must equal Amount exactly.
-              </p>
-            )}
-
-            {noBookLedger && (
-              <p className="text-red-700 font-bold text-[11px] px-1">
-                No ledger with account type “{isBank ? 'Bank' : 'Cash'}” exists. Create one in the
-                Chart of Accounts — otherwise this voucher cannot reach the {isBank ? 'Bank' : 'Cash'} Book.
-              </p>
-            )}
-          </div>
-
-          {isOnAccount ? (
-            <div className="cash-bank-onaccount-note">
-              <b>On-Account (Acc/Bill: A)</b> — the amount lands directly on {selectedParty?.name || 'the party'}&apos;s
-              balance. No bill selection needed. Switch Acc/Bill to <b>B</b> to settle against specific bills.
-            </div>
-          ) : (
-          <div className="classic-erp-table-container cash-bank-lines flex-1 min-h-0">
-            <table className="classic-erp-table cash-bank-bill-grid">
-              <thead>
-                <tr>
-                  <th className="w-6" />
-                  <th className="w-24">BillNo</th>
-                  <th className="w-8">N/</th>
-                  <th className="w-24">BillDt</th>
-                  <th className="w-16 text-right">BillAmt</th>
-                  <th className="w-14 text-right">PartRc</th>
-                  <th className="w-12 text-right">Rg</th>
-                  <th className="w-12 text-right">Tds</th>
-                  <th className="w-12 text-right">Claim</th>
-                  <th className="w-12 text-right">RD</th>
-                  <th className="w-10 text-center">OsDy</th>
-                  <th className="w-12">Type</th>
-                  <th className="w-16 text-right">OsAmt</th>
-                  <th className="w-16 text-right">Adjust</th>
-                  <th className="w-12 text-right">JvDis</th>
-                  <th className="w-8">PQ</th>
-                  <th className="w-12 text-right">Dis%</th>
-                  <th className="w-16 text-right">Discount</th>
-                  <th className="w-12 text-right">Int</th>
-                  <th className="w-12 text-right">Oth1</th>
-                  <th className="w-12 text-right">Oth2</th>
-                  <th className="w-8">Bc</th>
-                  <th className="w-16 text-right">NetOs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {billRows.map((row, idx) => (
-                  <tr
-                    key={row.id || idx}
-                    onKeyDown={(e) => {
-                      if (locked) return;
-                      const isPlainDelete = e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
-                      const isShortcutDelete =
-                        (e.shiftKey && e.key === 'Delete') ||
-                        (e.ctrlKey && e.key === 'Delete') ||
-                        (e.altKey && (e.key === 'd' || e.key === 'D'));
-
-                      if (isShortcutDelete) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        removeBillRow(idx);
-                        return;
-                      }
-
-                      if (isPlainDelete) {
-                        const el = e.target;
-                        const isInputOrTextarea = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
-                        if (!isInputOrTextarea || !el.value?.trim()) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          removeBillRow(idx);
-                        }
-                      }
-                    }}
-                  >
-                    <td
-                      className="text-center text-blue-800 font-bold select-none cursor-pointer"
-                      tabIndex={locked ? -1 : 0}
-                      title="Click / focus to select line, press Delete to delete"
-                      onKeyDown={(e) => {
-                        if (e.key === 'Delete') {
-                          e.preventDefault();
-                          removeBillRow(idx);
-                        }
-                      }}
-                    >
-                      {locked ? (
-                        idx === 0 ? '►' : ''
+                  <div className="classic-erp-field cb-f-bank">
+                    <span className="classic-erp-label">{isBank ? 'Bank:' : 'Cash:'}</span>
+                    <div className="classic-erp-control">
+                      {selectedBook && selectedBankLedger ? (
+                        <span className="font-semibold" style={{ padding: '0 4px', whiteSpace: 'nowrap' }}>{selectedBankLedger.name}</span>
                       ) : (
+                        <ERPCombobox
+                          value={header.bankLedgerId}
+                          onChange={(val) => setHeader((h) => ({ ...h, bankLedgerId: val }))}
+                          options={bankCashLedgers.map((l) => ({ value: l._id || l.id, label: l.name }))}
+                          placeholder={noBookLedger ? `No ${isBank ? 'Bank' : 'Cash'} ledger` : `Select ${isBank ? 'Bank' : 'Cash'}…`}
+                          disabled={locked}
+                          recentKey={`cash-bank-ledger-${settlementKind}`}
+                          emptyMessage={`No ledger with account type "${isBank ? 'Bank' : 'Cash'}"`}
+                        />
+                      )}
+                      {bankLedgerBal !== null && !isNaN(bankLedgerBal) && (
+                        <span
+                          className="cash-bank-book-bal"
+                          title="Bank/Cash Book Closing Balance (_lbl_clbal_Book)"
+                          style={{ fontSize: 11, fontWeight: 600, color: '#0369a1', padding: '0 4px', whiteSpace: 'nowrap' }}
+                        >
+                          Bal: ₹{fmtAmt(bankLedgerBal)}
+                        </span>
+                      )}
+                      {header.bankLedgerId && (
                         <button
                           type="button"
-                          tabIndex={-1}
-                          title="Remove this line (Delete)"
-                          onClick={() => removeBillRow(idx)}
-                          style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#b91c1c', fontWeight: 700, lineHeight: 1 }}
+                          className="classic-erp-btn"
+                          onClick={() => setBankLedgerOpen(true)}
+                          title="Open this bank or cash ledger"
                         >
-                          ✕
+                          Ledger
                         </button>
                       )}
-                    </td>
-                    <td>
-                      <input
-                        ref={(el) => { billNoRefs.current[idx] = el; }}
-                        type="text"
-                        className="classic-erp-input w-full border-0 bg-transparent"
-                        value={row.billNo}
-                        data-enter-action="true"
-                        onChange={(e) => updateRow(idx, 'billNo', e.target.value)}
-                        onFocus={() => {
-                          if (suppressLookupRef.current) {
-                            suppressLookupRef.current = false;
-                          }
-                        }}
-                        onClick={() => {
-                          // Only steal the click on an empty cell — clicking to position the
-                          // cursor inside an already-picked bill number must not reopen the picker.
-                          if (!String(row.billNo || '').length) openBillLookup(idx);
-                        }}
-                        onKeyDown={(e) => {
-                          const cellEmpty = !String(row.billNo || '').length;
-                          if (e.key === 'F4' || (e.key === ' ' && cellEmpty)) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            openBillLookup(idx);
-                          } else if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (cellEmpty) {
-                              openBillLookup(idx);
-                            } else {
-                              adjustRefs.current[idx]?.focus();
-                              adjustRefs.current[idx]?.select?.();
-                            }
-                          } else if (e.key === 'Delete' && (e.ctrlKey || e.shiftKey || cellEmpty)) {
-                            e.preventDefault();
-                            pendingFocusRowRef.current = Math.max(0, idx - 1);
-                            removeBillRow(idx);
-                          } else if (e.key === 'ArrowDown' && cellEmpty && idx === billRows.length - 1) {
-                            e.preventDefault();
-                            document.querySelector('.cash-bank-footer-grid input')?.focus();
-                          }
-                        }}
-                        placeholder="Pick bill"
-                        disabled={locked}
-                      />
-                    </td>
-                    <td><input type="text" className="classic-erp-input w-full border-0 bg-transparent text-center" value={row.nSlash} onChange={(e) => updateRow(idx, 'nSlash', e.target.value)} disabled={locked} /></td>
-                    <td><input type="date" className="classic-erp-input w-full border-0 bg-transparent" value={row.billDt || ''} onChange={(e) => updateRow(idx, 'billDt', e.target.value)} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.billAmt || ''} onChange={(e) => updateRow(idx, 'billAmt', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.partRc || ''} onChange={(e) => updateRow(idx, 'partRc', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.rg || ''} onChange={(e) => updateRow(idx, 'rg', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.tds || ''} onChange={(e) => updateRow(idx, 'tds', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.claim || ''} onChange={(e) => updateRow(idx, 'claim', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.rd || ''} onChange={(e) => updateRow(idx, 'rd', Number(e.target.value))} disabled={locked} /></td>
-                    <td className="text-center font-mono">{row.osDy || 0}</td>
-                    <td><input type="text" className="classic-erp-input w-full border-0 bg-transparent" value={row.billType} onChange={(e) => updateRow(idx, 'billType', e.target.value)} disabled={locked} /></td>
-                    <td className="text-right font-mono pr-1">{fmtAmt(row.osAmt)}</td>
-                    <td>
-                      <input
-                        ref={(el) => { adjustRefs.current[idx] = el; }}
-                        type="number"
-                        className="classic-erp-input w-full border-0 bg-transparent text-right font-bold text-blue-900"
-                        value={row.adjust || ''}
-                        onChange={(e) => updateRow(idx, 'adjust', Number(e.target.value))}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            advanceToNextBillRow(idx);
-                          }
-                        }}
-                        disabled={locked}
-                      />
-                    </td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.jvDis || ''} onChange={(e) => updateRow(idx, 'jvDis', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="text" className="classic-erp-input w-full border-0 bg-transparent text-center" value={row.pq} onChange={(e) => updateRow(idx, 'pq', e.target.value)} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.disPer || ''} onChange={(e) => updateRow(idx, 'disPer', Number(e.target.value))} disabled={locked} /></td>
-                    <td>
-                      <input
-                        type="number"
-                        className="classic-erp-input w-full border-0 bg-transparent text-right"
-                        value={row.discount || ''}
-                        onChange={(e) => updateRow(idx, 'discount', Number(e.target.value))}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            advanceToNextBillRow(idx);
-                          }
-                        }}
-                        disabled={locked}
-                      />
-                    </td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.interest || ''} onChange={(e) => updateRow(idx, 'interest', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.oth1 || ''} onChange={(e) => updateRow(idx, 'oth1', Number(e.target.value))} disabled={locked} /></td>
-                    <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.oth2 || ''} onChange={(e) => updateRow(idx, 'oth2', Number(e.target.value))} disabled={locked} /></td>
-                    <td>
-                      <input
-                        type="text"
-                        className="classic-erp-input w-full border-0 bg-transparent text-center"
-                        value={row.bc}
-                        onChange={(e) => updateRow(idx, 'bc', e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            advanceToNextBillRow(idx);
-                          }
-                        }}
-                        disabled={locked}
-                      />
-                    </td>
-                    <td className="text-right font-mono font-bold pr-1">{fmtAmt(row.netOs)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          )}
+                    </div>
+                  </div>
+                  <div className="classic-erp-field cb-f-amt">
+                    <span className="classic-erp-label">Amount:</span>
+                    <input type="number" className="classic-erp-input text-right font-bold" value={header.amount} onChange={setH('amount')} disabled={locked} />
+                  </div>
+                  <div className="classic-erp-field cb-f-acc">
+                    <span className="classic-erp-label">Acc/Bill:</span>
+                    <select className="classic-erp-select text-center" value={header.accBill} onChange={setH('accBill')} disabled={locked}>
+                      <option value="B">B</option>
+                      <option value="A">A</option>
+                    </select>
+                  </div>
+                  {/* Receipt / Payment comes from the book chosen (shown in the title bar), as in JSM: no Type box. */}
+                  {!isOnAccount && (
+                    <div
+                      className="cash-bank-paid-indicator"
+                      title="Paid = sum of Adjust across bill rows · UnPaid = Amount not yet allocated to a bill"
+                    >
+                      <div className={`cash-bank-paid-chip ${amountMismatch ? 'is-mismatch' : 'is-ok'}`}>
+                        <span>Paid</span>
+                        <b>{fmtAmt(paidTotal)}</b>
+                      </div>
+                      <div className={`cash-bank-paid-chip ${amountMismatch ? 'is-mismatch' : ''}`}>
+                        <span>UnPaid</span>
+                        <b>{fmtAmt(unpaidTotal)}</b>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
-          {!locked && !isOnAccount && (
-            <div className="cash-bank-toolbar">
-              <button type="button" className="classic-erp-btn" onClick={() => setBillRows((r) => [...r, emptyBillRow()])}>+ Add Bill Row</button>
-              <button
-                type="button"
-                className="classic-erp-btn font-semibold text-blue-900 bg-blue-50 border-blue-300 hover:bg-blue-100"
-                disabled={!header.partyId}
-                onClick={() => {
-                  if (!header.partyId) {
-                    notifyWarning('Select Party first');
-                    return;
-                  }
-                  if (header.accBill !== 'B') {
-                    notifyWarning('Acc/Bill is "A" (on-account). Switch to "B" to allocate against bills.');
-                    return;
-                  }
-                  if (!partyInvoices.length) {
-                    notifyWarning('No outstanding bills found for this party.');
-                    return;
-                  }
-                  setBillLookupTargetIdx(null);
-                  setBillLookupOpen(true);
-                }}
-              >
-                Load Outstanding Bills {partyInvoices.length ? `(${partyInvoices.length})` : ''}
-              </button>
-              <span className="text-[10px] text-slate-500 self-center ml-2">
-                Enter / SpaceBar / F4 ⇒ Open O/S Bill · auto-allocates &amp; moves to next line · Del ⇒ Delete Row
-              </span>
-            </div>
-          )}
-
-          <div className="cash-bank-footer-grid">
-            <div className="classic-erp-frame">
-              <div className="classic-erp-field classic-erp-field--lg" style={{ alignItems: 'start' }}>
-                <span className="classic-erp-label" style={{ paddingTop: 4 }}>Remark:</span>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
-                  <input type="text" className="classic-erp-input w-full" value={footer.remark1} onChange={(e) => setFooter((f) => ({ ...f, remark1: e.target.value }))} disabled={locked} />
-                  <input type="text" className="classic-erp-input w-full" value={footer.remark2} onChange={(e) => setFooter((f) => ({ ...f, remark2: e.target.value }))} disabled={locked} />
-                </div>
-              </div>
-              <div className="cash-bank-flags">
-                <label className="classic-erp-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <input type="checkbox" checked={footer.financeFlag} onChange={(e) => setFooter((f) => ({ ...f, financeFlag: e.target.checked }))} disabled={locked} />
-                  Finance
-                </label>
-                <input type="number" className="classic-erp-input text-right" style={{ width: 80 }} value={footer.finance} onChange={(e) => setFooter((f) => ({ ...f, finance: Number(e.target.value) }))} disabled={locked || !footer.financeFlag} />
-                <div className="classic-erp-field classic-erp-field--xs">
-                  <span className="classic-erp-label">UnPaid:</span>
-                  <input
-                    type="text"
-                    className="classic-erp-input text-right font-mono"
-                    style={amountMismatch ? { color: '#b91c1c', fontWeight: 700 } : undefined}
-                    value={fmtAmt(unpaidTotal)}
-                    readOnly
-                  />
-                </div>
-                <div className="classic-erp-field classic-erp-field--xs">
-                  <span className="classic-erp-label">Paid:</span>
-                  <input type="text" className="classic-erp-input text-right font-mono font-bold" value={fmtAmt(paidTotal)} readOnly />
-                </div>
-              </div>
-            </div>
-            <div className="classic-erp-frame" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ flex: 1, minHeight: 40, borderRadius: 4, border: '1px solid #f59e0b', background: '#fff59d', padding: '4px 6px', fontSize: 11, fontFamily: 'monospace', display: 'flex', flexWrap: 'wrap', gap: '2px 6px', alignContent: 'flex-start' }}>
-                <span>( B.AMT- {fmtAmt(breakdownTotals.billAmt)} )</span>
-                <span>( TDS- {fmtAmt(breakdownTotals.tds)} )</span>
-                <span>( RG- {fmtAmt(breakdownTotals.rg)} )</span>
-                <span>( CLAIM- {fmtAmt(breakdownTotals.claim)} )</span>
-                <span>( RD- {fmtAmt(breakdownTotals.rd)} )</span>
-                <span>( DISC- {fmtAmt(breakdownTotals.discount)} )</span>
-                <span>( INT- {fmtAmt(breakdownTotals.interest)} )</span>
-                <span>( OTH1- {fmtAmt(breakdownTotals.oth1)} )</span>
-                <span>( OTH2- {fmtAmt(breakdownTotals.oth2)} )</span>
-              </div>
-              {/* Receipt vs allocation, recomputed on every keystroke (spec §6). */}
-              <div
-                style={{
-                  border: `1px solid ${amountMismatch ? '#dc2626' : '#cbd5e1'}`,
-                  background: amountMismatch ? '#fee2e2' : '#f8fafc',
-                  borderRadius: 4,
-                  padding: '3px 6px',
-                  fontSize: 11,
-                  display: 'grid',
-                  gridTemplateColumns: 'auto auto',
-                  gap: '1px 8px',
-                }}
-              >
-                <span className="text-slate-600">{receivedAmount > 0 ? 'Received' : 'Received (from bills)'}</span>
-                <span className="text-right font-mono font-bold">{fmtAmt(effectiveReceived)}</span>
-                <span className="text-slate-600">Allocated ({allocatedBillCount} bill{allocatedBillCount === 1 ? '' : 's'})</span>
-                <span className="text-right font-mono font-bold">{fmtAmt(paidTotal)}</span>
-                <span className={amountMismatch ? 'text-red-700 font-bold' : 'text-slate-600'}>
-                  {amountMismatch ? 'Check Amount' : 'Difference'}
-                </span>
-                <span className={`text-right font-mono font-bold ${amountMismatch ? 'text-red-700' : 'text-green-700'}`}>
-                  {fmtAmt(unpaidTotal)}
-                </span>
-              </div>
-              <div className="text-center text-xs text-slate-500">AVG DAYS: {avgDays.toFixed(2)}</div>
-              <div className="bg-red-700 text-white text-center text-xs font-bold py-1 rounded">Chq. Return Status</div>
-              <button
-                type="button"
-                className="text-blue-700 text-xs underline self-center"
-                onClick={() => notifyWarning(
-                  `Enter moves to the next field: Party → ${isBank ? 'Bank' : 'Cash'} → Amount → Acc/Bill → BillNo. ` +
-                  'Enter on BillNo opens the bill lookup; picking a bill allocates it and jumps to the next line. ' +
-                  'Ctrl+Del clears a line. Acc/Bill=A posts on-account with no bill rows.'
+                {!isOnAccount && amountMismatch && (
+                  <p className="cash-bank-mismatch-hint">
+                    ⚠ Save is locked —{' '}
+                    {unpaidTotal > 0
+                      ? `₹${unpaidTotal.toFixed(2)} of the Amount is not yet adjusted against a bill. Raise Adjust on a row (or add another Bill Row).`
+                      : `Adjust exceeds the Amount by ₹${Math.abs(unpaidTotal).toFixed(2)}. Lower Adjust on a row or raise the Amount.`}
+                    {' '}Total Adjust must equal Amount exactly.
+                  </p>
                 )}
+
+                {noBookLedger && (
+                  <p className="text-red-700 font-bold text-[11px] px-1">
+                    No ledger with account type “{isBank ? 'Bank' : 'Cash'}” exists. Create one in the
+                    Chart of Accounts — otherwise this voucher cannot reach the {isBank ? 'Bank' : 'Cash'} Book.
+                  </p>
+                )}
+              </div>
+
+              {isOnAccount ? (
+                <div className="cash-bank-onaccount-note">
+                  <b>On-Account (Acc/Bill: A)</b> — the amount lands directly on {selectedParty?.name || 'the party'}&apos;s
+                  balance. No bill selection needed. Switch Acc/Bill to <b>B</b> to settle against specific bills.
+                </div>
+              ) : (
+                <div className="classic-erp-table-container cash-bank-lines flex-1 min-h-0">
+                  <table className="classic-erp-table cash-bank-bill-grid">
+                    <thead>
+                      <tr>
+                        <th className="w-6" />
+                        <th className="w-24">BillNo</th>
+                        <th className="w-8">N/</th>
+                        <th className="w-24">BillDt</th>
+                        <th className="w-16 text-right">BillAmt</th>
+                        <th className="w-14 text-right">PartRc</th>
+                        <th className="w-12 text-right">Rg</th>
+                        <th className="w-12 text-right">Tds</th>
+                        <th className="w-12 text-right">Claim</th>
+                        <th className="w-12 text-right">RD</th>
+                        <th className="w-10 text-center">OsDy</th>
+                        <th className="w-12">Type</th>
+                        <th className="w-16 text-right">OsAmt</th>
+                        <th className="w-16 text-right">Adjust</th>
+                        <th className="w-12 text-right">JvDis</th>
+                        <th className="w-8">PQ</th>
+                        <th className="w-12 text-right">Dis%</th>
+                        <th className="w-16 text-right">Discount</th>
+                        <th className="w-12 text-right">Int</th>
+                        <th className="w-12 text-right">Oth1</th>
+                        <th className="w-12 text-right">Oth2</th>
+                        <th className="w-8">Bc</th>
+                        <th className="w-16 text-right">NetOs</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {billRows.map((row, idx) => (
+                        <tr
+                          key={row.id || idx}
+                          onKeyDown={(e) => {
+                            if (locked) return;
+                            const isPlainDelete = e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+                            const isShortcutDelete =
+                              (e.shiftKey && e.key === 'Delete') ||
+                              (e.ctrlKey && e.key === 'Delete') ||
+                              (e.altKey && (e.key === 'd' || e.key === 'D'));
+
+                            if (isShortcutDelete) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              removeBillRow(idx);
+                              return;
+                            }
+
+                            if (isPlainDelete) {
+                              const el = e.target;
+                              const isInputOrTextarea = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+                              if (!isInputOrTextarea || !el.value?.trim()) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                removeBillRow(idx);
+                              }
+                            }
+                          }}
+                        >
+                          <td
+                            className="text-center text-blue-800 font-bold select-none cursor-pointer"
+                            tabIndex={locked ? -1 : 0}
+                            title="Click / focus to select line, press Delete to delete"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Delete') {
+                                e.preventDefault();
+                                removeBillRow(idx);
+                              }
+                            }}
+                          >
+                            {locked ? (
+                              idx === 0 ? '►' : ''
+                            ) : (
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                title="Remove this line (Delete)"
+                                onClick={() => removeBillRow(idx)}
+                                style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#b91c1c', fontWeight: 700, lineHeight: 1 }}
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </td>
+                          <td>
+                            <input
+                              ref={(el) => { billNoRefs.current[idx] = el; }}
+                              type="text"
+                              className="classic-erp-input w-full border-0 bg-transparent"
+                              value={row.billNo}
+                              data-enter-action="true"
+                              onChange={(e) => updateRow(idx, 'billNo', e.target.value)}
+                              onFocus={() => {
+                                if (suppressLookupRef.current) {
+                                  suppressLookupRef.current = false;
+                                }
+                              }}
+                              onClick={() => {
+                                // Only steal the click on an empty cell — clicking to position the
+                                // cursor inside an already-picked bill number must not reopen the picker.
+                                if (!String(row.billNo || '').length) openBillLookup(idx);
+                              }}
+                              onKeyDown={(e) => {
+                                const cellEmpty = !String(row.billNo || '').length;
+                                if (e.key === 'F4' || (e.key === ' ' && cellEmpty)) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  openBillLookup(idx);
+                                } else if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  if (cellEmpty) {
+                                    openBillLookup(idx);
+                                  } else {
+                                    adjustRefs.current[idx]?.focus();
+                                    adjustRefs.current[idx]?.select?.();
+                                  }
+                                } else if (e.key === 'Delete' && (e.ctrlKey || e.shiftKey || cellEmpty)) {
+                                  e.preventDefault();
+                                  pendingFocusRowRef.current = Math.max(0, idx - 1);
+                                  removeBillRow(idx);
+                                } else if (e.key === 'ArrowDown' && cellEmpty && idx === billRows.length - 1) {
+                                  e.preventDefault();
+                                  document.querySelector('.cash-bank-footer-grid input')?.focus();
+                                }
+                              }}
+                              placeholder="Pick bill"
+                              disabled={locked}
+                            />
+                          </td>
+                          <td><input type="text" className="classic-erp-input w-full border-0 bg-transparent text-center" value={row.nSlash} onChange={(e) => updateRow(idx, 'nSlash', e.target.value)} disabled={locked} /></td>
+                          <td><input type="date" className="classic-erp-input w-full border-0 bg-transparent" value={row.billDt || ''} onChange={(e) => updateRow(idx, 'billDt', e.target.value)} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.billAmt || ''} onChange={(e) => updateRow(idx, 'billAmt', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.partRc || ''} onChange={(e) => updateRow(idx, 'partRc', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.rg || ''} onChange={(e) => updateRow(idx, 'rg', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.tds || ''} onChange={(e) => updateRow(idx, 'tds', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.claim || ''} onChange={(e) => updateRow(idx, 'claim', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.rd || ''} onChange={(e) => updateRow(idx, 'rd', Number(e.target.value))} disabled={locked} /></td>
+                          <td className="text-center font-mono">{row.osDy || 0}</td>
+                          <td><input type="text" className="classic-erp-input w-full border-0 bg-transparent" value={row.billType} onChange={(e) => updateRow(idx, 'billType', e.target.value)} disabled={locked} /></td>
+                          <td className="text-right font-mono pr-1">{fmtAmt(row.osAmt)}</td>
+                          <td>
+                            <input
+                              ref={(el) => { adjustRefs.current[idx] = el; }}
+                              type="number"
+                              className="classic-erp-input w-full border-0 bg-transparent text-right font-bold text-blue-900"
+                              value={row.adjust || ''}
+                              onChange={(e) => updateRow(idx, 'adjust', Number(e.target.value))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  advanceToNextBillRow(idx);
+                                }
+                              }}
+                              disabled={locked}
+                            />
+                          </td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.jvDis || ''} onChange={(e) => updateRow(idx, 'jvDis', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="text" className="classic-erp-input w-full border-0 bg-transparent text-center" value={row.pq} onChange={(e) => updateRow(idx, 'pq', e.target.value)} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.disPer || ''} onChange={(e) => updateRow(idx, 'disPer', Number(e.target.value))} disabled={locked} /></td>
+                          <td>
+                            <input
+                              type="number"
+                              className="classic-erp-input w-full border-0 bg-transparent text-right"
+                              value={row.discount || ''}
+                              onChange={(e) => updateRow(idx, 'discount', Number(e.target.value))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  advanceToNextBillRow(idx);
+                                }
+                              }}
+                              disabled={locked}
+                            />
+                          </td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.interest || ''} onChange={(e) => updateRow(idx, 'interest', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.oth1 || ''} onChange={(e) => updateRow(idx, 'oth1', Number(e.target.value))} disabled={locked} /></td>
+                          <td><input type="number" className="classic-erp-input w-full border-0 bg-transparent text-right" value={row.oth2 || ''} onChange={(e) => updateRow(idx, 'oth2', Number(e.target.value))} disabled={locked} /></td>
+                          <td>
+                            <input
+                              type="text"
+                              className="classic-erp-input w-full border-0 bg-transparent text-center"
+                              value={row.bc}
+                              onChange={(e) => updateRow(idx, 'bc', e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  advanceToNextBillRow(idx);
+                                }
+                              }}
+                              disabled={locked}
+                            />
+                          </td>
+                          <td className="text-right font-mono font-bold pr-1">{fmtAmt(row.netOs)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {!locked && !isOnAccount && (
+                <div className="cash-bank-toolbar">
+                  <button type="button" className="classic-erp-btn" onClick={() => setBillRows((r) => [...r, emptyBillRow()])}>+ Add Bill Row</button>
+                  <button
+                    type="button"
+                    className="classic-erp-btn font-semibold text-blue-900 bg-blue-50 border-blue-300 hover:bg-blue-100"
+                    disabled={!header.partyId}
+                    onClick={() => {
+                      if (!header.partyId) {
+                        notifyWarning('Select Party first');
+                        return;
+                      }
+                      if (header.accBill !== 'B') {
+                        notifyWarning('Acc/Bill is "A" (on-account). Switch to "B" to allocate against bills.');
+                        return;
+                      }
+                      if (!partyInvoices.length) {
+                        notifyWarning('No outstanding bills found for this party.');
+                        return;
+                      }
+                      setBillLookupTargetIdx(null);
+                      setBillLookupOpen(true);
+                    }}
+                  >
+                    Load Outstanding Bills {partyInvoices.length ? `(${partyInvoices.length})` : ''}
+                  </button>
+                  <span className="text-[10px] text-slate-500 self-center ml-2">
+                    Enter / SpaceBar / F4 ⇒ Open O/S Bill · auto-allocates &amp; moves to next line · Del ⇒ Delete Row
+                  </span>
+                </div>
+              )}
+
+              <div className="cash-bank-footer-grid">
+                <div className="classic-erp-frame">
+                  <div className="classic-erp-field classic-erp-field--lg" style={{ alignItems: 'start' }}>
+                    <span className="classic-erp-label" style={{ paddingTop: 4 }}>Remark:</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
+                      <input type="text" className="classic-erp-input w-full" value={footer.remark1} onChange={(e) => setFooter((f) => ({ ...f, remark1: e.target.value }))} disabled={locked} />
+                      <input type="text" className="classic-erp-input w-full" value={footer.remark2} onChange={(e) => setFooter((f) => ({ ...f, remark2: e.target.value }))} disabled={locked} />
+                    </div>
+                  </div>
+                  <div className="cash-bank-flags">
+                    <label className="classic-erp-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={footer.financeFlag} onChange={(e) => setFooter((f) => ({ ...f, financeFlag: e.target.checked }))} disabled={locked} />
+                      Finance
+                    </label>
+                    <input type="number" className="classic-erp-input text-right" style={{ width: 80 }} value={footer.finance} onChange={(e) => setFooter((f) => ({ ...f, finance: Number(e.target.value) }))} disabled={locked || !footer.financeFlag} />
+                    <div className="classic-erp-field classic-erp-field--xs">
+                      <span className="classic-erp-label">UnPaid:</span>
+                      <input
+                        type="text"
+                        className="classic-erp-input text-right font-mono"
+                        style={amountMismatch ? { color: '#b91c1c', fontWeight: 700 } : undefined}
+                        value={fmtAmt(unpaidTotal)}
+                        readOnly
+                      />
+                    </div>
+                    <div className="classic-erp-field classic-erp-field--xs">
+                      <span className="classic-erp-label">Paid:</span>
+                      <input type="text" className="classic-erp-input text-right font-mono font-bold" value={fmtAmt(paidTotal)} readOnly />
+                    </div>
+                  </div>
+                </div>
+                <div className="classic-erp-frame" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ flex: 1, minHeight: 40, borderRadius: 4, border: '1px solid #f59e0b', background: '#fff59d', padding: '4px 6px', fontSize: 11, fontFamily: 'monospace', display: 'flex', flexWrap: 'wrap', gap: '2px 6px', alignContent: 'flex-start' }}>
+                    <span>( B.AMT- {fmtAmt(breakdownTotals.billAmt)} )</span>
+                    <span>( TDS- {fmtAmt(breakdownTotals.tds)} )</span>
+                    <span>( RG- {fmtAmt(breakdownTotals.rg)} )</span>
+                    <span>( CLAIM- {fmtAmt(breakdownTotals.claim)} )</span>
+                    <span>( RD- {fmtAmt(breakdownTotals.rd)} )</span>
+                    <span>( DISC- {fmtAmt(breakdownTotals.discount)} )</span>
+                    <span>( INT- {fmtAmt(breakdownTotals.interest)} )</span>
+                    <span>( OTH1- {fmtAmt(breakdownTotals.oth1)} )</span>
+                    <span>( OTH2- {fmtAmt(breakdownTotals.oth2)} )</span>
+                  </div>
+                  {/* Receipt vs allocation, recomputed on every keystroke (spec §6). */}
+                  <div
+                    style={{
+                      border: `1px solid ${amountMismatch ? '#dc2626' : '#cbd5e1'}`,
+                      background: amountMismatch ? '#fee2e2' : '#f8fafc',
+                      borderRadius: 4,
+                      padding: '3px 6px',
+                      fontSize: 11,
+                      display: 'grid',
+                      gridTemplateColumns: 'auto auto',
+                      gap: '1px 8px',
+                    }}
+                  >
+                    <span className="text-slate-600">Received</span>
+                    <span className="text-right font-mono font-bold">{fmtAmt(receivedAmount)}</span>
+                    <span className="text-slate-600">Allocated ({allocatedBillCount} bill{allocatedBillCount === 1 ? '' : 's'})</span>
+                    <span className="text-right font-mono font-bold">{fmtAmt(paidTotal)}</span>
+                    <span className={amountMismatch ? 'text-red-700 font-bold' : 'text-slate-600'}>
+                      {amountMismatch ? 'Check Amount' : 'Difference'}
+                    </span>
+                    <span className={`text-right font-mono font-bold ${amountMismatch ? 'text-red-700' : 'text-green-700'}`}>
+                      {fmtAmt(unpaidTotal)}
+                    </span>
+                  </div>
+                  <div className="text-center text-xs text-slate-500">AVG DAYS: {avgDays.toFixed(2)}</div>
+                  <div className="bg-red-700 text-white text-center text-xs font-bold py-1 rounded">Chq. Return Status</div>
+                  <button
+                    type="button"
+                    className="text-blue-700 text-xs underline self-center"
+                    onClick={() => notifyWarning(
+                      `Enter moves to the next field: Party → ${isBank ? 'Bank' : 'Cash'} → Amount → Acc/Bill → BillNo. ` +
+                      'Enter on BillNo opens the bill lookup; picking a bill allocates it and jumps to the next line. ' +
+                      'Ctrl+Del clears a line. Acc/Bill=A posts on-account with no bill rows.'
+                    )}
+                  >
+                    Help
+                  </button>
+                </div>
+              </div>
+
+              {error && <p className="text-red-600 font-bold text-xs uppercase px-1">{error}</p>}
+
+              <div className="classic-erp-field" style={{ maxWidth: 360, gridTemplateColumns: '48px 1fr auto', gap: 8 }}>
+                <span className="classic-erp-label">Find:</span>
+                <input type="text" className="classic-erp-input" placeholder="Voucher No / Party / Slip" value={findQuery} onChange={(e) => setFindQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleFind()} />
+                <span className="text-xs text-slate-500 whitespace-nowrap">{viewList.length} voucher(s)</span>
+              </div>
+            </div>
+
+            <div className="classic-erp-form-footer flex-wrap">
+              <ErpKeyboardHintBar
+                items={[
+                  ...FORM_KEYBOARD_HINTS,
+                  { keys: 'F3', label: 'Find' },
+                  { keys: '+/−', label: 'Next/Prev' },
+                  { keys: 'F4', label: 'Bill' },
+                  { keys: 'Space', label: 'O/S' },
+                ]}
+                dense
+                className="w-full basis-full mb-0.5"
+              />
+              <button className="classic-erp-btn" type="button" onClick={handleNew} disabled={readOnly || mode === 'Add' || mode === 'Edit'}>New</button>
+              <button className="classic-erp-btn" type="button" onClick={handleEdit} disabled={readOnly || mode !== 'View' || !selectedVoucherId}>Edit</button>
+              <button
+                className="classic-erp-btn btn-blue"
+                type="button"
+                data-enter-save
+                onClick={handleSave}
+                disabled={locked || saving || bootLoading || noBookLedger}
+                title={
+                  receivedAmount <= 0
+                    ? `Please enter a valid ${voucherType === 'Payment' ? 'Payment' : 'Receipt'} Amount`
+                    : amountMismatch
+                      ? 'Check Amount: total Adjust must exactly equal the Amount'
+                      : undefined
+                }
               >
-                Help
+                <SaveButtonLabel saving={saving} />
               </button>
+              <button className="classic-erp-btn" type="button" onClick={handleCancel} disabled={locked}>Cancel</button>
+              <button className="classic-erp-btn font-bold bg-amber-100 border-amber-400 text-amber-900" type="button" onClick={handleOpenFindModal} title="Quick Find (F3)">Find (F3)</button>
+              <button className="classic-erp-btn btn-red" type="button" onClick={handleDelete} disabled={readOnly || !selectedVoucherId || mode !== 'View'} title="Reverses posted voucher — ledger entries and bill outstanding are undone, not hard-deleted">Delete</button>
+              <button className="classic-erp-btn" type="button" onClick={onClose}>Exit</button>
+              <button className="classic-erp-btn font-bold text-blue-800" type="button" onClick={() => setBankLedgerOpen(true)} disabled={!header.bankLedgerId} title="Open Bank/Cash Ledger (Zoom Ledger)">Zoom Ledger</button>
+              {isBank && <button className="classic-erp-btn" type="button" onClick={() => notifyWarning('Cheque return — use Bank Reconciliation.')}>Cheq Rt</button>}
+              <button className="classic-erp-btn" type="button" onClick={() => { setFindQuery(''); handleFind(); }}>Sp.Find</button>
+              {isBankReceipt && <button className="classic-erp-btn" type="button" onClick={handlePrint}>Slip.Print</button>}
+              {isBank && !isBankReceipt && <button className="classic-erp-btn" type="button" onClick={handlePrint}>Chq.Print</button>}
+              <button className="classic-erp-btn" type="button" onClick={handlePrint}>{isBank ? 'Vou.Print' : 'Print'}</button>
+              <button className="classic-erp-btn" type="button" title="Keyboard">K</button>
+              <button className="classic-erp-btn" type="button" title="Head">{selectedBook?.head1 || 'Head'}</button>
             </div>
           </div>
+        )}
+      </ErpWindowedModal>
 
-          {error && <p className="text-red-600 font-bold text-xs uppercase px-1">{error}</p>}
+      <BillNoLookupModal
+        isOpen={billLookupOpen}
+        onClose={closeBillLookup}
+        invoices={billLookupInvoices}
+        partyName={selectedParty?.name || ''}
+        receiptAmount={Number(header.amount) || 0}
+        onSelect={handleBillSelect}
+        onSelectMulti={handleMultiBillSelect}
+      />
 
-          <div className="classic-erp-field" style={{ maxWidth: 360, gridTemplateColumns: '48px 1fr auto', gap: 8 }}>
-            <span className="classic-erp-label">Find:</span>
-            <input type="text" className="classic-erp-input" placeholder="Voucher No / Party / Slip" value={findQuery} onChange={(e) => setFindQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleFind()} />
-            <span className="text-xs text-slate-500 whitespace-nowrap">{viewList.length} voucher(s)</span>
-          </div>
-        </div>
-
-        <div className="classic-erp-form-footer flex-wrap">
-          <ErpKeyboardHintBar
-            items={[
-              ...FORM_KEYBOARD_HINTS,
-              { keys: 'F3', label: 'Find' },
-              { keys: '+/−', label: 'Next/Prev' },
-              { keys: 'F4', label: 'Bill' },
-              { keys: 'Space', label: 'O/S' },
-            ]}
-            dense
-            className="w-full basis-full mb-0.5"
-          />
-          <button className="classic-erp-btn" type="button" onClick={handleNew} disabled={readOnly || mode === 'Add' || mode === 'Edit'}>New</button>
-          <button className="classic-erp-btn" type="button" onClick={handleEdit} disabled={readOnly || mode !== 'View' || !selectedVoucherId}>Edit</button>
-          <button
-            className="classic-erp-btn btn-blue"
-            type="button"
-            data-enter-save
-            onClick={handleSave}
-            disabled={locked || saving || bootLoading || noBookLedger || amountMismatch || effectiveReceived <= 0}
-            title={
-              amountMismatch
-                ? 'Check Amount: total Adjust must exactly equal the Amount'
-                : effectiveReceived <= 0
-                  ? 'Enter an Amount (or adjust against a bill) before saving'
-                  : undefined
-            }
-          >
-            <SaveButtonLabel saving={saving} />
-          </button>
-          <button className="classic-erp-btn" type="button" onClick={handleCancel} disabled={locked}>Cancel</button>
-          <button className="classic-erp-btn font-bold bg-amber-100 border-amber-400 text-amber-900" type="button" onClick={handleOpenFindModal} title="Quick Find (F3)">Find (F3)</button>
-          <button className="classic-erp-btn btn-red" type="button" onClick={handleDelete} disabled={readOnly || !selectedVoucherId || mode !== 'View'} title="Reverses posted voucher — ledger entries and bill outstanding are undone, not hard-deleted">Delete</button>
-          <button className="classic-erp-btn" type="button" onClick={onClose}>Exit</button>
-          <button className="classic-erp-btn font-bold text-blue-800" type="button" onClick={() => setBankLedgerOpen(true)} disabled={!header.bankLedgerId} title="Open Bank/Cash Ledger (Zoom Ledger)">Zoom Ledger</button>
-          {isBank && <button className="classic-erp-btn" type="button" onClick={() => notifyWarning('Cheque return — use Bank Reconciliation.')}>Cheq Rt</button>}
-          <button className="classic-erp-btn" type="button" onClick={() => { setFindQuery(''); handleFind(); }}>Sp.Find</button>
-          {isBankReceipt && <button className="classic-erp-btn" type="button" onClick={handlePrint}>Slip.Print</button>}
-          {isBank && !isBankReceipt && <button className="classic-erp-btn" type="button" onClick={handlePrint}>Chq.Print</button>}
-          <button className="classic-erp-btn" type="button" onClick={handlePrint}>{isBank ? 'Vou.Print' : 'Print'}</button>
-          <button className="classic-erp-btn" type="button" title="Keyboard">K</button>
-          <button className="classic-erp-btn" type="button" title="Head">{selectedBook?.head1 || 'Head'}</button>
-        </div>
-      </div>
-      )}
-    </ErpWindowedModal>
-
-    <BillNoLookupModal
-      isOpen={billLookupOpen}
-      onClose={closeBillLookup}
-      invoices={billLookupInvoices}
-      partyName={selectedParty?.name || ''}
-      receiptAmount={Number(header.amount) || 0}
-      onSelect={handleBillSelect}
-      onSelectMulti={handleMultiBillSelect}
-    />
-
-    <AccountMasterModal
-      isOpen={bankMasterOpen}
-      onClose={() => setBankMasterOpen(false)}
-      initialData={selectedParty}
-      initialTab="Bank Details"
-      prefillBankName={header.partyBank}
-      onSuccess={async () => {
-        await fetchParties();
-        setBankMasterOpen(false);
-        notifySuccess(`P.Bank "${header.partyBank}" saved to party master`);
-      }}
-    />
-    {/* Credit Note / Debit Note viewer — opened from the post-save discount toast */}
-    <NoteModal
-      isOpen={creditNoteModal.open}
-      onClose={() => setCreditNoteModal((s) => ({ ...s, open: false }))}
-      initialType={creditNoteModal.type}
-      initialSide={creditNoteModal.side}
-      initialNoteId={creditNoteModal.noteId}
-    />
-
-    {showFindModal && (
-      <ErpFindOverlay
-        title="FIND VOUCHER"
-        search={findSearch}
-        onSearch={(val) => { setFindSearch(val); setFindActiveIdx(0); }}
-        inputRef={findInputRef}
-        onKeyDown={handleFindKeyDown}
-        countLabel="vouchers"
-        rows={filteredVouchers.map((v) => ({
-          id: v._id || v.id,
-          no: v.voucherNo || '',
-          party: v.partyName || v.partyId?.name || '—',
-          meta: v.date ? new Date(v.date).toLocaleDateString('en-IN') : '—',
-          amount: `₹${Number(v.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
-          raw: v,
-        }))}
-        activeIdx={findActiveIdx}
-        onSelect={(row) => {
-          const v = row.raw || filteredVouchers.find((x) => String(x._id || x.id) === String(row.id));
-          if (v) loadVoucher(v);
-          setShowFindModal(false);
+      <AccountMasterModal
+        isOpen={bankMasterOpen}
+        onClose={() => setBankMasterOpen(false)}
+        initialData={selectedParty}
+        initialTab="Bank Details"
+        prefillBankName={header.partyBank}
+        onSuccess={async () => {
+          await fetchParties();
+          setBankMasterOpen(false);
+          notifySuccess(`P.Bank "${header.partyBank}" saved to party master`);
         }}
-        onClose={() => setShowFindModal(false)}
       />
-    )}
+      {/* Credit Note / Debit Note viewer — opened from the post-save discount toast */}
+      <NoteModal
+        isOpen={creditNoteModal.open}
+        onClose={() => setCreditNoteModal((s) => ({ ...s, open: false }))}
+        initialType={creditNoteModal.type}
+        initialSide={creditNoteModal.side}
+        initialNoteId={creditNoteModal.noteId}
+      />
 
-    {bankLedgerOpen && (
-      <LedgerModal
-        isOpen={bankLedgerOpen}
-        onClose={() => setBankLedgerOpen(false)}
-        initialLedgerId={header.bankLedgerId}
-        autoRun={true}
-      />
-    )}
+      {showFindModal && (
+        <ErpFindOverlay
+          title="FIND VOUCHER"
+          search={findSearch}
+          onSearch={(val) => { setFindSearch(val); setFindActiveIdx(0); }}
+          inputRef={findInputRef}
+          onKeyDown={handleFindKeyDown}
+          countLabel="vouchers"
+          rows={filteredVouchers.map((v) => ({
+            id: v._id || v.id,
+            no: v.voucherNo || '',
+            party: v.partyName || v.partyId?.name || '—',
+            meta: v.date ? new Date(v.date).toLocaleDateString('en-IN') : '—',
+            amount: `₹${Number(v.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+            raw: v,
+          }))}
+          activeIdx={findActiveIdx}
+          onSelect={(row) => {
+            const v = row.raw || filteredVouchers.find((x) => String(x._id || x.id) === String(row.id));
+            if (v) loadVoucher(v);
+            setShowFindModal(false);
+          }}
+          onClose={() => setShowFindModal(false)}
+        />
+      )}
+
+      {bankLedgerOpen && (
+        <LedgerModal
+          isOpen={bankLedgerOpen}
+          onClose={() => setBankLedgerOpen(false)}
+          initialLedgerId={header.bankLedgerId}
+          autoRun={true}
+        />
+      )}
     </>
   );
 };

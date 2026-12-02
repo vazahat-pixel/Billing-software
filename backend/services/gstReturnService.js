@@ -62,20 +62,33 @@ class GstReturnService {
     const [jobs, expenses] = await Promise.all([
       Job.find({
         companyId, status: { $ne: 'Cancelled' }, isDeleted: { $ne: true }, processGstAmount: { $gt: 0 },
-        $or: [{ processBillDate: inRange }, { processBillDate: null, receiveDate: inRange }],
+        $or: [{ processBillDate: inRange }, { processBillDate: null, receiveDate: inRange }, { 'processBills.billDate': inRange }],
       }).lean(),
       DebitCreditNote.find({ companyId, expInc: 'E', status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, date: inRange }).lean(),
     ]);
-    const rows = jobs.map((j) => {
+    const rows = [];
+    for (const j of jobs) {
+      const jobWork = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
+      // JSM import: a challan can carry several mill / job work bills — each goes in its own bill's month
+      if ((j.processBills || []).length) {
+        for (const b of j.processBills) {
+          const at = b.billDate ? new Date(b.billDate) : null;
+          if (!at || at < startDate || at > endDate) continue;
+          if (!(Number(b.cgst || 0) || Number(b.sgst || 0) || Number(b.igst || 0))) continue;
+          rows.push({ source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(b.taxable || 0), cgst: Number(b.cgst || 0), sgst: Number(b.sgst || 0), igst: Number(b.igst || 0), cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' });
+        }
+        continue;
+      }
+      const d = j.processBillDate ? new Date(j.processBillDate) : (j.receiveDate ? new Date(j.receiveDate) : null);
+      if (!d || d < startDate || d > endDate) continue;
       let cgst = Number(j.processCgst || 0); let sgst = Number(j.processSgst || 0); let igst = Number(j.processIgst || 0);
       if (!(cgst || sgst || igst)) {
         const gst = Number(j.processGstAmount || 0);
         if (String(j.gstType || '').toUpperCase().includes('IGST')) igst = gst;
         else { cgst = round2(gst / 2); sgst = round2(gst - cgst); }
       }
-      const jobWork = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
-      return { source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(j.processCharges || 0), cgst, sgst, igst, cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' };
-    });
+      rows.push({ source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(j.processCharges || 0), cgst, sgst, igst, cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' });
+    }
     for (const n of expenses) {
       rows.push({ source: 'Expense', taxableAmount: Number(n.taxableAmount || 0), cgst: Number(n.cgst || 0), sgst: Number(n.sgst || 0), igst: Number(n.igst || 0), cess: Number(n.cess || 0), itcEligibility: 'Input services', reverseCharge: 'No' });
     }
@@ -673,6 +686,186 @@ class GstReturnService {
   /**
    * GSTR-3B summary from books
    */
+  /**
+   * The lines of JSM's printed "GSTR-3B MONTHLY RETURN" (Gstr_3B_TextNew_Monthly, its SQL read from
+   * Jsm_Winsoft.exe 01/12/2026), built from the same bills:
+   *  - SALES (Outward taxable supplies): registered-party bills (JSM types 501/502), one line per sales book
+   *  - STATEWISE - UNREGISTERED: unregistered-party bills by type (IN / OUT OF STATE) and party state
+   *  - SALES RETURN ( - ) registered / UN-REGISTRED by state; CREDIT NOTE ( - ) / DEBIT NOTE ( + ) of the
+   *    sales GST journal (EXP_INC C / D), registered as one line, unregistered by state; OTHER INCOME = EXP_INC I
+   *  - PURCHASE (ALL): registered-supplier bills, by book (purchase books, MILL, WORK), ITC not ineligible
+   *  - purchase DEBIT NOTE ( - ) = purchase returns + purchase GST journal D; CREDIT NOTE ( + ) = journal C
+   * Reverse-charge notes are left out, as JSM does (RVRS_CHRG_YN <> 'Yes').
+   */
+  async _jsm3bDetail(companyId, cfg, { sales, returns, notes, purchaseNotes, purchaseBills, otherInward, rcm }) {
+    const Book = require('../models/Book');
+    const { stateNameFromCode } = require('../utils/gstDetermination');
+    const books = await Book.find({ companyId }).select('name').lean();
+    const bookById = new Map(books.map((b) => [String(b._id), b.name]));
+    const bookName = (doc, fallback) => {
+      const raw = doc?.bookId ? String(doc.bookId) : '';
+      return String(bookById.get(raw) || (raw && !/^[a-f0-9]{24}$/i.test(raw) ? raw : '') || fallback).toUpperCase();
+    };
+    const companyPos = String(cfg.stateCode || stateCodeFromGstin(cfg.gstin) || '').padStart(2, '0');
+    const zero = () => ({ taxable: 0, igst: 0, cgst: 0, sgst: 0 });
+    const add = (acc, x, taxable = x.taxableAmount) => {
+      acc.taxable = round2(acc.taxable + Number(taxable || 0));
+      acc.igst = round2(acc.igst + Number(x.igst || 0));
+      acc.cgst = round2(acc.cgst + Number(x.cgst || 0));
+      acc.sgst = round2(acc.sgst + Number(x.sgst || 0));
+      return acc;
+    };
+    const sumOf = (rows) => rows.reduce((a, r) => add(a, r, r.taxable), zero());
+    const plus = (a, b, sign = 1) => ({ taxable: round2(a.taxable + sign * b.taxable), igst: round2(a.igst + sign * b.igst), cgst: round2(a.cgst + sign * b.cgst), sgst: round2(a.sgst + sign * b.sgst) });
+    const grouped = (map, key, x, taxable) => { if (!map.has(key)) map.set(key, zero()); add(map.get(key), x, taxable); };
+    const hasGstin = (gstin) => String(gstin || '').trim().length === 15;
+    // JSM decides by the bill's own type (501/502 INVOICE = registered, 503/504 UNREGISTERED, 511/513
+    // COMPOSITION, 512 EXEMPT AND NIL RATED), kept on imported bills as jsmType; bills made here go by the GSTIN.
+    const kindOf = (doc, party) => {
+      const t = String(doc.jsmType || '').toUpperCase();
+      if (/UNREGIST|COMPOSITION/.test(t)) return { kind: 'unreg', type: t };
+      if (/EXEMPT|NIL/.test(t)) return { kind: 'nil' };
+      if (/INVOICE/.test(t)) return { kind: 'reg' };
+      return { kind: hasGstin(party?.gstin) ? 'reg' : 'unreg' };
+    };
+    const regd = (doc, party) => kindOf(doc, party).kind === 'reg';
+    const unregKey = (doc, party) => {
+      const st = partyState(party);
+      return `${kindOf(doc, party).type || unregType(st)}|${stateLabel(st)}`;
+    };
+    const stateLabel = (code) => { const c = String(code || companyPos).padStart(2, '0'); return `${c}-${stateNameFromCode(c) || ''}`; };
+    const unregType = (code) => (String(code || companyPos).padStart(2, '0') === companyPos ? 'UNREGISTERED INVOICE(IN STATE)' : 'UNREGISTERED INVOICE(OUT OF STATE)');
+    const partyState = (p) => p?.stateCode || stateCodeFromGstin(p?.gstin) || companyPos;
+    const byState = (map) => [...map.entries()]
+      .map(([k, v]) => { const [type, state] = k.split('|'); return { type, state, ...v }; })
+      .sort((a, b) => a.type.localeCompare(b.type) || a.state.localeCompare(b.state));
+    const byBook = (map) => [...map.entries()].map(([book, v]) => ({ book, ...v })).sort((a, b) => a.book.localeCompare(b.book));
+    const noteKind = (n) => {
+      const e = String(n.expInc || '').toUpperCase();
+      if (e) return e;
+      return n.noteType === 'Credit' ? 'C' : 'D';
+    };
+    const rcmNote = (n) => /^y/i.test(String(n.reverseCharge || n.rcm || ''));
+    const notePartyOf = (n) => n.partyLedgerId?.linkedPartyId || n.partyId || null;
+
+    // ---- outward -------------------------------------------------------------------------------------------
+    const salesBooks = new Map(); const nilBooks = new Map(); const unreg = new Map();
+    for (const s of sales) {
+      const gt = String(s.gstType || '');
+      if (gt === 'Export' || gt === 'ZeroRated') continue;
+      const book = bookName(s, 'SALES BOOK');
+      if (book === 'DELIVERY CHALLAN') continue;
+      const tax = Number(s.cgst || 0) + Number(s.sgst || 0) + Number(s.igst || 0);
+      const k = kindOf(s, s.customerId).kind;
+      if (k === 'nil' || gt === 'NilRated' || (gt === 'Exempt' && tax === 0 && !s.jsmType && hasGstin(s.customerId?.gstin))) { grouped(nilBooks, book, s); continue; }
+      if (k === 'reg') grouped(salesBooks, book, s);
+      else grouped(unreg, unregKey(s, s.customerId), s);
+    }
+    const salesRows = byBook(salesBooks);
+    const nilRows = byBook(nilBooks);
+    const unregRows = byState(unreg);
+    const totalSales = sumOf([...salesRows, ...nilRows, ...unregRows]);
+
+    const srReg = zero(); const srUnreg = new Map(); let srCount = 0;
+    const purchaseReturns = new Map();
+    for (const r of returns) {
+      if (r.returnType === 'Purchase') { grouped(purchaseReturns, 'PURCHASE RETURN', r); continue; }
+      if (r.returnType !== 'Sales') continue;
+      if (regd(r, r.partyId)) { add(srReg, r); srCount += 1; } else grouped(srUnreg, unregKey(r, r.partyId), r);
+    }
+    const cnReg = zero(); const dnReg = zero(); const cnUnreg = new Map(); const dnUnreg = new Map(); const income = new Map();
+    let cnRegCount = 0; let dnRegCount = 0;
+    for (const n of notes) {
+      if (rcmNote(n)) continue;
+      const kind = noteKind(n);
+      const taxable = n.taxableAmount || n.amount || 0;
+      if (kind === 'I') {
+        if (Number(n.cgst || 0) + Number(n.sgst || 0) + Number(n.igst || 0) === 0) continue;
+        grouped(income, String(n.ledgerName || n.partyName || 'INCOME').toUpperCase(), n, taxable);
+        continue;
+      }
+      if (kind !== 'C' && kind !== 'D') continue;
+      const p = notePartyOf(n);
+      if (kindOf(n, p).kind === 'nil') continue;
+      if (regd(n, p)) {
+        if (kind === 'C') { add(cnReg, n, taxable); cnRegCount += 1; } else { add(dnReg, n, taxable); dnRegCount += 1; }
+      } else {
+        grouped(kind === 'C' ? cnUnreg : dnUnreg, unregKey(n, p), n, taxable);
+      }
+    }
+    const salesReturnUnreg = byState(srUnreg);
+    const creditUnreg = byState(cnUnreg);
+    const debitUnreg = byState(dnUnreg);
+    const otherIncome = byBook(income);
+    let totalPayable = totalSales;
+    totalPayable = plus(totalPayable, srReg, -1);
+    totalPayable = plus(totalPayable, sumOf(salesReturnUnreg), -1);
+    totalPayable = plus(totalPayable, cnReg, -1);
+    totalPayable = plus(totalPayable, sumOf(creditUnreg), -1);
+    totalPayable = plus(totalPayable, dnReg);
+    totalPayable = plus(totalPayable, sumOf(debitUnreg));
+    totalPayable = plus(totalPayable, sumOf(otherIncome));
+
+    // ---- reverse charge ------------------------------------------------------------------------------------
+    const rcmBooks = new Map();
+    for (const p of rcm) grouped(rcmBooks, bookName(p, 'PURCHASE ACCOUNT'), p);
+    const rcmRows = byBook(rcmBooks);
+    const rcmTotal = sumOf(rcmRows);
+
+    // ---- inward ---------------------------------------------------------------------------------------------
+    const ineligible = (x) => /^(none|ineligible)$/i.test(String(x.itcEligibility || ''));
+    const isRcm = (x) => x.reverseCharge === 'Yes' || x.reverseCharge === true || x.rcmCharge;
+    const purBooks = new Map();
+    for (const p of purchaseBills) {
+      if (isRcm(p) || ineligible(p) || !regd(p, p.supplierId)) continue;
+      grouped(purBooks, bookName(p, 'PURCHASE ACCOUNT'), p);
+    }
+    const OTHER_BOOK = { Mill: 'MILL', JobWork: 'WORK', Expense: 'EXPENSE' };
+    for (const x of otherInward) {
+      if (ineligible(x)) continue;
+      grouped(purBooks, OTHER_BOOK[x.source] || String(x.source || 'OTHER').toUpperCase(), x);
+    }
+    const purchaseRows = byBook(purBooks);
+    const totalPurchase = sumOf(purchaseRows);
+    const pDebit = zero(); const pCredit = zero(); let pDebitCount = 0; let pCreditCount = 0;
+    for (const n of purchaseNotes) {
+      if (rcmNote(n)) continue;
+      const kind = noteKind(n);
+      const taxable = n.taxableAmount || n.amount || 0;
+      if (kind === 'D') { add(pDebit, n, taxable); pDebitCount += 1; } else if (kind === 'C') { add(pCredit, n, taxable); pCreditCount += 1; }
+    }
+    const purchaseReturnRows = byBook(purchaseReturns);
+    const debitTotal = plus(sumOf(purchaseReturnRows), pDebit);
+    const totalReceivable = plus(plus(totalPurchase, debitTotal, -1), pCredit);
+    const net = plus(plus(totalPayable, totalReceivable, -1), { taxable: 0, igst: rcmTotal.igst, cgst: rcmTotal.cgst, sgst: rcmTotal.sgst });
+    const netTaxable = round2(totalPayable.taxable - totalReceivable.taxable);
+
+    return {
+      salesRows,
+      nilRows,
+      unregRows,
+      totalSales,
+      salesReturn: srCount ? srReg : null,
+      salesReturnUnreg,
+      creditNote: cnRegCount ? cnReg : null,
+      creditUnreg,
+      debitNote: dnRegCount ? dnReg : null,
+      debitUnreg,
+      otherIncome,
+      totalPayable,
+      rcmRows,
+      rcmTotal,
+      purchaseRows,
+      totalPurchase,
+      purchaseReturnRows,
+      purchaseDebit: pDebitCount ? pDebit : null,
+      purchaseCredit: pCreditCount ? pCredit : null,
+      totalReceivable,
+      net: { ...net, taxable: netTaxable },
+      balance: round2(-(net.igst + net.cgst + net.sgst)),
+    };
+  }
+
   async buildGstr3b(companyId, period, range = null) {
     const cfg = await this._companyCtx(companyId);
     // JSM asks From / To dates; the portal-style monthly period stays the default
@@ -875,7 +1068,11 @@ class GstReturnService {
       sgst: round2(list.reduce((a, x) => a + Number(x.sgst || 0), 0)),
     });
     const purchaseNotes = await this._notesInPeriod(companyId, startDate, endDate, 'Purchase');
+    const detail = await this._jsm3bDetail(companyId, cfg, {
+      sales, returns, notes, purchaseNotes, purchaseBills, otherInward: purchases.filter((p) => p.source !== 'Purchase'), rcm,
+    });
     payload.jsm = {
+      detail,
       from: startDate,
       to: endDate,
       sales: sum4(sales.filter((x) => !isNilExempt(x) && !['Export', 'ZeroRated'].includes(String(x.gstType || '')))),

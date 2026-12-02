@@ -1,4 +1,6 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { monthOptions } from '../../jsm/JsmMonthPicker';
+import { openPickerOnEnter, pickedFromList, forgetPicker } from '../../utils/selectEnterPicker';
 import Modal from '../../components/ui/Modal';
 import useStore from '../../store/useStore';
 import { notifyError } from '../../utils/notify';
@@ -64,12 +66,12 @@ const HSN_COLS = [
   { key: 'iamt',  label: 'IGST',       w: 100, num: true, fmt: n2 },
 ];
 const DOCS_COLS = [
-  { key: 'num',   label: 'DOC_TYPE',   w: 200 },
-  { key: 'from',  label: 'FROM',       w: 100 },
-  { key: 'to',    label: 'TO',         w: 100 },
-  { key: 'totnum',label: 'TOTAL',      w: 80, num: true },
-  { key: 'cancel',label: 'CANCELLED',  w: 80, num: true },
-  { key: 'net',   label: 'NET_ISSUED', w: 80, num: true },
+  { key: 'docType', label: 'DOC_TYPE',   w: 200 },
+  { key: 'from',    label: 'FROM',       w: 100 },
+  { key: 'to',      label: 'TO',         w: 100 },
+  { key: 'totnum',  label: 'TOTAL',      w: 80, num: true },
+  { key: 'cancel',  label: 'CANCELLED',  w: 80, num: true },
+  { key: 'net_issue', label: 'NET_ISSUED', w: 80, num: true },
 ];
 const EXP_COLS = [
   { key: 'exportType', label: 'EXP_TYPE', w: 80  },
@@ -78,7 +80,7 @@ const EXP_COLS = [
   { key: 'taxRate',    label: 'TAX_RATE', w: 80, num: true },
   { key: 'taxableAmount', label: 'TAXABLE', w: 110, num: true, fmt: n2 },
   { key: 'igst',       label: 'IGST',    w: 100, num: true, fmt: n2 },
-  { key: 'netAmount',  label: 'BILL_AMT',w: 110, num: true, fmt: n2 },
+  { key: 'invoiceValue', label: 'BILL_AMT',w: 110, num: true, fmt: n2 },
 ];
 const EXEMP_COLS = [
   { key: 'description', label: 'DESCRIPTION', w: 300 },
@@ -90,25 +92,37 @@ const EXEMP_COLS = [
 const COLS_MAP = { B2B: B2B_COLS, B2CL: B2CL_COLS, B2CS: B2CS_COLS, CDNR: CDNR_COLS, CDNU: CDNR_COLS, HSN: HSN_COLS, 'HSN B2C': HSN_COLS, DOCS: DOCS_COLS, EXP: EXP_COLS, EXEMP: EXEMP_COLS };
 
 const flat = (data, tab) => {
-  const p = data?.payload || {};
+  const p = data?.payload || data || {};
   switch (tab) {
-    case 'B2B': return (p.b2b || []).flatMap((inv) => (inv.inv || []).flatMap((i) => (i.itms || []).map((it) => ({ ...inv, ...i, ...it.itm_det, invoiceNo: i.inum, date: i.idt, gstin: inv.ctin, partyName: inv.cname || inv.partyName || '', stateName: i.pos || inv.pos || '', invType: i.inv_typ || 'Regular B2B', reverseCharge: i.rchrg || 'N' }))));
-    case 'B2CL': return (p.b2cl || []).flatMap((s) => (s.inv || []).flatMap((i) => (i.itms || []).map((it) => ({ ...i, ...it.itm_det, invoiceNo: i.inum, date: i.idt, stateName: s.pos || '' }))));
-    case 'B2CS': return p.b2cs || [];
-    case 'CDNR': return (p.cdnr || []).flatMap((c) => (c.nt || []).flatMap((n) => (n.itms || []).map((it) => ({ ...n, ...it.itm_det, gstin: c.ctin, partyName: c.cname || c.partyName || '', noteNo: n.nt_num, noteDate: n.nt_dt, noteType: n.ntty }))));
-    case 'CDNU': return (p.cdnur || []).flatMap((n) => (n.itms || []).map((it) => ({ ...n, ...it.itm_det, noteNo: n.nt_num, noteDate: n.nt_dt, noteType: n.ntty })));
-    case 'HSN': case 'HSN B2C': return (p.hsn?.data || []);
-    case 'DOCS': return (p.doc_issue?.doc_det || []).flatMap((d) => (d.docs || []).map((doc) => ({ num: d.doc_num, ...doc })));
-    case 'EXP': return (p.exp || []).flatMap((e) => (e.inv || []).flatMap((i) => (i.itms || []).map((it) => ({ ...i, ...it.itm_det, exportType: e.exp_typ, invoiceNo: i.inum, date: i.idt }))));
-    case 'EXEMP': return p.nil?.inv || [];
+    case 'B2B': return p.b2bRows || [];
+    case 'B2CL': return p.b2clRows || [];
+    case 'B2CS': return (p.b2cs || []).map((r) => ({
+      ...r,
+      pos: r.pos_name || r.pos,
+      taxRate: r.rt,
+      taxableAmount: r.txval,
+      cgst: r.camt,
+      sgst: r.samt,
+      igst: r.iamt,
+    }));
+    case 'CDNR': return p.cdnrRows || [];
+    case 'CDNU': return p.cdnuRows || [];
+    case 'HSN': return p.hsnRows || p.hsn?.data || [];
+    case 'HSN B2C': return p.hsnB2cRows || p.hsn?.data || [];
+    case 'DOCS': return p.docsRows || [];
+    case 'EXP': return p.expRows || [];
+    case 'EXEMP': return p.exempRows || [];
     default: return [];
   }
 };
 
-const Grid = ({ cols, rows }) => {
+const SALES_TABS = new Set(['B2B', 'B2CL', 'B2CS']);
+
+const Grid = ({ cols, rows, tab, onOpenInvoice }) => {
   const th = 'px-1.5 py-[2px] border border-[#888] text-left text-[11px] font-bold whitespace-nowrap bg-[#e0e0e0] text-black';
   const td = (num) => `px-1.5 py-[1px] border border-[#ccc] text-[11px] whitespace-nowrap${num ? ' text-right tabular-nums' : ''}`;
   if (!rows.length) return <div className="p-4 text-[12px] text-[#555]">No records found.</div>;
+  const clickable = onOpenInvoice && SALES_TABS.has(tab);
   return (
     <div className="overflow-auto flex-1 min-h-0">
       <table className="border-collapse w-max min-w-full">
@@ -117,7 +131,11 @@ const Grid = ({ cols, rows }) => {
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i} className={i % 2 === 0 ? 'bg-white' : 'bg-[#f7f7f7]'}>
+            <tr
+              key={i}
+              className={`${i % 2 === 0 ? 'bg-white' : 'bg-[#f7f7f7]'}${clickable && r.invoiceNo ? ' cursor-pointer hover:bg-blue-50' : ''}`}
+              onClick={clickable && r.invoiceNo ? () => onOpenInvoice(r.invoiceNo) : undefined}
+            >
               {cols.map((c) => {
                 const v = r[c.key];
                 const disp = c.fmt ? c.fmt(v) : (v ?? '');
@@ -132,7 +150,8 @@ const Grid = ({ cols, rows }) => {
 };
 
 /** JSM-style GSTR-1 window: header bar + B2B/B2CL/… tabs + JSM column names + Generate Excel / Exit */
-const Gstr1JsmReport = ({ isOpen, onClose }) => {
+export { COLS_MAP as GSTR1_COLS_MAP, flat as flatGstr1 };
+const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
   const { fetchGstr1 } = useStore();
   const today = useMemo(() => new Date(), []);
   const [from, setFrom] = useState(() => iso(fyStart(today)));
@@ -146,6 +165,62 @@ const Gstr1JsmReport = ({ isOpen, onClose }) => {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => { if (!isOpen) setData(null); }, [isOpen]);
+
+  // Month box (JSM's "None" combo): None = the dates as typed; a month / the full year fills From / To.
+  const months = useMemo(() => {
+    const d = new Date(`${from}T00:00:00`);
+    const y = Number.isNaN(d.getTime()) ? fyStart(today).getFullYear() : (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+    return monthOptions(y);
+  }, [from, today]);
+  const monthKey = months.find((o) => o.from === from && o.to === to)?.key || '';
+
+  // Keyboard, as in JSM: Enter goes box to box (a radio group is one stop) and ends on LoadData, where
+  // Enter loads; Left / Right also move box to box (typing a date fills dd, mm, yyyy by itself).
+  const barRef = useRef(null);
+  const stops = () => {
+    const all = [...(barRef.current?.querySelectorAll('[data-g1-stop]') || [])].filter((el) => !el.disabled);
+    const seen = new Set();
+    return all.filter((el) => {
+      if (el.type !== 'radio') return true;
+      if (seen.has(el.name)) return false;
+      seen.add(el.name);
+      return el.checked || !all.some((x) => x.type === 'radio' && x.name === el.name && x.checked);
+    });
+  };
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const t = setTimeout(() => stops()[0]?.focus(), 80);
+    return () => clearTimeout(t);
+  }, [isOpen]);
+  const onBarKeyDown = (e) => {
+    const el = e.target;
+    if (!el.matches?.('[data-g1-stop]') || e.ctrlKey || e.altKey) return;
+    const list = stops();
+    const rep = el.type === 'radio' ? list.find((x) => x.type === 'radio' && x.name === el.name) : el;
+    const i = list.indexOf(rep);
+    if (i < 0) return;
+    const go = (j) => { const n = list[Math.max(0, Math.min(list.length - 1, j))]; if (n) { e.preventDefault(); e.stopPropagation(); n.focus(); } };
+    if (e.key === 'Enter') {
+      if (el.tagName === 'BUTTON') return; // LoadData: Enter presses it
+      if (openPickerOnEnter(e)) return; // a dropdown: Enter opens its list first
+      go(e.shiftKey ? i - 1 : i + 1);
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      go(e.key === 'ArrowRight' ? i + 1 : i - 1);
+    }
+  };
+
+  // An item picked from a dropdown's list (opened by Enter): move on to the next box.
+  const onBarChange = (e) => {
+    const el = e.target;
+    if (!pickedFromList(el)) return;
+    setTimeout(() => {
+      const list = stops();
+      const i = list.indexOf(el);
+      if (i > -1 && list[i + 1]) list[i + 1].focus();
+    }, 0);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -174,31 +249,40 @@ const Gstr1JsmReport = ({ isOpen, onClose }) => {
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="GSTR1_V3_2_2" className="max-w-[1300px] w-full h-[min(92vh,840px)] p-0">
-      <div className="flex flex-col h-full bg-[#f0f0f0] text-black text-[11px]">
+      <div className="flex flex-col h-full min-h-0 bg-[#f0f0f0] text-black text-[11px]">
         {/* JSM-style top filter bar */}
-        <div className="flex flex-wrap items-center gap-2 px-2 py-1 bg-[#d4d0c8] border-b border-[#888]">
-          <select className="h-6 border border-[#999] bg-white px-1 text-[11px]"><option>None</option></select>
+        <div ref={barRef} onKeyDown={onBarKeyDown} onChange={onBarChange} onBlur={(e) => forgetPicker(e.target)} data-enter-nav="off" className="shrink-0 flex flex-wrap items-center gap-2 px-2 py-1 bg-[#d4d0c8] border-b border-[#888]">
+          <select
+            data-g1-stop
+            title="Month: fills From / To (None = type the dates)"
+            className="h-6 border border-[#999] bg-white px-1 text-[11px]"
+            value={monthKey}
+            onChange={(e) => { const o = months.find((x) => x.key === e.target.value); if (o) { setFrom(o.from); setTo(o.to); } }}
+          >
+            <option value="">None</option>
+            {months.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+          </select>
           <label className="font-bold">From</label>
-          <input type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <input data-g1-stop type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={from} onChange={(e) => setFrom(e.target.value)} />
           <label className="font-bold">To</label>
-          <input type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={to} onChange={(e) => setTo(e.target.value)} />
-          <label className="flex items-center gap-1 font-bold text-[#003399]"><input type="checkbox" checked={gstSlab} onChange={(e) => setGstSlab(e.target.checked)} /> Gst Slab Wise</label>
-          <label className="flex items-center gap-1"><input type="checkbox" checked={hsnDesc} onChange={(e) => setHsnDesc(e.target.checked)} /> HsnDescriptionWise</label>
+          <input data-g1-stop type="date" className="h-6 border border-[#999] bg-white px-1 text-[11px]" value={to} onChange={(e) => setTo(e.target.value)} />
+          <label className="flex items-center gap-1 font-bold text-[#003399]"><input data-g1-stop type="checkbox" checked={gstSlab} onChange={(e) => setGstSlab(e.target.checked)} /> Gst Slab Wise</label>
+          <label className="flex items-center gap-1"><input data-g1-stop type="checkbox" checked={hsnDesc} onChange={(e) => setHsnDesc(e.target.checked)} /> HsnDescriptionWise</label>
           <div className="flex items-center gap-1 ml-2">
-            {['Regular','Pcs','Qty','Kgs'].map((v) => <label key={v} className="flex items-center gap-0.5"><input type="radio" name="qty_type" checked={printType === v} onChange={() => setPrintType(v)} />{v}</label>)}
+            {['Regular','Pcs','Qty','Kgs'].map((v) => <label key={v} className="flex items-center gap-0.5"><input data-g1-stop type="radio" name="qty_type" checked={printType === v} onChange={() => setPrintType(v)} />{v}</label>)}
           </div>
-          <label className="flex items-center gap-1 ml-2 text-white bg-[#000080] px-2 py-0.5 border border-[#000]"><input type="checkbox" checked={ecomm} onChange={(e) => setEcomm(e.target.checked)} className="accent-white" /> E-COMM</label>
+          <label className="flex items-center gap-1 ml-2 text-white bg-[#000080] px-2 py-0.5 border border-[#000]"><input data-g1-stop type="checkbox" checked={ecomm} onChange={(e) => setEcomm(e.target.checked)} className="accent-white" /> E-COMM</label>
           <div className="flex items-center gap-1 ml-2">
             <label className="font-bold">Report Type</label>
-            <select className="h-6 border border-[#999] bg-white px-1 text-[11px]"><option>GSTR-1</option></select>
+            <select data-g1-stop className="h-6 border border-[#999] bg-white px-1 text-[11px]"><option>GSTR-1</option></select>
           </div>
-          <button type="button" onClick={load} disabled={loading} className="h-6 px-3 border border-[#666] bg-[#d4d0c8] font-bold text-[11px] hover:bg-[#e8e8e8] active:bg-[#c0c0c0]">
+          <button data-g1-stop type="button" onClick={load} disabled={loading} className="h-6 px-3 border border-[#666] bg-[#d4d0c8] font-bold text-[11px] hover:bg-[#e8e8e8] active:bg-[#c0c0c0] focus:outline focus:outline-2 focus:outline-[#000080] focus:bg-[#fffde6]">
             {loading ? 'Loading…' : 'LoadData'}
           </button>
         </div>
 
         {/* Tab bar */}
-        <div className="flex items-end px-2 pt-1 border-b border-[#777] bg-[#d4d0c8]">
+        <div className="shrink-0 flex items-end px-2 pt-1 border-b border-[#777] bg-[#d4d0c8]">
           {TABS.map((t) => (
             <button key={t} type="button" onClick={() => setTab(t)} className={tab === t ? activeHdr : inactiveHdr}>
               {t}
@@ -213,12 +297,12 @@ const Gstr1JsmReport = ({ isOpen, onClose }) => {
               {loading ? 'Loading data…' : 'Press LoadData to fetch GSTR-1 data'}
             </div>
           ) : (
-            <Grid cols={cols} rows={rows} />
+            <Grid cols={cols} rows={rows} tab={tab} onOpenInvoice={onOpenInvoice} />
           )}
         </div>
 
         {/* Bottom bar */}
-        <div className="flex items-center gap-2 px-2 py-1 bg-[#d4d0c8] border-t border-[#888]">
+        <div className="shrink-0 flex items-center gap-2 px-2 py-1 bg-[#d4d0c8] border-t border-[#888]">
           <button type="button" className="h-6 px-3 border border-[#666] bg-[#d4d0c8] text-[11px] hover:bg-[#e8e8e8]" onClick={() => toast.info('Email not configured')}>Email Send</button>
           <div className="flex items-center gap-1 mx-2">
             <label className="flex items-center gap-0.5"><input type="radio" name="xl_type" defaultChecked /> Regular</label>

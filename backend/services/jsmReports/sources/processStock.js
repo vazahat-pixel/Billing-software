@@ -24,6 +24,8 @@ function receiptLines(j) {
   const lines = (j.receipts || []).map((r) => ({
     date: r.date ? new Date(r.date) : null, billNo: r.billNo || '', serialNo: r.serialNo || '',
     grey: Number(r.greyQty || 0), finish: Number(r.finishQty || 0), pcs: Number(r.pcs || 0), kgs: Number(r.kgs || 0), short: Number(r.shortQty || 0),
+    // a JSM-imported line's own REC_QTY and PLAIN_QTY (JSM_VW_JOBWORK_STOCK prints them)
+    ...(r.recQty != null ? { jsmRec: Number(r.recQty || 0), jsmPlain: Number(r.plainQty || 0) } : {}),
   }));
   // what was received but is not in the lines (receipts saved on this screen after the import, or no lines at all)
   const greyTotal = Number(j.receivedGreyQty ?? j.receivedQty ?? 0);
@@ -86,6 +88,8 @@ async function loadProcessStockRows(companyId, { kind = 'Mill', recTo = '' } = {
       BROKER: brokers.get(String(j.workerId?.brokerId || '')) || '', TRANSPORT: j.transport || '', REGISTER: register, BOOK: register,
       ISS_PCS: issPcs, ISS_QTY: issQty, ISS_KGS: issKgs, PU_RATE: puRate, PU_AMOUNT: round(issQty * puRate),
       REMARK_1: remark1, REMARK_2: remark2, LAST_YEAR: j.lastYear || '',
+      // Job work stock report also shows the job rate and the party's range.
+      JOB_RATE: Number(j.jobRate || 0), RANGE: String(j.range || j.workerId?.range || ''),
       TOT_REC_PCS: recPcs, TOT_GRY_REC_QTY: recGrey, TOT_BAL_PCS: balPcs, TOT_BAL_QTY: balQty, TOT_BAL_AMT: round(balQty * puRate),
       TOT_REC_KGS: recKgs, TOT_SHORT_KGS: 0, TOT_BAL_KGS: round(issKgs - recKgs, 3), TOT_KGS_AMT: round((issKgs - recKgs) * puRate),
       PENDING: balQty > 0.005 || balPcs > 0 ? 'PENDING' : 'CLEAR', UNIT_NAME: 'QTY',
@@ -99,7 +103,7 @@ async function loadProcessStockRows(companyId, { kind = 'Mill', recTo = '' } = {
       const shTg = l.grey ? round(((l.grey - l.finish) / l.grey) * 100) : 0;
       rows.push({
         ...challan, SRAL_NO: Number(l.serialNo) || 0, NCBILL_NO: l.billNo, REC_BILLNO: l.billNo, BILL_DATE: l.date, REC_BILLDATE: l.date,
-        R_SH_TG: shTg, R_SHORT_QTY: round(l.short), R_short_qty: round(l.short), R_REC_PCS: l.pcs, R_GRY_REC_QTY: round(l.grey), R_FNS_REC_QTY: round(l.finish),
+        R_SH_TG: shTg, R_SHORT_QTY: round(l.short), R_short_qty: round(l.short), R_REC_PCS: l.pcs, R_GRY_REC_QTY: round(l.grey), R_FNS_REC_QTY: round(l.finish), ...(l.jsmRec != null ? { R_JSM_REC_QTY: round(l.jsmRec), R_PLAIN_QTY: round(l.jsmPlain) } : {}),
         R_REC_KGS: l.kgs, DUE_DAYS: at(l.date), OS_DAYS: at(l.date),
       });
     }

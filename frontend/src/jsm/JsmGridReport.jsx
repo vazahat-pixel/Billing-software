@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { buildGridLines, layoutColumns } from './jcGrid';
 import { accel } from './winforms';
@@ -21,7 +21,7 @@ function Btn({ b, onClick }) {
   );
 }
 
-export default function JsmGridReport({ result, layouts, fallbackColumns, companyName, onClose }) {
+export default function JsmGridReport({ result, layouts, fallbackColumns, companyName, onClose, onOpenRow, onExcel }) {
   const { rows = [], grid = {} } = result || {};
   const allColumns = useMemo(
     () => layoutColumns(layouts, grid.layout, grid.variant, {
@@ -33,9 +33,17 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
   const [setOpen, setSetOpen] = useState(false);
   const [selected, setSelected] = useState(-1);
   const columns = allColumns.filter((c) => !hidden.has(c.field));
-  const lines = useMemo(() => buildGridLines(rows, columns, grid), [rows, columns, grid]);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef(null);
+  const shownRows = useMemo(() => {
+    const q = query.trim().toUpperCase();
+    if (!q) return rows;
+    return rows.filter((r) => Object.values(r || {}).some((v) => v != null && typeof v !== 'object' && String(v).toUpperCase().includes(q)));
+  }, [rows, query]);
+  const lines = useMemo(() => buildGridLines(shownRows, columns, grid), [shownRows, columns, grid]);
 
   const exportExcel = () => {
+    if (typeof onExcel === 'function' && onExcel(result) !== false) return;
     const aoa = [columns.map((c) => c.caption), ...lines.map((l) => l.cells)];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     const wb = XLSX.utils.book_new();
@@ -43,10 +51,46 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
     XLSX.writeFile(wb, `${(grid.title || 'Report').replace(/[^\w ]+/g, '')}.xlsx`);
   };
 
+  // The grid holds the keyboard as soon as the report opens: Up/Down (PgUp/PgDn, Home/End) walk the rows,
+  // Left/Right slide the columns, Enter opens the row's voucher, Tab reaches the buttons (Left/Right there).
+  const winRef = useRef(null);
+  const gridRef = useRef(null);
+  useEffect(() => {
+    const t = setTimeout(() => winRef.current?.focus(), 50);
+    return () => clearTimeout(t);
+  }, []);
   const onKey = (e) => {
+    if (e.target === searchRef.current) {
+      if (e.key === 'Escape') { e.preventDefault(); if (query) setQuery(''); else winRef.current?.focus(); return; }
+      if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); setSelected(0); winRef.current?.focus(); }
+      return;
+    }
     if (e.key === 'Escape') { e.preventDefault(); onClose?.(); return; }
-    if (e.key === 'ArrowDown') { setSelected((s) => Math.min(lines.length - 1, s + 1)); e.preventDefault(); }
-    if (e.key === 'ArrowUp') { setSelected((s) => Math.max(0, s - 1)); e.preventDefault(); }
+    const onGrid = e.target === winRef.current;
+    // Typing a letter or digit on the grid starts a search (Ctrl+F also opens it).
+    if (onGrid && ((e.key.length === 1 && !e.altKey && !e.ctrlKey && e.key !== ' ') || (e.ctrlKey && e.key.toLowerCase() === 'f'))) {
+      e.preventDefault();
+      if (e.key.length === 1 && !e.ctrlKey) setQuery((q) => q + e.key);
+      setTimeout(() => searchRef.current?.focus(), 0);
+      return;
+    }
+    if (onGrid && !e.altKey && !e.ctrlKey) {
+      const last = lines.length - 1;
+      const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 20, PageUp: -20 }[e.key];
+      if (step) { e.preventDefault(); setSelected((s) => Math.max(0, Math.min(last, (s < 0 ? -1 : s) + step))); return; }
+      if (e.key === 'Home') { e.preventDefault(); setSelected(0); return; }
+      if (e.key === 'End') { e.preventDefault(); setSelected(last); return; }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        gridRef.current?.scrollBy({ left: e.key === 'ArrowRight' ? 120 : -120 });
+        return;
+      }
+      if (e.key === 'Enter' && selected > -1) {
+        const l = lines[selected];
+        if (onOpenRow && l?.type === 'detail' && l.row?.ENT_NO) { e.preventDefault(); onOpenRow(l.row); }
+        return;
+      }
+    }
     if (e.altKey) {
       const k = e.key.toLowerCase();
       if (k === 'e') onClose?.();
@@ -57,13 +101,30 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
   };
 
   return (
-    <div className="jsmg-window" tabIndex={0} onKeyDown={onKey}>
+    <div className="jsmg-window" tabIndex={0} onKeyDown={onKey} ref={winRef}>
       <div className="jsmg-print-head">
         <div className="jsmg-print-company">{companyName}</div>
         <div>{grid.title}</div>
         <div>{grid.period}</div>
       </div>
-      <div className="jsmg-grid">
+      {grid.notice && (
+        <div style={{ padding: '4px 10px', fontSize: 12, background: '#fff8e1', borderBottom: '1px solid #f0d78c', color: '#7a5800' }}>
+          {grid.notice}
+        </div>
+      )}
+      <style>{'@media print{.jsmg-search{display:none!important}}'}</style>
+      <div className="jsmg-search" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 8px', background: query ? '#fff7d6' : '#eef2f7', borderBottom: '1px solid #cbd5e1', fontSize: 12 }}>
+        <span>🔍</span>
+        <input
+          ref={searchRef}
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setSelected(-1); }}
+          placeholder="Search name, bill no, amount… (just start typing)"
+          style={{ flex: 1, maxWidth: 360, height: 22, padding: '0 6px', border: '1px solid #94a3b8', borderRadius: 3, fontSize: 12 }}
+        />
+        {query ? <span>{shownRows.length} of {rows.length} rows — Esc clears</span> : null}
+      </div>
+      <div className="jsmg-grid" ref={gridRef}>
         <table>
           <colgroup>
             <col style={{ width: 22 }} />
@@ -79,9 +140,13 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
             {lines.map((l, i) => (
               <tr
                 key={i}
-                className={`${l.type}${i === selected ? ' is-selected' : ''}`}
+                className={`${l.type}${i === selected ? ' is-selected' : ''}${onOpenRow && l.type === 'detail' && l.row?.ENT_NO ? ' jsmg-row--clickable' : ''}`}
                 style={l.style}
-                onClick={() => setSelected(i)}
+                ref={i === selected ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+                onClick={() => {
+                  setSelected(i);
+                  if (onOpenRow && l.type === 'detail' && l.row?.ENT_NO) onOpenRow(l.row);
+                }}
               >
                 <td className="jsmg-rowhead">{i === selected ? '▶' : ''}</td>
                 {l.cells.map((v, k) => (

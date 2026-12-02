@@ -19,6 +19,31 @@ const MAX_RETRIES = 5;
 const INITIAL_RETRY_DELAY_MS = 2000;
 
 /**
+ * One-time index change (1.0.23): a GSTIN stays unique per company, except where a JSM import brings two
+ * accounts on one GSTIN (JSM allows it) — those carry gstinSeq. The new index `uniq_company_gstin_seq`
+ * (companyId, gstin, gstinSeq) replaces `uniq_company_gstin`; a party made here has no gstinSeq, so the
+ * old rule still holds for it. Safe to run on every start: does nothing once the old index is gone.
+ */
+async function relaxPartyGstinIndex() {
+  try {
+    const parties = mongoose.connection.db.collection('parties');
+    const names = (await parties.indexes().catch(() => [])).map((i) => i.name);
+    if (!names.includes('uniq_company_gstin_seq')) {
+      await parties.createIndex(
+        { companyId: 1, gstin: 1, gstinSeq: 1 },
+        { unique: true, name: 'uniq_company_gstin_seq', partialFilterExpression: { gstin: { $type: 'string', $gt: '' } } }
+      );
+    }
+    if (names.includes('uniq_company_gstin')) {
+      await parties.dropIndex('uniq_company_gstin');
+      logger.info('parties: index uniq_company_gstin replaced by uniq_company_gstin_seq');
+    }
+  } catch (err) {
+    logger.warn('parties GSTIN index update skipped', { error: err.message });
+  }
+}
+
+/**
  * Connects to MongoDB with retry logic and configures connection handlers.
  */
 async function connectDB() {
@@ -69,6 +94,7 @@ async function attemptConnection(uri) {
     await mongoose.connect(uri, MONGO_OPTIONS);
     isConnecting = false;
     retryCount = 0;
+    await relaxPartyGstinIndex();
     try {
       const { warnIfSharedLiveDatabase } = require('../utils/mongoSafety');
       const warn = warnIfSharedLiveDatabase();

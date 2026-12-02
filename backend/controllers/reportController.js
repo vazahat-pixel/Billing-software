@@ -45,6 +45,7 @@ exports.getOutstanding = async (req, res) => {
       onlyRgPending: req.query.onlyRgPending === 'true',
       onlyDirectBillClose: req.query.onlyDirectBillClose === 'true',
       withLedgerBalance: req.query.withLedgerBalance === 'true',
+      withUnadjust: req.query.withUnadjust === 'true',
     });
     res.status(200).json({ success: true, data: outstanding });
   } catch (error) {

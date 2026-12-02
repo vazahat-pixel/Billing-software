@@ -71,6 +71,12 @@ const AccountingEntrySchema = new mongoose.Schema({
     },
     /** Account on the other side of this line as JSM recorded it (imported entries); the ledger shows its name. */
     contraName: { type: String, default: undefined },
+    /** JSM ACC_PAY='A' (still open): posted on account, not against a bill — shown as "Unadj" in Outstanding. */
+    onAccount: { type: Boolean, default: undefined },
+    /** JSM import: the column JSM printed this row in with a minus (e.g. Round Off Dr -0.85 posted as Cr 0.85). */
+    jsmColumn: { type: String, default: undefined },
+    /** JSM's own number of the voucher this row belongs to (for the Outstanding "Unadj" line). */
+    docNo: { type: String, default: undefined },
   }],
   narration: String,
   totalDebit: {

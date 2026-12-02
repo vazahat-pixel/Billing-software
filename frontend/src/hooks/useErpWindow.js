@@ -1,7 +1,15 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import useWindowDockStore, { yieldOtherWindows } from '../store/useWindowDockStore';
 
-const TOP_CHROME = 76;
+// Header (company row + menu bar). The quick toolbar now sits in a left sidebar of width --erp-rail-w.
+const TOP_CHROME = 66;
+const railWidth = () => {
+  if (typeof window === 'undefined') return 0;
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--erp-rail-w'));
+  return Number.isFinite(v) ? v : 0;
+};
+const MIN_W = 320;
+const MIN_H = 240;
 let windowZ = 1200;
 
 /** Next stacking level. Stays under the app header (z-4000) and the keyboard bar. */
@@ -23,20 +31,27 @@ export function minimizeErpWindow(windowId) {
   window.dispatchEvent(new CustomEvent('erp-window-minimize', { detail: { id: windowId } }));
 }
 
-const floatingSize = () => {
-  if (typeof window === 'undefined') return { w: 1100, h: 640 };
-  const maxW = Math.max(320, window.innerWidth - 24);
+const floatingSize = (initialSize) => {
+  if (typeof window === 'undefined') return { w: initialSize?.w || 1100, h: initialSize?.h || 640 };
+  const work = window.innerWidth - railWidth();
+  const maxW = Math.max(320, work - 24);
   const maxH = Math.max(280, window.innerHeight - TOP_CHROME - 28);
+  if (initialSize?.w && initialSize?.h) {
+    return { w: Math.min(maxW, initialSize.w), h: Math.min(maxH, initialSize.h) };
+  }
+  // Bill windows grow with the screen (the Sales/Purchase grids need ~1500px) instead of sitting at a
+  // fixed 1180x660 in the middle of a big monitor; small screens keep the old size.
   return {
-    w: Math.min(maxW, 1180),
-    h: Math.min(maxH, 660),
+    w: Math.min(maxW, Math.max(1180, Math.round(work * 0.92))),
+    h: Math.min(maxH, Math.max(660, Math.min(820, maxH))),
   };
 };
 
 const floatingPos = (box) => {
   if (typeof window === 'undefined') return { x: 24, y: TOP_CHROME };
+  const rail = railWidth();
   return {
-    x: Math.max(8, Math.round((window.innerWidth - box.w) / 2)),
+    x: Math.max(rail + 8, Math.round(rail + (window.innerWidth - rail - box.w) / 2)),
     y: TOP_CHROME,
   };
 };
@@ -47,11 +62,17 @@ const floatingPos = (box) => {
  * @param {{ id?: string, title?: string, onClose?: () => void }} options
  */
 export default function useErpWindow(isOpen, options = {}) {
-  const { id = 'window', title = 'Window', onClose, defaultMode = 'normal' } = options;
+  const { id = 'window', title = 'Window', onClose, defaultMode = 'normal', initialSize } = options;
   const [mode, setMode] = useState(defaultMode);
   const [z, setZ] = useState(1200);
-  const [box, setBox] = useState(floatingSize);
-  const [pos, setPos] = useState(() => floatingPos(floatingSize(), id));
+  const [box, setBox] = useState(() => floatingSize(initialSize));
+  const [pos, setPos] = useState(() => floatingPos(floatingSize(initialSize)));
+  // The real initialSize often arrives a tick after the window mounts (the form blueprint loads
+  // async), so keep the latest in a ref and re-fit to it below. userSizedRef stops that re-fit
+  // once the operator has dragged the window to their own size.
+  const initialSizeRef = useRef(initialSize);
+  initialSizeRef.current = initialSize;
+  const userSizedRef = useRef(false);
   const resizing = useRef(null);
   const dragging = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -77,7 +98,18 @@ export default function useErpWindow(isOpen, options = {}) {
 
   useEffect(() => {
     const onFocus = (e) => {
-      if (e.detail?.id === id) raise();
+      if (e.detail?.id === id) {
+        setMode((m) => (m === 'minimized' ? (defaultMode === 'maximized' ? 'maximized' : 'normal') : m));
+        raise();
+        setTimeout(() => {
+          const el = document.querySelector(`[data-erp-window-id="${id}"]`) || document.getElementById(`window-${id}`);
+          if (el) {
+            const focusable = el.querySelector('input:not([disabled]), button:not([disabled]), [tabindex="0"], table');
+            if (focusable) focusable.focus();
+            else el.focus?.();
+          }
+        }, 50);
+      }
     };
     const onMin = (e) => {
       if (e.detail?.id === id && isOpen) setMode('minimized');
@@ -93,14 +125,26 @@ export default function useErpWindow(isOpen, options = {}) {
   useEffect(() => {
     if (!isOpen) {
       setMode(defaultMode);
+      // A fresh open should size itself to the form again, not keep a past drag.
+      userSizedRef.current = false;
       useWindowDockStore.getState().unregister(id);
     }
   }, [isOpen, id, defaultMode]);
 
+  // The form's own width/height arrive after mount; snap the floating window to them once they do
+  // (and whenever they change), unless the operator has already resized it by hand.
+  const sizeKey = initialSize?.w && initialSize?.h ? `${initialSize.w}x${initialSize.h}` : '';
+  useEffect(() => {
+    if (!isOpen || mode !== 'normal' || userSizedRef.current || !sizeKey) return;
+    const next = floatingSize(initialSizeRef.current);
+    setBox(next);
+    setPos(floatingPos(next));
+  }, [isOpen, mode, sizeKey]);
+
   useEffect(() => {
     if (!isOpen || mode !== 'normal') return undefined;
     const fit = () => {
-      const next = floatingSize();
+      const next = floatingSize(userSizedRef.current ? undefined : initialSizeRef.current);
       setBox(next);
       setPos(floatingPos(next));
     };
@@ -129,15 +173,42 @@ export default function useErpWindow(isOpen, options = {}) {
   }, [isOpen, mode, id, title, raise, defaultMode]);
 
   // When another window opens maximized, yield this one to the dock
+  const yieldedByRef = useRef(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   useEffect(() => {
     const onYield = (e) => {
       if (!isOpen) return;
       if (e.detail?.except === id) return;
+      if (modeRef.current === 'maximized') yieldedByRef.current = e.detail?.except || null;
       setMode((m) => (m === 'maximized' ? 'minimized' : m));
     };
+    const onClosed = (e) => {
+      if (!isOpen || !yieldedByRef.current || e.detail?.id !== yieldedByRef.current) return;
+      yieldedByRef.current = null;
+      if (modeRef.current !== 'minimized') return;
+      raise();
+      setMode('maximized');
+    };
     window.addEventListener('erp-window-yield', onYield);
-    return () => window.removeEventListener('erp-window-yield', onYield);
-  }, [id, isOpen]);
+    window.addEventListener('erp-window-closed', onClosed);
+    return () => {
+      window.removeEventListener('erp-window-yield', onYield);
+      window.removeEventListener('erp-window-closed', onClosed);
+    };
+  }, [id, isOpen, raise]);
+
+  // Tell the windows this one pushed aside that it has closed.
+  const wasOpenRef = useRef(isOpen);
+  useEffect(() => {
+    if (wasOpenRef.current && !isOpen) {
+      window.dispatchEvent(new CustomEvent('erp-window-closed', { detail: { id } }));
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, id]);
+  useEffect(() => () => {
+    if (wasOpenRef.current) window.dispatchEvent(new CustomEvent('erp-window-closed', { detail: { id } }));
+  }, [id]);
 
   // Opening maximized claims focus â€” ask others to minimize
   useEffect(() => {
@@ -147,7 +218,7 @@ export default function useErpWindow(isOpen, options = {}) {
   }, [isOpen, mode, id]);
 
   const goFloating = useCallback(() => {
-    const next = floatingSize();
+    const next = floatingSize(userSizedRef.current ? undefined : initialSizeRef.current);
     setBox(next);
     setPos(floatingPos(next, id));
     setMode('normal');
@@ -163,7 +234,7 @@ export default function useErpWindow(isOpen, options = {}) {
   const toggleMax = useCallback(() => {
     setMode((m) => {
       if (m === 'maximized') {
-        const next = floatingSize();
+        const next = floatingSize(userSizedRef.current ? undefined : initialSizeRef.current);
         setBox(next);
         setPos(floatingPos(next, id));
         return 'normal';
@@ -182,6 +253,8 @@ export default function useErpWindow(isOpen, options = {}) {
       const startY = e.clientY;
       const startW = box.w;
       const startH = box.h;
+      // From here the window keeps the operator's size, not the form's.
+      userSizedRef.current = true;
       resizing.current = { startX, startY, startW, startH };
 
       const onMove = (ev) => {

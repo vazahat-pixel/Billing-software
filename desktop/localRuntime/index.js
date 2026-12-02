@@ -51,7 +51,9 @@ async function bootLocalStack(ctx) {
   const cfgPath = path.join(userData, 'config.json');
   const desktopCfg = ctx.desktopRoot ? readJson(path.join(ctx.desktopRoot, 'config.json')) : null;
   const exampleCfg = ctx.desktopRoot ? readJson(path.join(ctx.desktopRoot, 'config.example.json')) : null;
-  const cfg = { ...(exampleCfg || {}), ...(desktopCfg || {}), ...(readJson(cfgPath) || {}) };
+  // In the installed app config.json is beside app.asar (resources), not inside it.
+  const shippedCfg = ctx.resourcesPath ? readJson(path.join(ctx.resourcesPath, 'config.json')) : null;
+  const cfg = { ...(exampleCfg || {}), ...(desktopCfg || {}), ...(shippedCfg || {}), ...(readJson(cfgPath) || {}) };
 
   const centralApiBaseUrl = cfg.centralApiBaseUrl
     ? String(cfg.centralApiBaseUrl).replace(/\/$/, '')
@@ -59,8 +61,10 @@ async function bootLocalStack(ctx) {
 
   let mode = String(cfg.mode || process.env.ERP_DESKTOP_MODE || 'remote').toLowerCase();
 
-  // If user config had localhost/5050 written from an old run, heal it to remote cloud
-  if (cfg.apiBaseUrl && (cfg.apiBaseUrl.includes('127.0.0.1') || cfg.apiBaseUrl.includes('localhost'))) {
+  // If user config had localhost/5050 written from an old standalone run, heal it to remote cloud.
+  // Not in hybrid (offline) mode: hybrid itself writes its local 127.0.0.1 API address here on every
+  // start, so healing it threw every offline desktop back to cloud-only from its second start on.
+  if (mode !== 'hybrid' && cfg.apiBaseUrl && (cfg.apiBaseUrl.includes('127.0.0.1') || cfg.apiBaseUrl.includes('localhost'))) {
     console.log('[localRuntime] Healing legacy local 5050 config to live cloud API');
     mode = 'remote';
   }
@@ -111,8 +115,12 @@ async function bootLocalStack(ctx) {
       resourcesPath: ctx.resourcesPath,
       desktopRoot: ctx.desktopRoot,
       replicaSet: 'rs0',
+      requireReplicaSet: isHybrid,
     });
   } catch (mongoErr) {
+    // Without a replica set nothing records what changed, so entries made in such a session would never
+    // reach the cloud. Offline (hybrid) mode therefore fails to start instead, and says so.
+    if (isHybrid) throw mongoErr;
     console.warn('[localRuntime] Local replicaSet start failed, retrying in robust standalone mode:', mongoErr.message);
     try {
       mongo = await startMongo({

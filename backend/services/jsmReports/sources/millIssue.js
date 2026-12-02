@@ -11,7 +11,7 @@ const Company = require('../../../models/Company');
 require('../../../models/Party');
 require('../../../models/InventoryLot');
 require('../../../models/Item');
-const { MONTHS, round } = require('../jcEngine');
+const { MONTHS, round, ofKind } = require('../jcEngine');
 
 function splitRemark(remark) {
   const lines = String(remark || '').split(/\r?\n/);
@@ -22,7 +22,7 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
   const [jobs, book, company] = await Promise.all([
     Job.find({ companyId, status: { $ne: 'Cancelled' } })
       .populate('workerId', 'name')
-      .populate({ path: 'lotId', select: 'lotId itemId rate', populate: { path: 'itemId', select: 'name' } })
+      .populate({ path: 'lotId', select: 'lotId itemId rate purchaseId', populate: { path: 'itemId', select: 'name' } })
       .lean(),
     Book.findOne({ companyId, module: bookModule }).sort({ createdAt: 1 }).lean(),
     Company.findById(companyId).select('name coCode').lean(),
@@ -30,7 +30,10 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
   const bookName = book?.name || (bookModule === 'jobIssue' ? 'JOB ISSUE' : 'MILL ISSUE');
   const coShort = company?.coCode || '';
 
-  return jobs.map((j) => {
+  // Job Issue and Mill Issue are separate registers in JSM — each report shows only its own side.
+  const mine = ofKind(jobs, bookModule === 'jobIssue' ? 'Job' : 'Mill');
+
+  return mine.map((j) => {
     const date = j.issueDate ? new Date(j.issueDate) : null;
     const [remark1, remark2] = splitRemark(j.remark);
     const issQty = Number(j.issueQty || 0);
@@ -56,21 +59,26 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
       MONTH_NO: date ? date.getUTCMonth() + 1 : null,
       YEAR_NO: date ? date.getUTCFullYear() : null,
       RE_FINISH: 'F',
+      // JSM's PU_BILLNO: the purchase bill the issued goods came in on, blank when none. The lot
+      // names the purchase here, so the challan's bill is its lot's.
+      PU_BILLNO: j.lotId?.purchaseId ? String(j.lotId.purchaseId) : '',
       CHLN_NO: numericCh,
       CCHLN_NO: '',
       NCCHLN_NO: chNo,
       CHLN_DATE: date,
       ISS_PCS: Number(j.issuePcs || 0),
       ISS_QTY: issQty,
-      ISS_KGS: 0,
+      ISS_KGS: round(Number(j.issueKgs || 0)),
       PU_RATE: puRate,
-      PU_AMOUNT: round(issQty * puRate),
+      // a JSM-imported challan prints its own stored figures (JSM_VW_PROCESS_ISSUE / JOBWORK_ISSUE read A.*)
+      PU_AMOUNT: j.jsmChallan ? round(Number(j.jsmChallan.puAmount || 0)) : round(issQty * puRate),
       LOT_NO: j.lotId?.lotId || '',
       REMARK_1: remark1,
       REMARK_2: remark2,
       PU_BILLNO: j.purchaseBillNo || '',
-      REC_QTY: Number(j.receivedQty || 0),
-      REC_PCS: Number(j.receivedPcs || 0),
+      REC_QTY: j.jsmChallan ? Number(j.jsmChallan.recQty || 0) : Number(j.receivedQty || 0),
+      REC_PCS: j.jsmChallan ? Number(j.jsmChallan.recPcs || 0) : Number(j.receivedPcs || 0),
+      ...(j.jsmChallan ? { BAL_QTY: Number(j.jsmChallan.balQty || 0), BAL_PCS: Number(j.jsmChallan.balPcs || 0), REC_KGS: Number(j.jsmChallan.recKgs || 0), BAL_KGS: Number(j.jsmChallan.balKgs || 0) } : {}),
     };
   });
 }

@@ -53,7 +53,19 @@ const ReturnInvoiceSchema = new mongoose.Schema({
   freight: { type: Number, default: 0 },
   weight: { type: Number, default: 0 },
   remarks: { type: String, default: '' },
+  /** JSM import: the book's ABWML_TYPE (N = left out of stock reports). */
+  bookAbwml: { type: String },
+  bookRowFinish: { type: String },
+  /** JSM T_SL_RETU.SRAL_NOSR (stock counts the return only when it is 0). */
+  jsmSralNoSr: { type: Number },
   items: [{
+    // JSM stock (set by the JSM import): SGC F = finish line, else grey; IT_QTY as typed; kgs
+    sgc: { type: String },
+    itQty: { type: Number },
+    itTaxable: { type: Number },
+    itNet: { type: Number },
+    gstrTaxable: { type: Number },
+    kgs: { type: Number },
     itemId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Item',

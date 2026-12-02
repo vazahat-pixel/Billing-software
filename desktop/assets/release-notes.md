@@ -1,5 +1,63 @@
-- Screens now follow JSM: menu order (Master, Transaction, Inventory, Reports, Others Reports, Utilities, Setup System, Company), the black quick toolbar (1 Sales, 2 Pur, 3 Rec, 4 Pay, Ledger, Z Trail, 5 M.Iss, 6 M.Rec, 7 J.Iss, 8 J.Rec, 9 Debt O/s), the home desktop with the 3B / GSTR-1 / 2B shortcuts, and the status line at the bottom.
-- Keys 1-9 and Z open the toolbar screens from the home screen; Alt alone moves to the menu bar.
-- GSTR-3B Monthly Return as JSM prints it: From / To dates, Screen / Print / Excel, sales, returns, notes and purchases by book.
-- GSTIN Sales / Purchase / Process / JobWork / Journal / Expense reports as JSM: register, GSTIN-wise totals and grand total.
-- Setup System > Setting and Others Reports menus arranged as in JSM.
+- v1.0.22:
+  - Keyboard first in every report form: the cursor starts in the first box; Enter on a dropdown (e.g. Month "None") opens its list, picking an item and Enter moves on; after the last box Enter lands on Screen / Ok / LoadData and runs the report. Checked on all 222 report forms.
+  - GSTR-3B Monthly Return now prints exactly as JSM: sales book-wise, unregistered state-wise, sales return / credit note / debit note (registered and unregistered), other income, RCM, purchase book-wise (MILL, PURCHASE ACCOUNT, WORK), purchase debit / credit note, net and balance. The report opens in its own window; the form is the small JSM window.
+  - 2B Matching: the report shows JSM's columns (Gst.No, Status, R.ConDt, Jsm/2A bill no, dates, amounts, PuType), "Party - NAME" groups with Party-TOTAL and GRAND TOTAL, only purchase-side debit / credit notes; "With PreviousData" / "With PreviousYear" work. The desk 2B MATCHING and R-1 ERRORCHEK icons open the JSM report windows.
+  - Balance Sheet: Alphabet and Schedule Wise orders, Single side (Account Name | Liabilities | Assets with Diff Amt), Only Summary, With Station, Provisional and With Net Profit Show all work.
+  - Search everywhere: 9 Debt O/s party list has a search box (or just type on the list); Balance Sheet / P&L result windows can be searched by typing.
+  - Account Master: a new broker typed there opens the broker form with the cursor in its boxes (not on New); Enter walks it, saving brings you back to the account with the broker selected. New brokers are saved as Broker (were saved as Supplier and did not show in broker lists).
+  - JSM import keeps each bill's JSM type (registered / unregistered) for GSTR-3B.
+  - Mill Issue lists only Mill / Process challans (not Job Work).
+  - Bank / Cash Receipt and Payment: the Amount must be entered before saving (it is no longer taken from the adjusted bills).
+- v1.0.21:
+  - Source Document Drilldown: clicking or pressing Enter on any transaction row in Zoom Ledger or Reports directly opens the exact source bill/voucher (Sale Invoice, Purchase Bill, Receipt/Payment, Mill Receive, Job Receive).
+  - Search by Bill/Invoice No in Sales & Purchases: resolving documents from ledgers or reports seamlessly finds bills by invoice number, bill number, or supplier invoice number even across historical/imported records.
+  - Return on Esc: closing any opened bill or voucher (Esc or Exit) instantly restores view and keyboard focus to the parent Zoom Ledger. Closing the Ledger restores view and keyboard focus to the underlying Balance Sheet or Report Control grid.
+- v1.0.20:
+  - Account Master: typing a new broker name or clicking + in the Broker field now opens the full Broker Account Master (A/c Head: CREDITORS FOR BROKERAGE, Code: 132) with all standard fields; saving it immediately selects the new broker on the account.
+  - Balance Sheet: all liability and asset account entries are now clickable (and navigable with arrow keys + Enter) to directly open the Zoom Ledger for that account, and exiting the ledger returns directly to the Balance Sheet.
+  - Party Bank dropdown in Bank Receipt and Payment now loads all imported banks (from JSM Drawee Banks MST_DRAW_BANK), party-specific banks, and voucher history. Selecting a party auto-selects their saved bank, and typing a new bank name and clicking Add immediately saves it to Party Bank Master and the party.
+  - Cash / Bank receipt and payment: saving from a bank book no longer fails with "BOOKID: CAST TO OBJECTID". Clear Dt and Type boxes removed, the bank is shown as fixed text, the party's ledger balance shows next to Cl.Bal as soon as the party is picked, and outstanding bills list oldest first.
+  - Sales / Purchase / Receipt / Payment / Mill / Job ask for the book every time they are opened (a bill opened from a ledger or report still opens directly).
+  - LR Registry: columns Date, Party, Transport, Station, LR Date, LR No, Save, View, Print (Bale No, Weight, Freight, Haste, Remarks removed); a saved row shows Saved.
+  - Search in every report: just start typing on a report (or Ctrl+F) to keep only the matching rows; Party / Broker / Station / Book lists search by any part of the name.
+  - Report windows have a Month box in the title bar: pick a month and the From / To dates are set to it. Debtors Outstanding can be grouped by Month.
+  - GSTR-1: Enter from the dates goes straight to LoadData.
+  - Account Master opens on the last account with the cursor on New; a new City or Transport typed there opens the real City / Transport master (name filled in), and Save brings you back.
+  - Closing a bill opened from the ledger brings the ledger back.
+- v1.0.19:
+  - Dashboard: the Sales FY card shows the taxable value (before GST), the same basis as JSM's T.Sales and the sale form.
+- v1.0.18:
+  - Sale bill: T.Sales now shows the same figure as JSM - the taxable value (before GST) of this book's bills in the financial year, i.e. the balance of the book's sales account.
+- v1.0.17:
+  - Sale bill: the Description typed on a line now prints under the item on the bill.
+  - Pcs popup: a new row starts with 1 piece (blank rows are not counted).
+  - Dashboard figures update by themselves as soon as a bill, voucher or challan is saved.
+  - Offline desktop: this PC works for one company; signing in with another company is stopped with a clear message (use the website for other companies). Entries left behind by such a sign-in no longer keep the sync waiting.
+  - Offline desktop: the status shows Online when the internet is on (it showed Offline), and the sync message lists any entry the cloud refused.
+  - Offline desktop: a new account can be created from the desktop sign-up page (it is made on the cloud and then downloaded to this PC).
+  - The File / Edit / View / Help bar is hidden (Alt shows it) and the app always opens at 100% size.
+- v1.0.16: Offline mode on by default.
+  - The desktop now keeps the company on this PC and works fully without internet (sale, purchase, mill, job, vouchers, reports); entries upload by themselves when the internet is back. The first start needs internet once to download the company. A PC that was cloud-only switches after its pending entries are uploaded (it asks to restart).
+  - When the internet returns, a message shows that data is syncing and when it is safe to shut down the PC.
+  - Use offline mode on one PC only, and keep Setup System > Setting > Desktop-only Entries ON, so that bill numbers never clash with the web.
+  - Account Master: type a City, Broker or Transport that is not in the list and press Enter to save it in its master.
+  - Fixed: offline mode could not start; if it ever cannot, the app now says so and tries again next time.
+  - Fixed: offline mode turned itself back to cloud-only from the second start.
+  - Fixed: a bill made offline always got Bill No. 1 (clashed with the cloud and could not upload); it now continues the series.
+  - Account Master: new City / Transport go into their masters on Save; "+ Add" beside Broker adds a broker in place.
+  - Sales: T.Sales shows this financial year's sales (no cancelled or old-year bills).
+  - Item grid: Left arrow on the Unit box goes back to the previous cell. Pcs popup: Pcs -> Qty -> next line's Pcs.
+- v1.0.15: 100% Mouse-Free ERP Keyboard Navigation & JSM Report Account Lists:
+  - Transaction Modals (Sales, Purchase, Return, Notes, Job Work, Cash/Bank): Cursor auto-lands on "New" button on open; Enter starts new entry and moves cursor to first field; ArrowLeft/ArrowRight cycles action bar buttons (New, Edit, Delete, Print, Exit) with circular wrap-around.
+  - Seamless Enter-key traversal across header fields, item table rows, and footer; Shift+Enter and Up Arrow navigate backwards.
+  - ERPCombobox automatically advances focus to next column on selection.
+  - JSM Reports: Fixed Balance Sheet, Trial Balance, and Group Balance empty/grey account list; replaced heavy calculation with instant indexed LedgerMaster lookup (~200ms); Enter chain, Spacebar checkbox toggle, and letter-jump in tick-lists.
+  - Fixed broker auto-fill & transport/station wiring for imported bills.
+- v1.0.14: Fixed offline restart error (graceful fallback to cloud mode, prevents mongod code 62 crash loop), instant entry and sales/purchase loading with Stale-While-Revalidate caching, optimized query execution.
+- Gst Reports: new "Gstr-2 Report" folder exactly as in JSM — Gstr2 All Inward, Gstr2 Error Checking and Gstr2 Excel Format (B2B, B2BUR, CDNR, CDNUR, EXEMP, HSN, RETURN grids and GSTR-2 Excel download). "E-Way Excel Upload" added; entries JSM hides (3B Form - Monthly Excel, Hsn Wise Reports) no longer show.
+- Party / Broker / Station / Book tick-lists now fill on every report screen: Sales and Purchase Summary, ItemDetail, all Return registers, Outstanding (Sales, Purchase, Process, Jobwork, All Purchase), GSTIN registers, Supply registers, 3B Inward/Outward, E-Way register, Sales Challan, Purchase Stock, Slip Detail, Brokerage, Receipt/Payment registers, GSTIN Journal and Expense.
+- GSTIN All Purchase / Gstr2 All Inward lists only purchase parties (sales parties and book names no longer appear in the Party tab).
+- GSTR-1 v3.2.2 Excel uses JSM's own workbook layout (32 sheets, separate HSN B2B / B2C).
+- E-Way Bill bulk JSON matches the file JSM writes; the grid shows one row per bill.
+- Stock Mts Reports and Stock Mts Reports (Kgs) print JSM's single statement (Grey, Mill Grey, Mill Rf, Finish).
+- TDS / TCS reports, Tds Address/Acknowledge, Import Bank, Check Diff Os/Ledger and Cash/Bank screens on JSM's own forms.

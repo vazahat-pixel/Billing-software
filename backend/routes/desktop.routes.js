@@ -12,6 +12,79 @@ router.get('/activation-status', ctrl.activationStatus);
 router.post('/validate-pack', ctrl.validatePack);
 router.post('/activate', ctrl.activateDesktop);
 
+/** Auto-activate: first run — verify cloud credentials, pull company, create local user */
+router.post('/auto-activate', async (req, res, next) => {
+  try {
+    const autoActivation = require('../services/autoActivationService');
+    const { email, password, deviceId, deviceName } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: 'email and password required' });
+    }
+    const result = await autoActivation.autoActivate({ email, password, deviceId, deviceName });
+    return res.json({
+      success: true,
+      message: 'Device activated',
+      data: {
+        token: result.token,
+        refreshToken: result.refreshToken,
+        activated: true,
+        user: {
+          id: result.localUser._id,
+          name: result.localUser.name,
+          email: result.localUser.email,
+          role: result.localUser.role,
+          companyRole: result.localUser.companyRole,
+          companyId: result.localUser.companyId,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * For the desktop app's own window (close button), which has no login token. Only on a mirrored
+ * desktop, whose API listens on 127.0.0.1. Returns a count, never data.
+ */
+const isMirrorDesktop = () =>
+  String(process.env.DESKTOP_REPLICATION || '').toLowerCase() === 'true' &&
+  String(process.env.DESKTOP_LOCAL || '').toLowerCase() === 'true';
+
+router.get('/sync-pending', async (req, res, next) => {
+  try {
+    if (!isMirrorDesktop()) return res.status(404).json({ success: false, message: 'Not a mirrored desktop' });
+    const desktop = require('../services/replication/desktopSync');
+    const s = await desktop.status();
+    return res.json({ success: true, data: { pending: s.pending, online: s.online, lastError: s.lastError, snapshot: s.snapshot?.state } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sync-now', async (req, res, next) => {
+  try {
+    if (!isMirrorDesktop()) return res.status(404).json({ success: false, message: 'Not a mirrored desktop' });
+    const desktop = require('../services/replication/desktopSync');
+    await desktop.tick();
+    const s = await desktop.status();
+    return res.json({ success: true, data: { pending: s.pending, online: s.online, lastError: s.lastError } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Check activation status — frontend uses this on startup to decide login vs auto-activate flow */
+router.get('/is-activated', async (req, res, next) => {
+  try {
+    const autoActivation = require('../services/autoActivationService');
+    const activated = await autoActivation.isActivated();
+    return res.json({ success: true, data: { activated } });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** Hybrid: verify salted local credentials when offline (no plaintext stored) */
 router.post('/offline-login', async (req, res, next) => {
   try {

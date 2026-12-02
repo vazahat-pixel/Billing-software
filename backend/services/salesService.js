@@ -470,11 +470,13 @@ class SalesService {
     const skip = size ? (parseInt(page, 10) - 1) * size : 0;
     const [sales, total] = await Promise.all([
       Sales.find(query)
-        .populate('customerId', 'name gstin state city station')
+        .populate('customerId', 'name gstin state city station brokerId transport')
+        .populate('brokerId', 'name mobile')
         .populate('items.itemId', 'name hsnCode gstRate')
         .sort({ date: -1, createdAt: -1 })
         .skip(skip)
-        .limit(size),
+        .limit(size)
+        .lean(),
       Sales.countDocuments(query)
     ]);
 
@@ -482,9 +484,23 @@ class SalesService {
   }
 
   async getSaleById(id, companyId) {
-    const sale = await Sales.findOne({ _id: id, companyId })
-      .populate('customerId', 'name gstin state city')
-      .populate('items.itemId', 'name hsnCode gstRate unit');
+    let sale = null;
+    if (id && mongoose.Types.ObjectId.isValid(id)) {
+      sale = await Sales.findOne({ _id: id, companyId })
+        .populate('customerId', 'name gstin state city station brokerId transport')
+        .populate('brokerId', 'name mobile')
+        .populate('items.itemId', 'name hsnCode gstRate unit');
+    }
+    if (!sale && id) {
+      const clean = String(id).trim();
+      sale = await Sales.findOne({
+        companyId,
+        $or: [{ invoiceNo: clean }, { billNo: clean }]
+      })
+        .populate('customerId', 'name gstin state city station brokerId transport')
+        .populate('brokerId', 'name mobile')
+        .populate('items.itemId', 'name hsnCode gstRate unit');
+    }
     if (!sale) throw new Error('Sale not found');
     return sale;
   }

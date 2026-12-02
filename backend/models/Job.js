@@ -142,6 +142,10 @@ const JobSchema = new mongoose.Schema({
   perKgs: { type: Number, default: 0 },
   receiveDesc1: { type: String, trim: true, default: '' },
   receiveDesc2: { type: String, trim: true, default: '' },
+  /** TDS deducted on this receipt's bill (JSM T_TDS_BOOK): base, %, amount. Held on the bill's first line; the TDS reports read it. */
+  receiveTdsBase: { type: Number, default: 0 },
+  receiveTdsPercent: { type: Number, default: 0 },
+  receiveTdsAmount: { type: Number, default: 0 },
   /** JSM challan lot number (free text) and 'LAST' for a challan carried in from an earlier year. */
   lotNo: { type: String, trim: true, default: '' },
   lastYear: { type: String, trim: true, default: '' },
@@ -163,6 +167,41 @@ const JobSchema = new mongoose.Schema({
     shortQty: { type: Number, default: 0 },
     rate: { type: Number, default: 0 },
     amount: { type: Number, default: 0 },
+    // JSM import (JSM_VW_STOCK_DETAIL): the received item and every quantity JSM's stock reports read
+    itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
+    itemCode: Number, gpCode: Number, recQty: Number, foldQty: Number, sndQty: Number, shortOnly: Number,
+    plainQty: Number, plainPcs: Number, shortPcs: Number, gpPcs: Number, itPcs: Number, recKgs: Number, gpTp: Number, consQty: Number, consPcs: Number, shTg: Number,
+    sgc: String, lineSgc: String, procType: String, bookAbwml: String,
+  }],
+  /** JSM import: the challan book's ABWML_TYPE (N / X = left out of stock reports) and the issued item's JSM code. */
+  bookAbwml: { type: String },
+  jsmIssueItemCode: { type: Number },
+  /** JSM import: an earlier-year challan the import added for its receipts (JSM stock leaves those receipts out). */
+  jsmCarried: { type: Boolean },
+  /** JSM import: the challan row's own stored figures (I_MILL_CH / I_JOB_ISSUE REC_ / BAL_ / PU_AMOUNT) its issue registers print. */
+  jsmChallan: { recQty: Number, recPcs: Number, puAmount: Number, balQty: Number, balPcs: Number, recKgs: Number, balKgs: Number },
+  /**
+   * JSM mill / job work bills this challan carries (set by the JSM import on the bill's first challan). The
+   * process / job work outstanding lists one row per bill as JSM does: NET_TOT - TDS_AMT - payments - notes.
+   * jsmBilled marks every imported challan that was received against a bill, so a challan whose bill sits on
+   * another challan is not listed a second time.
+   */
+  jsmBilled: { type: Boolean, default: undefined },
+  processBills: [{
+    _id: false,
+    billNo: { type: String, default: '' },
+    /** the mill's bill number as filed on the GST portal (JSM A2_BILLNO), when it differs */
+    portalBillNo: { type: String, default: '' },
+    billDate: Date,
+    netAmount: { type: Number, default: 0 },
+    tdsAmount: { type: Number, default: 0 },
+    paidAmount: { type: Number, default: 0 },
+    // the bill's own taxable value and GST (GSTR-3B ITC takes each bill in its own month)
+    taxable: { type: Number, default: 0 },
+    subTot: { type: Number },
+    cgst: { type: Number, default: 0 },
+    sgst: { type: Number, default: 0 },
+    igst: { type: Number, default: 0 },
   }],
   status: {
     type: String,

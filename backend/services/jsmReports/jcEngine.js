@@ -31,14 +31,31 @@ function sqlCompare(a, b) {
   return 0;
 }
 
-/** ORDER BY a, b DESC … — keys: ['A', { field: 'B', dir: 'desc' }]. Stable like SQL for equal keys. */
+/**
+ * ORDER BY a, b DESC … — keys: ['A', { field: 'B', dir: 'desc' }, { field: 'C', numeric: true }].
+ * Stable like SQL for equal keys.
+ *
+ * `numeric` is for the columns JSM holds as integers (a bill number, a serial) but this software
+ * holds as text: sorted as text, bill 1009 would come before bill 919.
+ */
 function orderRows(rows, keys) {
   const spec = keys.filter(Boolean).map((k) => (typeof k === 'string' ? { field: k, dir: 'asc' } : k));
   return rows
     .map((row, i) => ({ row, i }))
     .sort((x, y) => {
-      for (const { field, dir } of spec) {
-        const c = sqlCompare(x.row[field], y.row[field]);
+      for (const { field, dir, numeric } of spec) {
+        const a = x.row[field];
+        const b = y.row[field];
+        let c;
+        if (numeric) {
+          const na = Number(a);
+          const nb = Number(b);
+          c = (Number.isFinite(na) && Number.isFinite(nb) && !isBlank(a) && !isBlank(b))
+            ? na - nb
+            : sqlCompare(a, b);
+        } else {
+          c = sqlCompare(a, b);
+        }
         if (c !== 0) return dir === 'desc' ? -c : c;
       }
       return x.i - y.i;
@@ -65,7 +82,22 @@ function inDateRange(rows, field, from, to) {
 }
 
 function dayKey(v) {
-  const d = v instanceof Date ? v : new Date(v);
+  if (!v) return null;
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) return null;
+    return v.getUTCFullYear() * 10000 + (v.getUTCMonth() + 1) * 100 + v.getUTCDate();
+  }
+  const s = String(v).trim();
+  const mDisplay = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (mDisplay) {
+    return parseInt(mDisplay[3], 10) * 10000 + parseInt(mDisplay[2], 10) * 100 + parseInt(mDisplay[1], 10);
+  }
+  const mIso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (mIso) {
+    return parseInt(mIso[1], 10) * 10000 + parseInt(mIso[2], 10) * 100 + parseInt(mIso[3], 10);
+  }
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return null;
   return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
 }
 
@@ -99,6 +131,17 @@ function monthName(date) {
   return MONTHS[new Date(date).getUTCMonth()];
 }
 
+/**
+ * Mill vs job work. JSM keeps these in separate tables (I_MILL_CH vs I_JOB_ISSUE); MERN keeps both
+ * as Job documents, so the report sources must split them or each report shows the other's challans.
+ * Challans saved before workKind existed fall back to processType.
+ */
+const isJobWork = (j) => j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
+
+/** Keep only the challans belonging to one side. kind: 'Job' | 'Mill'. */
+const ofKind = (jobs, kind) => jobs.filter((j) => (kind === 'Job' ? isJobWork(j) : !isJobWork(j)));
+
 module.exports = {
   MONTHS, round, isBlank, sqlCompare, orderRows, inList, inDateRange, dayKey, groupBy, monthName,
+  isJobWork, ofKind,
 };

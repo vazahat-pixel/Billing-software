@@ -13,13 +13,14 @@ export default function ErpWindowedModal({
   title = 'Window',
   windowId,
   defaultMode = 'normal',
+  initialSize,
   bare = true,
   className,
   children,
   ...modalProps
 }) {
   const id = windowId || title || 'window';
-  const win = useErpWindow(isOpen, { id, title, onClose, defaultMode });
+  const win = useErpWindow(isOpen, { id, title, onClose, defaultMode, initialSize });
 
   const WindowControls = () => (
     <ErpWindowControls
@@ -42,6 +43,8 @@ export default function ErpWindowedModal({
       {...modalProps}
     >
       <div
+        data-erp-window-id={id}
+        tabIndex={-1}
         className="flex flex-col h-full min-h-0 overflow-hidden bg-[var(--bg-card)] erp-bill-window-shell relative"
         onPointerDown={win.onShellPointerDown}
       >

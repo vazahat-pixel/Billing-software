@@ -1,3 +1,5 @@
+import { openPickerOnEnter, pickedFromList, forgetPicker } from './selectEnterPicker';
+
 const FOCUSABLE_SELECTOR = [
   'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([disabled]):not([readonly]):not([tabindex="-1"])',
   'input[data-enter-include]:not([disabled]):not([tabindex="-1"])',
@@ -145,7 +147,64 @@ export function focusNextField(currentEl) {
     return true;
   }
 
+  // A report window has no Save: the cursor lands on its Screen / Ok / Load button; Enter there runs it.
+  const runBtn = findEnterRunButton(container);
+  if (runBtn && runBtn !== currentEl) {
+    runBtn.focus();
+    return true;
+  }
+
   return false;
+}
+
+const RUN_CAPTION = /^(screen|ok|load|load data|show|view|preview|display|go|report|generate|refresh|search|print preview)$/i;
+
+/** The button that shows a report: one marked data-enter-run, else the first visible Screen / Ok / Load … */
+export function findEnterRunButton(container) {
+  if (!container) return null;
+  const host = container.closest('[data-erp-dialog], [role="dialog"], .classic-erp-window') || container;
+  const marked = host.querySelector('[data-enter-run]:not([disabled])');
+  if (marked && isVisible(marked)) return marked;
+  return Array.from(host.querySelectorAll('button:not([disabled])')).find((b) => {
+    if (!isVisible(b) || b.tabIndex === -1) return false;
+    const caption = String(b.textContent || '').replace(/\s+/g, ' ').trim().replace(/[.…]+$/, '');
+    return RUN_CAPTION.test(caption);
+  }) || null;
+}
+
+/**
+ * After a dropdown's list was opened with Enter, choosing an item there moves the cursor on.
+ * Runs after the window's own handlers (bubble phase on document), so a window that moves the cursor
+ * itself has already taken the flag and this does nothing.
+ */
+export function handleSelectPicked(e) {
+  const el = e.target;
+  if (!(el instanceof HTMLSelectElement)) return;
+  if (el.closest('[data-enter-nav="off"]') || el.closest('[data-line-grid]')) {
+    pickedFromList(el);
+    return;
+  }
+  if (!pickedFromList(el)) return;
+  // let React apply the new value (it may re-render the next boxes) before moving on
+  setTimeout(() => {
+    if (document.activeElement === el) focusNextField(el);
+  }, 0);
+}
+
+/**
+ * The open list takes the Enter key-down that closes it; only its key-up reaches the page. That key-up on a
+ * select whose list we opened = "chosen" (same value or not): replay it as the second Enter so the window's
+ * usual Enter handling (app-wide or its own) moves the cursor on.
+ */
+export function handleSelectEnterUp(e) {
+  const el = e.target;
+  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!(el instanceof HTMLSelectElement) || el.dataset.pickerOpen !== '1') return;
+  el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+}
+
+export function handleSelectBlur(e) {
+  forgetPicker(e.target);
 }
 
 /** Shift+Tab jumps from the item grid to the bottom block (transport, totals, then Enter saves). */
@@ -316,6 +375,7 @@ export function shouldHandleFormNavigation(e) {
   if (target.closest('[data-enter-nav="off"]')) return false;
   if (target.closest('[data-command-palette]')) return false;
   if (target.closest('[data-book-selection-modal]')) return false;
+  if (target.closest('[data-find-modal]')) return false;
   if (target.closest('[data-enter-skip]')) return false;
 
   // Buttons should execute their click/action on Enter unless explicitly set to navigate
@@ -324,8 +384,18 @@ export function shouldHandleFormNavigation(e) {
   return true;
 }
 
+function inBillWindow(el) {
+  // bill and master entry windows (they mark themselves data-erp-bill) and item lines
+  if (el.closest('[data-line-grid], [data-erp-bill]')) return true;
+  const win = el.closest('[data-erp-dialog], .classic-erp-window');
+  return Boolean(win?.querySelector('[data-line-grid]'));
+}
+
 export function handleFormEnterKeyDown(e) {
   if (e.key !== 'Enter') return;
+
+  // The box runs its own Enter (e.g. a new City opens its master window); arrows still navigate as usual.
+  if (e.target?.dataset?.enterOwn === 'true') return;
 
   // Preserve normal multiline newline behavior in textarea unless explicitly configured
   if (e.target?.tagName === 'TEXTAREA' && e.target.dataset?.enterNext !== 'true') {
@@ -346,6 +416,10 @@ export function handleFormEnterKeyDown(e) {
   }
 
   if (!shouldHandleFormNavigation(e)) return;
+
+  // A dropdown in a report / filter window: the first Enter shows its list, as in JSM; picking moves on.
+  // Bill windows (with an item grid) keep Enter = next box, so bill entry stays one key per box.
+  if (e.target.tagName === 'SELECT' && !inBillWindow(e.target) && openPickerOnEnter(e)) return;
 
   if (advanceGridLine(e.target)) {
     e.preventDefault();
@@ -382,7 +456,11 @@ export function moveAlongButtonRow(e) {
     return Math.abs(r.top + r.height / 2 - midY) <= Math.max(6, box.height / 2);
   }).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
   const idx = row.indexOf(target);
-  const next = idx < 0 ? null : row[idx + (e.key === 'ArrowRight' ? 1 : -1)];
+  if (idx < 0) return false;
+  const nextIdx = e.key === 'ArrowRight'
+    ? (idx + 1) % row.length
+    : (idx - 1 + row.length) % row.length;
+  const next = row[nextIdx];
   if (!next) return false;
   e.preventDefault();
   e.stopPropagation();

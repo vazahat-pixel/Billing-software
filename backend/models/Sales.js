@@ -56,7 +56,18 @@ const SalesSchema = new mongoose.Schema({
   weight: { type: Number, default: 0 },
   eway: { type: String, default: '' },
   remarks: { type: String, default: '' },
+  /** JSM import: the book's ABWML_TYPE (N = left out of stock reports). */
+  bookAbwml: { type: String },
+  /** JSM import: the book's ROW_FINISH (R = grey book; JSM's Grey At Shop stock counts those). */
+  bookRowFinish: { type: String },
   items: [{
+    // JSM stock (set by the JSM import): SGC F = finish line, else grey; IT_QTY as typed; kgs
+    sgc: { type: String },
+    itQty: { type: Number },
+    itTaxable: { type: Number },
+    itNet: { type: Number },
+    gstrTaxable: { type: Number },
+    kgs: { type: Number },
     itemId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Item',
@@ -177,6 +188,7 @@ const SalesSchema = new mongoose.Schema({
 // Per-company unique invoice number — fixes cross-tenant collision bug
 SalesSchema.index({ invoiceNo: 1, companyId: 1 }, { unique: true });
 SalesSchema.index({ companyId: 1, date: -1, status: 1 });
+SalesSchema.index({ companyId: 1, date: -1, createdAt: -1 });
 SalesSchema.index(
   { companyId: 1, operationId: 1 },
   { unique: true, partialFilterExpression: { operationId: { $type: 'string', $gt: '' } } }

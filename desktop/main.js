@@ -7,6 +7,7 @@ const path = require('path');
 const fs = require('fs');
 // Registers the update:* IPC handlers early, so the screen can ask for the update state at any time.
 const updater = require('./updater');
+const modePolicy = require('./localRuntime/modePolicy');
 
 // Ensure only a single instance of Textile ERP runs at any time.
 // Prevents duplicate processes from locking or corrupting the IndexedDB backing store (%APPDATA%/Textile ERP/IndexedDB).
@@ -100,7 +101,13 @@ function createWindow() {
       spellcheck: true,
       webSecurity: false,
     },
+    // Like any desktop program: no File/Edit/View/Help bar (Alt still shows it, for support).
+    autoHideMenuBar: true,
   });
+  mainWindow.setMenuBarVisibility(false);
+  // Always 100%: a stray Ctrl+minus or Ctrl+wheel left the whole app tiny for the next start.
+  mainWindow.webContents.on('did-finish-load', () => mainWindow?.webContents.setZoomFactor(1));
+  mainWindow.webContents.on('zoom-changed', () => mainWindow?.webContents.setZoomFactor(1));
 
   const target = resolveStartUrl();
   if (target.type === 'file') {
@@ -126,12 +133,9 @@ function createWindow() {
 
   // Right-click Inspect Element & Reload context menu
   mainWindow.webContents.on('context-menu', (_e, params) => {
-    const contextMenu = Menu.buildFromTemplate([
-      { label: 'Inspect Element', click: () => mainWindow.webContents.inspectElement(params.x, params.y) },
-      { type: 'separator' },
-      { label: 'Reload', role: 'reload' },
-      { label: 'Toggle Developer Tools (F12)', click: () => mainWindow.webContents.toggleDevTools() },
-    ]);
+    const contextMenu = Menu.buildFromTemplate(params.isEditable
+      ? [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { type: 'separator' }, { role: 'selectAll' }]
+      : [{ role: 'copy', enabled: !!params.selectionText }, { role: 'selectAll' }]);
     contextMenu.popup(mainWindow);
   });
 
@@ -263,9 +267,6 @@ function buildMenu() {
       label: 'View',
       submenu: [
         { role: 'togglefullscreen' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        { role: 'resetZoom' },
         { type: 'separator' },
         {
           label: 'Toggle Developer Tools (Console)',
@@ -334,8 +335,65 @@ ipcMain.handle('desktop:notify', (_e, { title, body }) => {
   return true;
 });
 
+/**
+ * A PC installed before offline mode ran in "remote" mode, where offline entries wait in the
+ * window's own queue. Its saved config keeps it there after updating. It moves to the new offline
+ * mode only once that queue has reported EMPTY — the new mode does not read the old queue, so
+ * switching earlier could strand an entry. Then the owner is asked to restart.
+ */
+let mirrorSwitchOffered = false;
+let offlineStartError = null; // set when offline mode failed to start in this session
+function shouldMoveToMirror() {
+  const userCfgPath = path.join(app.getPath('userData'), 'config.json');
+  const userCfg = readJsonSafe(userCfgPath);
+  const shipped = readJsonSafe(path.join(process.resourcesPath || __dirname, 'config.json')) || readJsonSafe(path.join(__dirname, 'config.json'));
+  return modePolicy.shouldOfferMirror(userCfg, shipped, app.getVersion());
+}
+
+async function offerMirrorSwitch() {
+  if (mirrorSwitchOffered || rendererPendingSync > 0 || !shouldMoveToMirror()) return;
+  mirrorSwitchOffered = true;
+  const userCfgPath = path.join(app.getPath('userData'), 'config.json');
+  const userCfg = readJsonSafe(userCfgPath) || {};
+  writeJsonSafe(userCfgPath, {
+    ...userCfg,
+    mode: 'hybrid',
+    apiBaseUrl: userCfg.centralApiBaseUrl || userCfg.apiBaseUrl,
+    mirrorSwitchedAt: new Date().toISOString(),
+    mirrorSwitchVersion: app.getVersion(),
+  });
+  const { response } = await dialog.showMessageBox(mainWindow || undefined, {
+    type: 'info',
+    title: 'Offline mode is ready',
+    message: 'This computer can now work fully without internet.',
+    detail:
+      'All your entries are already on the cloud. Restart Textile ERP to switch on offline mode. ' +
+      'The first start needs internet once to download your company; after that sale, purchase, mill, job, ' +
+      'vouchers and reports all work offline, and everything uploads by itself when the internet is back.\n\n' +
+      'Offline mode taiyar hai. Restart karein — pehli baar internet chahiye, uske baad bina internet ke kaam chalega.',
+    buttons: ['Restart now', 'Next time I open the app'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response === 0) {
+    app.relaunch();
+    app.quit();
+  }
+}
+
 ipcMain.on('desktop:pending-sync', (_e, count) => {
   rendererPendingSync = Math.max(0, Number(count) || 0);
+  // After a failed offline start: try offline mode again next time, but only while nothing is waiting here.
+  if (localStack?.mode === 'remote') {
+    try {
+      const userCfgPath = path.join(app.getPath('userData'), 'config.json');
+      const next = modePolicy.onQueueReport(readJsonSafe(userCfgPath), rendererPendingSync);
+      if (next) writeJsonSafe(userCfgPath, next);
+    } catch (err) {
+      console.warn('[desktop] offline retry not saved:', err.message);
+    }
+  }
+  if (rendererPendingSync === 0) offerMirrorSwitch().catch(() => {});
 });
 ipcMain.handle('desktop:version', () => app.getVersion());
 ipcMain.handle('desktop:platform', () => process.platform);
@@ -441,6 +499,11 @@ app.whenReady().then(async () => {
       resourcesPath: process.resourcesPath,
       isPackaged: app.isPackaged,
     });
+    if (localStack.mode === 'hybrid') {
+      const userCfgPath = path.join(userData, 'config.json');
+      const clean = modePolicy.afterGoodStart(readJsonSafe(userCfgPath));
+      if (clean) writeJsonSafe(userCfgPath, clean);
+    }
     try {
       const syncAgent = require('./syncAgent');
       syncAgent.setStatus({ mode: localStack.mode || 'local' });
@@ -451,15 +514,31 @@ app.whenReady().then(async () => {
       console.warn('[desktop] syncAgent init', err.message);
     }
   } catch (err) {
-    console.error('[desktop] local stack failed', err);
-    splash.destroy();
-    dialog.showErrorBox(
-      'Textile ERP failed to start',
-      `${err.message}\n\nPlease install the latest official setup package or contact support.\nData folder: ${userData}`
-    );
-    app.isQuiting = true;
-    app.quit();
-    return;
+    console.error('[desktop] local stack failed, falling back to remote cloud mode:', err.message);
+    try {
+      const userCfgPath = path.join(userData, 'config.json');
+      const cur = readJsonSafe(userCfgPath) || {};
+      const shipped = readJsonSafe(path.join(process.resourcesPath || __dirname, 'config.json')) || readJsonSafe(path.join(__dirname, 'config.json'));
+      const cloudUrl = cur.centralApiBaseUrl || 'https://app.dealingindia.com/api';
+      const next = modePolicy.afterFailedStart(cur, shipped, cloudUrl, err.message);
+      writeJsonSafe(userCfgPath, next);
+      if (next.hybridRetry) offlineStartError = next.hybridLastError || 'unknown error';
+      localStack = {
+        mode: 'remote',
+        apiBaseUrl: cloudUrl,
+        centralApiBaseUrl: cloudUrl,
+      };
+    } catch (healErr) {
+      console.error('[desktop] auto-heal to remote mode failed:', healErr.message);
+      splash.destroy();
+      dialog.showErrorBox(
+        'Textile ERP failed to start',
+        `${err.message}\n\nPlease install the latest official setup package or contact support.\nData folder: ${userData}`
+      );
+      app.isQuiting = true;
+      app.quit();
+      return;
+    }
   }
 
   try {
@@ -479,6 +558,19 @@ app.whenReady().then(async () => {
   buildMenu();
   createWindow();
   createTray();
+  if (offlineStartError) {
+    // Never drop to cloud-only silently: the owner would find out only when the internet goes.
+    dialog.showMessageBox({
+      type: 'warning',
+      title: 'Offline mode did not start',
+      message: 'Offline mode did not start. Textile ERP is working on the cloud for now (internet needed).',
+      detail:
+        'It will try offline mode again the next time you open the app. Entries made earlier on this computer are not deleted; ' +
+        'any not yet uploaded will upload once offline mode starts. If this message keeps coming, send it to support.\n\n' +
+        offlineStartError,
+      buttons: ['OK'],
+    }).catch(() => {});
+  }
   try {
     updater.setupAutoUpdater();
   } catch {
@@ -495,38 +587,56 @@ app.on('before-quit', async (e) => {
   e.preventDefault();
 
   if (!app._forceQuitConfirmed) {
-    // Entries waiting to upload: the renderer's offline queue (remote mode) plus the local
-    // outbox (hybrid mode). Nothing is lost on quit — they upload the next time the app is opened.
-    let pending = rendererPendingSync;
-    try {
-      const base = resolveApiBaseUrl();
-      if (base) {
-        const url = base.endsWith('/api') ? `${base}/sync/status` : `${base}/api/sync/status`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(1500) });
-        if (res.ok) {
-          const json = await res.json();
-          pending += Number(json?.data?.pendingOutbox || 0);
-        }
+    // Entries waiting to upload: the renderer's offline queue (remote mode) plus, on a mirrored
+    // desktop, every document changed on this PC since the last upload. Closing never deletes
+    // anything — whatever is still waiting uploads the next time the app opens with internet.
+    const api = resolveApiBaseUrl();
+    const localUrl = (p) => (api.endsWith('/api') ? `${api}${p}` : `${api}/api${p}`);
+    const mirror = async (p, method = 'GET', ms = 2000) => {
+      const res = await fetch(localUrl(p), { method, signal: AbortSignal.timeout(ms) });
+      if (!res.ok) return null; // not a mirrored desktop
+      return (await res.json())?.data || null;
+    };
+
+    let state = await mirror('/desktop/sync-pending').catch(() => null);
+    const isMirror = !!state;
+    let pending = rendererPendingSync + Number(state?.pending || 0);
+
+    while (pending > 0) {
+      // Upload first; only ask if something is still left.
+      if (isMirror) {
+        const after = await mirror('/desktop/sync-now', 'POST', 90000).catch(() => null);
+        if (after) state = after;
+      } else {
+        await new Promise((r) => setTimeout(r, 4000)); // renderer queue drains on its own
       }
-    } catch {
-      /* ignore probe errors on shutdown */
-    }
-    if (pending > 0) {
+      pending = rendererPendingSync + Number(state?.pending || 0);
+      if (pending <= 0) break;
+
+      const online = isMirror ? state?.online !== false : true;
+      const detail = online
+        ? `${pending} entr${pending === 1 ? 'y is' : 'ies are'} still waiting. ${state?.lastError ? `Reason: ${state.lastError}\n\n` : ''}` +
+          'Entries is computer mein SAFE hain. "Retry upload" dabakar dobara bhejein, ya "Close anyway" — agli baar app kholne par upload ho jayengi.'
+        : 'Internet nahi mila. Entries is computer mein SAFE hain — koi bhi data DELETE nahi hoga.\n\n' +
+          'Internet ON karke "Retry upload" dabayein, ya "Close anyway" — agli baar internet ke saath app kholne par upload ho jayengi.';
+
       const { response } = await dialog.showMessageBox(mainWindow || undefined, {
         type: 'warning',
         title: 'Entries not uploaded yet',
-        message: `${pending} offline entr${pending === 1 ? 'y has' : 'ies have'} not been uploaded to the cloud yet.`,
-        detail: 'Turn the internet ON and keep Textile ERP open until they upload. If you quit now they stay safe on this computer and upload the next time you open the app with internet.\n\nInternet ON karke app khula rakhein jab tak entries cloud par na chali jaayein. Abhi band karenge to entries is computer mein safe rahengi aur agli baar internet ke saath app kholne par upload hongi.',
-        buttons: ['Keep app open', 'Quit anyway'],
-        defaultId: 0,
+        message: `${pending} entr${pending === 1 ? 'y has' : 'ies have'} not reached the cloud yet.`,
+        detail,
+        buttons: ['Keep app open', 'Retry upload', 'Close anyway'],
+        defaultId: 1,
         cancelId: 0,
       });
-      if (response !== 1) {
+      if (response === 0) {
         // Quit cancelled: back to normal, so closing the window hides it again instead of exiting.
         app.isQuiting = false;
         mainWindow?.show();
         return;
       }
+      if (response === 2) break; // Close anyway — everything stays in the local database
+      // response === 1: Retry — loop uploads again and re-checks
     }
   }
 

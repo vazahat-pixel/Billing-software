@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import useStore from '../../store/useStore';
 import Modal from '../../components/ui/Modal';
 import MasterFindOverlay from '../../components/erp/MasterFindOverlay';
@@ -7,7 +7,10 @@ import { notifySuccess, notifyError, notifyWarning } from '../../utils/notify';
 import { erpConfirm } from '../../utils/confirm';
 import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import DataImportModal from '../../components/import/DataImportModal';
-import { GST_STATE_CODES } from '../../utils/gstStateCodes';
+import useConfigStore from '../../store/useConfigStore';
+import { GST_STATE_CODES, stateNameFromCode, stateCodeFromGstin, resolveInvoiceSupplyType } from '../../utils/gstStateCodes';
+import { focusNextField, focusPrevField } from '../../utils/formEnterNavigation';
+import JsmSubMasterWindow from './jsm/JsmSubMasterWindow';
 
 const MSME_TYPE_OPTIONS = [
   'None',
@@ -101,7 +104,12 @@ const EMPTY_ACCOUNT = {
 const emptyBankRow = () => ({ name: '', accountNo: '', ifsc: '' });
 
 const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null, readOnly = false, initialTab = 'Account', prefillBankName = '' }) => {
-  const { addParty, updateParty, deleteParty, parties, fetchParties, subMasters, fetchSubMasters } = useStore();
+  const { addParty, updateParty, deleteParty, parties, fetchParties, subMasters, fetchSubMasters, addSubMaster } = useStore();
+  // City / Broker / Transport typed here that is not in its master yet: a small master window opens on
+  // Enter (as in JSM) to save it there, then the cursor carries on to the next field.
+  const [quickMaster, setQuickMaster] = useState(null); // { kind: 'City' | 'Broker' | 'Transport', name }
+  const [quickSaving, setQuickSaving] = useState(false);
+  const quickReturnRef = useRef(null);
   const [activeTab, setActiveTab] = useState(initialTab);
   const [mode, setMode] = useState('View'); // 'View', 'Add', 'Edit'
   const [selectedPartyId, setSelectedPartyId] = useState('');
@@ -131,11 +139,15 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
       return undefined;
     }
     let cancelled = false;
-    setBootLoading(true);
+    // Accounts already in memory (or the offline cache): open at once and refresh them quietly behind.
+    // Only a first open with nothing loaded yet waits behind the "Loading accounts…" cover.
+    const haveParties = (useStore.getState().parties || []).length > 0;
+    setBootLoading(!haveParties);
     Promise.all([
       Promise.resolve(fetchParties()),
       fetchSubMasters ? Promise.resolve(fetchSubMasters('City')) : Promise.resolve(),
       fetchSubMasters ? Promise.resolve(fetchSubMasters('AccountGroup')) : Promise.resolve(),
+      fetchSubMasters ? Promise.resolve(fetchSubMasters('Transport')) : Promise.resolve(),
     ])
       .catch(() => {})
       .finally(() => {
@@ -165,7 +177,9 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
       setMode('View');
     } else if (parties && parties.length > 0) {
       if (!selectedPartyId || !parties.some(p => (p._id || p.id) === selectedPartyId)) {
-        const recent = parties[parties.length - 1];
+        // The account made last (as JSM opens the master on it), not the last one in name order.
+        const stamp = (p) => new Date(p.createdAt || 0).getTime() || 0;
+        const recent = parties.reduce((best, p) => (stamp(p) >= stamp(best) ? p : best), parties[parties.length - 1]);
         const id = recent._id || recent.id;
         setSelectedPartyId(id);
         setFormData({ ...EMPTY_ACCOUNT, ...recent });
@@ -179,28 +193,39 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialPartyId, readOnly, initialTab, prefillBankName]);
 
-  // Derive State Details from GSTIN
+  // The firm's own state decides IN STATE / OUT OF STATE; Gujarat (24) is the long-standing default.
+  const companySettings = useConfigStore((s) => s.companySettings);
+  const companyGstin = companySettings?.gstin || companySettings?.GSTIN;
+  const companyStateCode = companySettings?.stateCode || companySettings?.state || '24';
+
+  // State code -> "24-GUJARAT" and the matching GST type. A code that is not a GST state clears the
+  // name rather than leaving a stale one (the old form showed code 43 beside 24-GUJARAT).
+  const stateFields = (rawCode) => {
+    const code = String(rawCode ?? '').replace(/D/g, '').slice(0, 2);
+    if (code.length < 2) return { stateCode: code };
+    const name = stateNameFromCode(code);
+    if (!name) return { stateCode: code, stateName: '' };
+    const supply = resolveInvoiceSupplyType({ partyStateCode: code, companyGstin, companyStateCode });
+    return {
+      stateCode: code,
+      stateName: `${code}-${name.toUpperCase()}`,
+      ...(supply ? { gstType: supply === 'INVOICE IN STATE' ? 'INVOICE (IN STATE)' : 'INVOICE (OUT OF STATE)' } : {}),
+    };
+  };
+
+  // Derive State Details from GSTIN (its first two digits are the state code)
   useEffect(() => {
-    if (formData.gstin && formData.gstin.length >= 2) {
-      const code = formData.gstin.substring(0, 2);
-      let name = '';
-      if (code === '24') name = '24-Gujarat';
-      else if (code === '27') name = '27-Maharashtra';
-      else if (code === '07') name = '07-Delhi';
-      else name = `${code}-Other State`;
-      
+    const code = stateCodeFromGstin(formData.gstin);
+    if (formData.gstin && formData.gstin.length >= 2 && stateNameFromCode(code)) {
       const pan = formData.gstin.length >= 12 ? formData.gstin.substring(2, 12) : '';
-      const gstType = code === '24' ? 'INVOICE (IN STATE)' : 'INVOICE (OUT OF STATE)';
-      
       setFormData(prev => ({
         ...prev,
-        stateCode: code,
-        stateName: name,
-        gstType,
+        ...stateFields(code),
         pan: prev.pan || pan
       }));
     }
-  }, [formData.gstin]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.gstin, companyStateCode, companyGstin]);
 
   const currentIndex = useMemo(() => {
     if (!selectedPartyId || !parties.length) return -1;
@@ -278,9 +303,9 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
     try {
       let type = 'Customer';
       const g = (formData.group || '').toUpperCase();
-      if (g.includes('CREDITOR')) type = 'Supplier';
-      else if (g.includes('BROKER')) type = 'Broker';
-      else if (g.includes('JOB') || g.includes('WORKER')) type = 'Job Worker';
+      if (g.includes('BROKER')) type = 'Broker';
+      else if (g.includes('PROCESS') || g.includes('JOB') || g.includes('WORKER')) type = 'Job Worker';
+      else if (g.includes('CREDITOR')) type = 'Supplier';
       
       const banks = (formData.banks || [])
         .map((b) => ({
@@ -310,6 +335,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
         notifySuccess('Account saved successfully!');
       }
       
+      await Promise.all([ensureMaster('City', formData.city), ensureMaster('Transport', formData.transport)]);
       if (onSuccess) onSuccess(result);
       fetchParties();
       if (onSuccess || mode === 'Add') {
@@ -350,6 +376,126 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
     [parties]
   );
 
+  const transportOptions = useMemo(() => {
+    const list = new Set();
+    (subMasters || []).filter((sm) => sm.type === 'Transport').forEach((sm) => { if (sm.name) list.add(sm.name.toUpperCase()); });
+    parties.forEach((p) => { if (p.transport) list.add(String(p.transport).toUpperCase()); });
+    return Array.from(list).sort();
+  }, [subMasters, parties]);
+
+  // A City / Transport typed here that is not in its master yet is added to that master on Save, so it
+  // is offered everywhere next time (no separate trip to Master > Station / Transport).
+  const ensureMaster = async (type, raw) => {
+    const name = String(raw || '').trim().toUpperCase();
+    if (!name || typeof addSubMaster !== 'function') return;
+    const have = (subMasters || []).some((sm) => sm.type === type && String(sm.name || '').trim().toUpperCase() === name);
+    if (have) return;
+    try { await addSubMaster({ type, name }); } catch { /* the account is saved; the master entry can be added later */ }
+  };
+
+  const [fullMaster, setFullMaster] = useState(null); // { kind: 'City' | 'Transport', name } — the real master form
+  const [brokerMaster, setBrokerMaster] = useState(null); // { name: string } — full broker account master
+  const openQuickMaster = (kind, name, returnEl) => {
+    if (locked) return;
+    quickReturnRef.current = returnEl || null;
+    if (kind === 'Broker') {
+      setBrokerMaster({ name: String(name || '').trim().toUpperCase() });
+      return;
+    }
+    if (kind === 'City' || kind === 'Transport') {
+      setFullMaster({ kind, name: String(name || '').trim().toUpperCase() });
+      return;
+    }
+    setQuickMaster({ kind, name: String(name || '').trim().toUpperCase() });
+  };
+  const closeFullMaster = (saved) => {
+    const kind = fullMaster?.kind;
+    setFullMaster(null);
+    if (saved?.name && kind) {
+      setFormData((prev) => ({ ...prev, [kind === 'City' ? 'city' : 'transport']: String(saved.name).toUpperCase() }));
+      fetchSubMasters?.(kind);
+    }
+    const el = quickReturnRef.current;
+    quickReturnRef.current = null;
+    requestAnimationFrame(() => {
+      if (!el || !el.isConnected) return;
+      if (saved) focusNextField(el); else el.focus();
+    });
+  };
+
+  const closeQuickMaster = (moveOn) => {
+    const el = quickReturnRef.current;
+    quickReturnRef.current = null;
+    setQuickMaster(null);
+    requestAnimationFrame(() => {
+      if (!el || !el.isConnected) return;
+      if (moveOn) focusNextField(el);
+      else el.focus();
+    });
+  };
+
+  const saveQuickMaster = async () => {
+    if (!quickMaster || quickSaving) return;
+    const { kind } = quickMaster;
+    const name = String(quickMaster.name || '').trim().toUpperCase();
+    if (!name) { closeQuickMaster(false); return; }
+    setQuickSaving(true);
+    try {
+      if (kind === 'Broker') {
+        const existing = parties.find((p) => (p.type === 'Broker' || /BROKER/i.test(String(p.group || ''))) && String(p.name || '').trim().toUpperCase() === name);
+        let id = existing?._id || existing?.id;
+        if (!id) {
+          const q = quickMaster;
+          const gstin = String(q.gstin || '').trim().toUpperCase();
+          const sc = /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : '24';
+          const created = await addParty({
+            ...EMPTY_ACCOUNT,
+            name, type: 'Broker', group: 'BROKER', status: 'Active',
+            address: String(q.address || '').trim().toUpperCase(),
+            city: String(q.city || '').trim().toUpperCase(),
+            mobile: String(q.mobile || '').trim(),
+            gstin,
+            pan: String(q.pan || '').trim().toUpperCase(),
+            commi: Number(q.commi) || 0,
+            stateCode: sc,
+            stateName: `${sc}-${GST_STATE_CODES[sc] || 'GUJARAT'}`,
+          });
+          id = created?._id || created?.id;
+          notifySuccess(`Broker "${name}" saved`);
+          fetchParties();
+        }
+        if (id) setFormData((prev) => ({ ...prev, brokerId: id }));
+      } else {
+        const have = (subMasters || []).some((sm) => sm.type === kind && String(sm.name || '').trim().toUpperCase() === name);
+        if (!have) {
+          await addSubMaster({ type: kind, name });
+          notifySuccess(`${kind} "${name}" saved`);
+        }
+        setFormData((prev) => ({ ...prev, [kind === 'City' ? 'city' : 'transport']: name }));
+      }
+      closeQuickMaster(true);
+    } catch (err) {
+      notifyError(err, `Could not save ${kind.toLowerCase()}`);
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
+  // Enter on City / Transport: a name not in the list opens its master window; otherwise move on as usual.
+  const masterFieldEnter = (kind, options) => (e) => {
+    if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.target;
+    if (e.shiftKey) { focusPrevField(el); return; }
+    // read the box after the browser has applied a suggestion picked from its list
+    setTimeout(() => {
+      const name = String(el.value || '').trim().toUpperCase();
+      if (name && !options.includes(name)) openQuickMaster(kind, name, el);
+      else focusNextField(el);
+    }, 0);
+  };
+
   const cityOptions = useMemo(() => {
     const list = new Set(['SURAT', 'AHMEDABAD', 'MUMBAI', 'DELHI', 'JAIPUR', 'KOLKATA', 'LUDHIANA', 'CHENNAI']);
     (subMasters || [])
@@ -360,7 +506,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
   }, [subMasters, parties]);
 
   const groupOptions = useMemo(() => {
-    const list = new Set(['SUNDRY DEBTORS', 'SUNDRY CREDITORS', 'EXPENCES', 'INCOME', 'BANK ACCOUNTS', 'BROKER', 'JOB WORKER', 'CASH-IN-HAND', 'CAPITAL ACCOUNT']);
+    const list = new Set(['SUNDRY DEBTORS', 'SUNDRY CREDITORS', 'CREDITORS FOR PROCESS', 'CREDITORS FOR JOBWORK', 'CREDITORS FOR BROKERAGE', 'EXPENCES', 'INCOME', 'BANK ACCOUNTS', 'BROKER', 'JOB WORKER', 'CASH-IN-HAND', 'CAPITAL ACCOUNT']);
     (subMasters || [])
       .filter((sm) => sm.type === 'AccountGroup')
       .forEach((sm) => { if (sm.name) list.add(sm.name.toUpperCase()); });
@@ -370,7 +516,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
   const brokerOptions = useMemo(
     () => [
       { value: '', label: '- Direct/No Broker -' },
-      ...parties.filter((p) => p.type === 'Broker').map((p) => ({ value: p._id || p.id, label: p.name })),
+      ...parties.filter((p) => (p.type === 'Broker' || /BROKER/i.test(String(p.group || '')))).map((p) => ({ value: p._id || p.id, label: p.name })),
     ],
     [parties]
   );
@@ -412,6 +558,9 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
       <div
         className="classic-erp-window erp-master-form"
         data-form-enter-nav="true"
+        data-erp-bill="account-master"
+        data-erp-mode={mode}
+        data-erp-keep-focus={initialData && !readOnly ? 'true' : undefined}
         onKeyDown={(e) => {
           if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.altKey && e.key.toLowerCase() === 's')) {
             // the app-wide Ctrl+Enter / Alt+S already pressed this window's Save; don't save a second time
@@ -451,8 +600,130 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
       >
         <ErpBusyOverlay show={bootLoading} message="Loading accounts…" />
         <ErpBusyOverlay show={!bootLoading && saving} message="Saving account…" />
+        {fullMaster && (
+          <div data-enter-action="true" onKeyDown={(e) => e.stopPropagation()}>
+            <JsmSubMasterWindow
+              isOpen
+              type={fullMaster.kind}
+              startNewWith={fullMaster.name}
+              onSaved={(rec) => closeFullMaster(rec)}
+              onClose={() => closeFullMaster(null)}
+            />
+          </div>
+        )}
+        {brokerMaster && (
+          <div data-enter-action="true" onKeyDown={(e) => e.stopPropagation()}>
+            <AccountMasterModal
+              isOpen
+              initialData={{
+                name: brokerMaster.name || '',
+                group: 'CREDITORS FOR BROKERAGE',
+                accd: '132',
+                type: 'Broker',
+                status: 'Active',
+                openingBalance: 0,
+                openingBalanceType: 'Cr',
+              }}
+              onClose={() => {
+                setBrokerMaster(null);
+                const el = quickReturnRef.current;
+                quickReturnRef.current = null;
+                requestAnimationFrame(() => el?.focus?.());
+              }}
+              onSuccess={(newBroker) => {
+                setBrokerMaster(null);
+                const newId = newBroker?._id || newBroker?.id;
+                if (newId) {
+                  setFormData((prev) => ({ ...prev, brokerId: newId }));
+                }
+                fetchParties();
+                const el = quickReturnRef.current;
+                quickReturnRef.current = null;
+                requestAnimationFrame(() => {
+                  if (!el || !el.isConnected) return;
+                  focusNextField(el);
+                });
+              }}
+            />
+          </div>
+        )}
+        {quickMaster && (
+          <div
+            data-enter-action="true"
+            data-quick-master={quickMaster.kind}
+            style={{ position: 'fixed', inset: 0, zIndex: 10060, background: 'rgba(15, 23, 42, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            onMouseDown={(e) => { if (e.target === e.currentTarget) closeQuickMaster(false); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQuickMaster(false); return; }
+              if (e.key === 'Enter' && !e.target.closest('button')) {
+                e.preventDefault(); e.stopPropagation();
+                // Broker form: Enter walks the boxes, the last box (or Ctrl+Enter) saves.
+                const boxes = [...e.currentTarget.querySelectorAll('input:not([disabled])')];
+                const at = boxes.indexOf(e.target);
+                if (!e.ctrlKey && at > -1 && at < boxes.length - 1) { boxes[at + 1].focus(); boxes[at + 1].select?.(); return; }
+                saveQuickMaster();
+                return;
+              }
+              // keep every other key (F2, F3, arrows…) away from the account form behind
+              e.stopPropagation();
+            }}
+          >
+            <div role="dialog" aria-label={`${quickMaster.kind} Master`} style={{ width: 400, maxWidth: 'calc(100vw - 32px)', background: '#f4f2ea', border: '1px solid #64748b', borderRadius: 6, overflow: 'hidden', boxShadow: '0 18px 40px rgba(15, 23, 42, 0.35)' }}>
+              <div className="classic-erp-header">
+                <span>{quickMaster.kind} Master — New</span>
+                <button type="button" className="classic-erp-close-btn" onClick={() => closeQuickMaster(false)} title="Cancel (Esc)">×</button>
+              </div>
+              <div className="classic-erp-body" style={{ padding: 14 }}>
+                <label className="flex items-center gap-3">
+                  <span className="jsm-am-lbl" style={{ width: 70 }}>{quickMaster.kind === 'City' ? 'City' : 'Name'}</span>
+                  <input
+                    autoFocus
+                    onFocus={(e) => e.target.select()}
+                    className="classic-erp-input uppercase font-bold flex-1"
+                    style={{ height: 24 }}
+                    value={quickMaster.name}
+                    onChange={(e) => setQuickMaster((q) => ({ ...q, name: e.target.value.toUpperCase() }))}
+                    disabled={quickSaving}
+                  />
+                </label>
+                {quickMaster.kind === 'Broker' && [
+                  ['address', 'Address'],
+                  ['city', 'City'],
+                  ['mobile', 'Mobile'],
+                  ['gstin', 'GSTIN'],
+                  ['pan', 'PAN No'],
+                  ['commi', 'Comm %'],
+                ].map(([k, label]) => (
+                  <label key={k} className="flex items-center gap-3" style={{ marginTop: 6 }}>
+                    <span className="jsm-am-lbl" style={{ width: 70 }}>{label}</span>
+                    <input
+                      className={`classic-erp-input flex-1 ${k === 'commi' ? 'text-right' : 'uppercase'}`}
+                      style={{ height: 24 }}
+                      data-broker-field={k}
+                      list={k === 'city' ? 'city-options-list' : undefined}
+                      inputMode={k === 'commi' || k === 'mobile' ? 'decimal' : undefined}
+                      value={quickMaster[k] ?? ''}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => setQuickMaster((q) => ({ ...q, [k]: k === 'commi' || k === 'mobile' ? e.target.value : e.target.value.toUpperCase() }))}
+                      disabled={quickSaving}
+                    />
+                  </label>
+                ))}
+                <p style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>
+                  {quickMaster.kind === 'Broker'
+                    ? 'New broker (A/c Head BROKER). Enter = next box, Enter on the last box or Ctrl+Enter = save, Esc = go back.'
+                    : `Not in the ${quickMaster.kind.toLowerCase()} list yet. Enter = save it and fill it in, Esc = go back.`}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2" style={{ padding: '0 14px 12px' }}>
+                <button type="button" className="classic-erp-btn btn-blue" onClick={saveQuickMaster} disabled={quickSaving}>{quickSaving ? 'Saving…' : 'Save'}</button>
+                <button type="button" className="classic-erp-btn" onClick={() => closeQuickMaster(false)} disabled={quickSaving}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        )}
         <div className="classic-erp-header">
-          <span>Main Account Master</span>
+          <span>{formData.type === 'Broker' || formData.group === 'CREDITORS FOR BROKERAGE' ? 'Account Master — Broker' : 'Main Account Master'}</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -534,7 +805,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
                 {T(107, 161, 519, 'address2')}
                 {T(107, 184, 519, 'address3')}
                 {L(10, 209, 'City')}
-                <input style={at(107, 208, 234)} list="city-options-list" className="classic-erp-input uppercase" value={formData.city} onChange={setField('city')} disabled={locked} />
+                <input style={at(107, 208, 234)} list="city-options-list" className="classic-erp-input uppercase" value={formData.city} onChange={setField('city')} disabled={locked} data-enter-own="true" onKeyDown={masterFieldEnter('City', cityOptions)} title="Not in the list? Type it and press Enter to save it in City master" />
                 <datalist id="city-options-list">
                   {cityOptions.map((c) => <option key={c} value={c} />)}
                 </datalist>
@@ -545,7 +816,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
                 {L(630, 162, 'Gstin No')}
                 {T(709, 160, 181, 'gstin', { maxLength: 15, className: 'classic-erp-input font-mono uppercase font-bold' })}
                 {L(630, 187, 'StateCode')}
-                {T(709, 184, 56, 'stateCode', { className: 'classic-erp-input font-mono' })}
+                {T(709, 184, 56, 'stateCode', { className: 'classic-erp-input font-mono', maxLength: 2, inputMode: 'numeric', onChange: (e) => setFormData((prev) => ({ ...prev, ...stateFields(e.target.value) })) })}
                 {L(630, 211, 'StateName')}
                 {T(709, 208, 181, 'stateName')}
                 {L(630, 235, 'GstType')}
@@ -576,11 +847,33 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
                 {L(535, 377, 'Exp.City')}
                 {T(611, 372, 158, 'expCity')}
                 {L(10, 350, 'Broker')}
-                <div style={at(107, 347, 345)}>
-                  <ERPSelect className="classic-erp-select w-full" value={formData.brokerId} onChange={setField('brokerId')} disabled={locked} options={brokerOptions} placeholder="- Direct/No Broker -" recentKey="account-broker" />
+                <div style={at(107, 347, 290)}>
+                  <ERPSelect
+                    className="classic-erp-select w-full"
+                    value={formData.brokerId}
+                    onChange={setField('brokerId')}
+                    disabled={locked}
+                    options={brokerOptions}
+                    placeholder="- Direct/No Broker -"
+                    recentKey="account-broker"
+                    createLabel="Broker"
+                    onCreateNew={(name) => openQuickMaster('Broker', name, document.activeElement)}
+                  />
                 </div>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  style={{ ...at(401, 347, 51), height: 22, padding: 0, whiteSpace: 'nowrap', fontSize: 11 }}
+                  className="classic-erp-btn"
+                  disabled={locked}
+                  title="Add a new broker without leaving this account"
+                  onClick={(e) => openQuickMaster('Broker', '', e.currentTarget.previousElementSibling?.querySelector('input'))}
+                >+ Add</button>
                 {L(10, 374, 'Transport')}
-                {T(107, 371, 345, 'transport')}
+                {T(107, 371, 345, 'transport', { list: 'transport-options-list', className: 'classic-erp-input uppercase', 'data-enter-own': 'true', onKeyDown: masterFieldEnter('Transport', transportOptions), title: 'Not in the list? Type it and press Enter to save it in Transport master' })}
+                <datalist id="transport-options-list">
+                  {transportOptions.map((t) => <option key={t} value={t} />)}
+                </datalist>
                 {L(11, 407, 'TIN CstNo')}
                 {T(107, 405, 225, 'tinCstNo')}
                 {L(347, 410, 'Hsn Code')}
@@ -771,6 +1064,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
               type="button"
               data-action="new"
               onClick={handleNew}
+              data-autofocus={mode === 'View' ? 'true' : undefined}
               disabled={readOnly || saving}
               title="New Account (Alt+N / F2)"
             >

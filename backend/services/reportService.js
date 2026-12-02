@@ -63,6 +63,22 @@ const lastPaymentDate = async (companyId, docId) => {
  *            claim, RD, interest, oth1/oth2
  * Together they equal what the posting path writes to the bill's own paidAmount.
  */
+/** GST notes adjusted against bills (JSM T_JV_GST_BILL, kept on the note as billAdjustments): amount per bill. */
+const noteAdjustmentsByBill = async (companyId, billIds) => {
+  const map = {};
+  if (!billIds.length) return map;
+  const DebitCreditNote = require('../models/DebitCreditNote');
+  const rows = await DebitCreditNote.aggregate([
+    { $match: { companyId: new mongoose.Types.ObjectId(companyId), isReversed: { $ne: true }, isDeleted: { $ne: true }, status: { $ne: 'Cancelled' }, 'billAdjustments.invoiceId': { $in: billIds } } },
+    { $unwind: '$billAdjustments' },
+    // a note JSM's outstanding does not take off (last-year purchase / mill / job bill) stays out here too
+    { $match: { 'billAdjustments.invoiceId': { $in: billIds }, 'billAdjustments.countsInOutstanding': { $ne: false } } },
+    { $group: { _id: '$billAdjustments.invoiceId', amount: { $sum: { $ifNull: ['$billAdjustments.amount', 0] } } } },
+  ]);
+  for (const r of rows) map[String(r._id)] = r.amount;
+  return map;
+};
+
 const settlementsByBill = async (companyId, billIds) => {
   const map = {};
   if (!billIds.length) return map;
@@ -437,6 +453,8 @@ class ReportService {
       onlyDirectBillClose = false,
       /** Attach each party's ledger closing balance for side-by-side reconciliation. */
       withLedgerBalance = false,
+      /** List on-account (unadjusted) entries under each party, as JSM's "With Unadjust Entry". */
+      withUnadjust = false,
     } = filters;
 
     let partyTypes = isReceivable ? ['Customer', 'Both'] : ['Supplier', 'Both'];
@@ -450,9 +468,23 @@ class ReportService {
     if (isJob) {
       // mill / job work bills: the parties that have them, whatever their type (a mill is often a creditor in JSM)
       delete partyFilter.type;
-      const workers = (await Job.distinct('workerId', { companyId, status: { $ne: 'Cancelled' } })).map(String);
+      const workers = [...new Set([
+        ...(await Job.distinct('workerId', { companyId, status: { $ne: 'Cancelled' } })).map(String),
+        // suppliers of last-year mill / job bills carried in from JSM
+        ...(await Purchase.distinct('supplierId', { companyId, osType: isJobWork ? 'W' : 'J', isDeleted: { $ne: true } })).map(String),
+      ])];
       const wanted = partyIds.length ? workers.filter((w) => partyIds.map(String).includes(w)) : workers;
       partyFilter._id = { $in: wanted };
+    } else if (partyIds.length) {
+      // the parties picked on the form, whatever their type
+      delete partyFilter.type;
+    } else {
+      // JSM's outstanding lists every account that has a bill, whatever its head (a SUNDRY CREDITORS account can
+      // have a sales bill): the usual party types plus anyone with a bill on this side.
+      const field = isReceivable ? 'customerId' : 'supplierId';
+      const withBills = await (isReceivable ? Sales : Purchase).distinct(field, { companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true } });
+      delete partyFilter.type;
+      partyFilter.$or = [{ type: { $in: partyTypes } }, { _id: { $in: withBills } }];
     }
     if (states.length) partyFilter.state = { $in: states };
     if (msmeTypes.length) partyFilter.msmeType = { $in: msmeTypes };
@@ -462,6 +494,65 @@ class ReportService {
     if (!parties.length) return [];
     const asOnDate = asOn ? new Date(asOn) : new Date();
     const selectedPartyIds = parties.map((p) => p._id);
+
+    // (JSM process view: ledger rows only, CR-DR; job work view: also T_UNADJUST ACC_BILL A, as the purchase one)
+    const unadjParties = new Set();
+    const addUnadjusted = async (byParty, { receivable, withOpening = true }) => {
+      if (!withUnadjust || !byParty.size) return;
+      const sign = receivable ? 1 : -1;
+      const inDates = (d) => {
+        if (!d) return true;
+        const t = new Date(d);
+        if (billDateFrom && t < new Date(billDateFrom)) return false;
+        if (billDateTo) { const end = new Date(billDateTo); end.setHours(23, 59, 59, 999); if (t > end) return false; }
+        return true;
+      };
+      const LedgerMaster = require('../models/LedgerMaster');
+      const AccountingEntry = require('../models/AccountingEntry');
+      const OpeningUnadjusted = require('../models/OpeningUnadjusted');
+      const partyOids = [...byParty.keys()].map((id) => new mongoose.Types.ObjectId(id));
+      const ledgers = await LedgerMaster.find({ companyId, linkedPartyId: { $in: partyOids } }).select('_id linkedPartyId').lean();
+      const partyOfLedger = new Map(ledgers.map((l) => [String(l._id), String(l.linkedPartyId)]));
+      const addRow = (pid, row) => {
+        const bucket = byParty.get(pid);
+        if (!bucket || Math.abs(row.outstanding) < 0.005) return;
+        unadjParties.add(pid);
+        bucket.partyTotal = round2(bucket.partyTotal + row.outstanding);
+        bucket.invoices.push({
+          billType: 'Unadjusted', unadjusted: true, total: 0, paid: 0, goodsRtn: 0, addLess: 0, rg: 0,
+          paidDate: null, firstPaidDate: null, paymentCount: 0, ageDays: row.date ? Math.floor((asOnDate - new Date(row.date)) / 86400000) : 0,
+          billPaidAmount: 0, broker: null, station: bucket.party?.city || '', transport: '', haste: '', bookId: '', ...row,
+        });
+      };
+      if (ledgers.length) {
+        const lines = await AccountingEntry.aggregate([
+          { $match: { companyId: new mongoose.Types.ObjectId(companyId), status: 'Posted', isReversed: { $ne: true }, isDeleted: { $ne: true }, 'lines.onAccount': true } },
+          { $unwind: '$lines' },
+          { $match: { 'lines.onAccount': true, 'lines.ledgerId': { $in: ledgers.map((l) => l._id) } } },
+          { $project: { entryDate: 1, entryNo: 1, narration: 1, voucherType: 1, ledgerId: '$lines.ledgerId', type: '$lines.type', amount: '$lines.amount', docNo: '$lines.docNo', contraName: '$lines.contraName' } },
+        ]);
+        for (const l of lines) {
+          if (!inDates(l.entryDate)) continue;
+          const dr = l.type === 'Dr' ? Number(l.amount || 0) : 0;
+          const cr = l.type === 'Cr' ? Number(l.amount || 0) : 0;
+          addRow(partyOfLedger.get(String(l.ledgerId)), {
+            docNo: l.docNo || l.entryNo || '', date: l.entryDate, dueDate: null, creditDays: 0,
+            total: round2(dr), paid: round2(cr), outstanding: round2(sign * (dr - cr)),
+            remarks: [l.voucherType, l.contraName].filter(Boolean).join(' · '),
+          });
+        }
+      }
+      // JSM: the sales outstanding lists T_UNADJUST rows with STATUS P, the purchase outstanding those with ACC_BILL A
+      const opening = !withOpening ? [] : await OpeningUnadjusted.find({ companyId, isDeleted: { $ne: true }, partyId: { $in: partyOids }, ...(receivable ? { status: 'P' } : { accBill: 'A' }) }).lean();
+      for (const u of opening) {
+        if (!inDates(u.date)) continue;
+        addRow(String(u.partyId), {
+          docNo: u.voucherNo || '', date: u.date, dueDate: null, creditDays: 0,
+          total: 0, paid: round2(u.amount), outstanding: round2(-sign * Number(u.amount || 0)),
+          remarks: ['Last year unadjusted', u.bookName].filter(Boolean).join(' · '),
+        });
+      }
+    };
 
     // If Job Work or Mill Process, source facts from Job collection
     if (isJob) {
@@ -489,6 +580,37 @@ class ReportService {
         // Process = mill challans, JobWork = job work challans; only a challan that carries a bill is outstanding
         const jobWork = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
         if (jobWork !== isJobWork) continue;
+        // JSM import: one row per mill / job work bill, balance = NET_TOT - TDS_AMT - payments - notes (JSM's
+        // process / job outstanding views). A challan whose bill is carried by another challan has no row.
+        if (j.jsmBilled) {
+          for (const b of j.processBills || []) {
+            const billDate = b.billDate || j.receiveDate || j.issueDate;
+            if (billDateFrom && dayOf(billDate) < dayOf(billDateFrom)) continue;
+            if (billDateTo && dayOf(billDate) > dayOf(billDateTo)) continue;
+            const total = round2(b.netAmount || 0);
+            const tds = round2(b.tdsAmount || 0);
+            const paid = round2((b.paidAmount || 0) + tds);
+            const outstanding = round2(total - paid);
+            if (status === 'Pending' && Math.abs(outstanding) <= 0.01) continue;
+            if (status === 'Paid' && Math.abs(outstanding) > 0.01) continue;
+            const ageInDays = Math.max(0, Math.floor((asOnDate - new Date(billDate || Date.now())) / 86400000));
+            if (dueDaysMin != null && ageInDays < Number(dueDaysMin)) continue;
+            bucket.partyTotal = round2(bucket.partyTotal + outstanding);
+            bucket.totals.billAmt = round2(bucket.totals.billAmt + total);
+            bucket.totals.paid = round2(bucket.totals.paid + paid);
+            if (ageInDays <= 30) bucket.aging.bucket30 = round2(bucket.aging.bucket30 + outstanding);
+            else if (ageInDays <= 60) bucket.aging.bucket60 = round2(bucket.aging.bucket60 + outstanding);
+            else if (ageInDays <= 90) bucket.aging.bucket90 = round2(bucket.aging.bucket90 + outstanding);
+            else bucket.aging.bucket90Plus = round2(bucket.aging.bucket90Plus + outstanding);
+            bucket.invoices.push({
+              billId: j._id, docNo: b.billNo || j.processBillNo || j.jobCardNo, date: billDate, dueDate: null, creditDays: 0,
+              total, paid, paidDate: null, goodsRtn: 0, addLess: 0, tds, outstanding, ageDays: ageInDays, billPaidAmount: paid,
+              broker: null, station: bucket.party?.city || bucket.party?.station || '', haste: '', bookId: isProcess ? 'MILL' : 'JOB',
+              remarks: j.remark || j.processType || '',
+            });
+          }
+          continue;
+        }
         const total = round2((j.processCharges || 0) + (j.processGstAmount || 0) + (j.roundOff || 0));
         if (total <= 0.01) continue;
         const billDate = j.processBillDate || j.receiveDate || j.issueDate || j.createdAt;
@@ -534,10 +656,41 @@ class ReportService {
         });
       }
 
+      // Last-year mill (J) / job work (W) bills carried in from JSM (T_OS_BILL): JSM's process / job outstanding
+      // lists them — balance = bill - paid (last year's REC_AMT / RG_AMT and this year's payments, as imported).
+      const osBills = await Purchase.find({ companyId, osType: isJobWork ? 'W' : 'J', status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, supplierId: { $in: selectedPartyIds } }).lean();
+      for (const d of osBills) {
+        const bucket = byParty.get(String(d.supplierId));
+        if (!bucket) continue;
+        const billDate = d.date;
+        if (billDateFrom && dayOf(billDate) < dayOf(billDateFrom)) continue;
+        if (billDateTo && dayOf(billDate) > dayOf(billDateTo)) continue;
+        const total = round2(d.netAmount || 0);
+        const paid = round2(d.paidAmount || 0);
+        const outstanding = round2(total - paid);
+        if (status === 'Pending' && outstanding <= 0.01) continue;
+        if (status === 'Paid' && outstanding > 0.01) continue;
+        const ageInDays = Math.max(0, Math.floor((asOnDate - new Date(billDate || Date.now())) / 86400000));
+        if (dueDaysMin != null && ageInDays < Number(dueDaysMin)) continue;
+        bucket.partyTotal = round2(bucket.partyTotal + outstanding);
+        bucket.totals.billAmt = round2(bucket.totals.billAmt + total);
+        bucket.totals.paid = round2(bucket.totals.paid + paid);
+        if (ageInDays <= 30) bucket.aging.bucket30 = round2(bucket.aging.bucket30 + outstanding);
+        else if (ageInDays <= 60) bucket.aging.bucket60 = round2(bucket.aging.bucket60 + outstanding);
+        else if (ageInDays <= 90) bucket.aging.bucket90 = round2(bucket.aging.bucket90 + outstanding);
+        else bucket.aging.bucket90Plus = round2(bucket.aging.bucket90Plus + outstanding);
+        bucket.invoices.push({
+          billId: d._id, billType: 'PurchaseBill', docNo: d.jsmBillNo || d.supplierInvoiceNo || d.invoiceNo, date: billDate, dueDate: null, creditDays: 0,
+          total, paid, paidDate: null, goodsRtn: 0, addLess: 0, outstanding, ageDays: ageInDays, billPaidAmount: paid,
+          broker: null, station: bucket.party?.city || bucket.party?.station || '', haste: '', bookId: isProcess ? 'MILL' : 'JOB', remarks: 'Last year bill',
+        });
+      }
+
+      await addUnadjusted(byParty, { receivable: false, withOpening: isJobWork });
       const lines = [];
       for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
         if (!invoices.length) continue;
-        if (status === 'Pending' && partyTotal <= 0.01) continue;
+        if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id))) continue;
         lines.push({
           partyId: party._id,
           partyName: party.name,
@@ -573,6 +726,8 @@ class ReportService {
         : fyStart;
     }
     Object.assign(docFilter, dateQuery);
+    // JSM's purchase outstanding lists purchase bills only: a last-year mill (J) / job (W) / other (V) bill is not one
+    if (!isReceivable) docFilter.osType = { $nin: ['J', 'W', 'V'] };
 
     const documents = isReceivable
       ? await Sales.find(docFilter).lean()
@@ -582,9 +737,10 @@ class ReportService {
     // Two more batched reads and the whole report has its facts — no per-bill round-trips.
     const billIds = documents.map((d) => d._id);
     const invoiceNos = [...new Set(documents.map((d) => d.invoiceNo || d.billNo).filter(Boolean))];
-    const [settlements, returns] = await Promise.all([
+    const [settlements, returns, noteAdj] = await Promise.all([
       settlementsByBill(companyId, billIds),
       returnsByBill(companyId, isReceivable ? 'Sales' : 'Purchase', selectedPartyIds, invoiceNos),
+      noteAdjustmentsByBill(companyId, billIds),
     ]);
 
     const byParty = new Map();
@@ -604,8 +760,11 @@ class ReportService {
 
       // Balance = what was billed, less cash received, less non-cash adjustments,
       // less goods sent back. Every term is a stored figure, none of it inferred.
-      const paid = round2(s.paid);
-      const addLess = round2(s.addLess);
+      // A bill carried in from last year (JSM T_OS_BILL) brings what was already received / returned on it
+      // then (REC_AMT + RG_AMT) — JSM's balance takes it off: NET - REC_AMT - RG_AMT - this year's adjustments.
+      const paid = round2(s.paid + Number(doc.openingPaid || 0));
+      // non-cash: discount / TDS / RG ... on vouchers, plus GST notes adjusted against this bill
+      const addLess = round2(s.addLess + Number(noteAdj[String(doc._id)] || 0));
       const outstanding = round2(total - paid - addLess - goodsRtn);
 
       if (status === 'Pending' && outstanding <= 0.01) continue;
@@ -646,7 +805,9 @@ class ReportService {
 
       bucket.invoices.push({
         billId: doc._id,
-        docNo,
+        billType: isReceivable ? 'SalesInvoice' : 'PurchaseBill',
+        // the number JSM shows: a purchase by the supplier's bill no., a last-year bill by its own JSM number
+        docNo: doc.jsmBillNo || (!isReceivable && doc.supplierInvoiceNo) || docNo,
         date: doc.date,
         dueDate: doc.dueDate || (doc.creditDays ? new Date(new Date(doc.date).getTime() + doc.creditDays * 86400000) : null),
         creditDays: doc.creditDays || 0,
@@ -663,13 +824,19 @@ class ReportService {
         // The bill's own running figure — shown so a drift between the report and the
         // document itself is visible rather than hidden.
         billPaidAmount: round2(doc.paidAmount || 0),
-        broker: doc.brokerId || null,
-        station: doc.station || '',
+        broker: doc.brokerId || bucket.party?.brokerId || null,
+        station: doc.station || bucket.party?.station || bucket.party?.city || '',
+        transport: doc.transport || bucket.party?.transport || '',
         haste: doc.haste || '',
         bookId: doc.bookId || '',
         remarks: doc.remarks || '',
       });
     }
+
+    // "With Unadjust Entry" (JSM default ticked): money posted on account, not against a bill — JSM's
+    // ACC_PAY='A' ledger rows (balance DR-CR) and last year's unadjusted receipts/payments (T_UNADJUST, -REC_AMT);
+    // the creditor side shows them with the opposite sign, as JSM's purchase outstanding does.
+    await addUnadjusted(byParty, { receivable: isReceivable });
 
     // Ledger balances for the whole company in ONE pass, then mapped by linked party —
     // never a statement call per party. Read-only: Outstanding never writes to the ledger.
@@ -690,7 +857,8 @@ class ReportService {
     const lines = [];
     for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
       if (!invoices.length) continue;
-      if (status === 'Pending' && partyTotal <= 0.01) continue;
+      // a party with an unadjusted (on-account) line is listed as JSM does, even when it nets to nil / advance
+      if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id))) continue;
       const led = ledgerByParty ? ledgerByParty[String(party._id)] : null;
       lines.push({
         ...(led ? {
@@ -1127,6 +1295,7 @@ class ReportService {
     const rows = [];
     purchases.forEach((p) => {
       rows.push({
+        _id: p._id,
         date: p.date,
         docType: 'Purchase',
         docNo: p.invoiceNo || p.billNo,
@@ -1168,6 +1337,7 @@ class ReportService {
 
     return sales
       .map((s) => ({
+        _id: s._id,
         date: s.date,
         docType: 'Sales',
         docNo: s.invoiceNo,

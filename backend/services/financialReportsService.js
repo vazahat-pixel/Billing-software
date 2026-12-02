@@ -20,12 +20,17 @@ function categorizeLedger(ledger, partyType) {
 
   if (accountType === 'Bank') return 'BANK BALANCE';
   if (accountType === 'Cash') return 'CASH-IN-HAND';
-  if (accountType === 'Tax') return 'DUTIES & TAXES';
+  if (accountType === 'Tax' || (accountType !== 'Party' && (name.startsWith('TDS') || name.includes('TDS ') || name.includes(' TDS') || name.startsWith('GST') || name.includes('GST ') || name.includes(' GST')))) return 'DUTIES & TAXES';
 
   if (accountType === 'Party') {
+    // JSM keeps Broker (jobwork bill dalali) and Job Worker/Mill (process bill) apart from
+    // ordinary Supplier/Customer — confirmed against the owner's own JSM Trial Balance print
+    // (03/11/2026): BROKER sat under "CREDITORS FOR JOBWORK", the mills under "CREDITORS FOR
+    // PROCESS", separate from "SUNDRY CREDITORS".
+    if (partyType === 'Broker') return 'CREDITORS FOR JOBWORK';
     if (partyType === 'Job Worker') return 'CREDITORS FOR PROCESS';
     if (partyType === 'Customer') return 'SUNDRY DEBTORS';
-    if (partyType === 'Supplier' || partyType === 'Broker') return 'SUNDRY CREDITORS';
+    if (partyType === 'Supplier') return 'SUNDRY CREDITORS';
     return group === 'Assets' ? 'SUNDRY DEBTORS' : 'SUNDRY CREDITORS';
   }
 
@@ -91,7 +96,7 @@ class FinancialReportsService {
     const groupMap = new Map();
     for (const b of filtered) {
       const party = b.ledger.linkedPartyId ? partiesById.get(String(b.ledger.linkedPartyId)) : null;
-      const category = categorizeLedger(b.ledger, party?.type);
+      const category = jsmCategory(b.ledger, party?.type); // JSM head of an imported account, else the derived category
       if (!groupMap.has(category)) groupMap.set(category, []);
       groupMap.get(category).push({
         ledgerId: b.ledgerId,
@@ -157,8 +162,10 @@ class FinancialReportsService {
       return s + (b.type === 'Dr' ? b.balance : -b.balance);
     }, 0));
 
-    const directIncome = income.filter((b) => /direct/i.test(b.ledger.subGroup || ''));
-    const directExpense = expenses.filter((b) => /direct/i.test(b.ledger.subGroup || ''));
+    // Word-boundary match: "Indirect Expense" contains the substring "direct" too, so a plain
+    // /direct/i would wrongly count every indirect ledger as direct and inflate Gross Profit.
+    const directIncome = income.filter((b) => /\bdirect\b/i.test(b.ledger.subGroup || ''));
+    const directExpense = expenses.filter((b) => /\bdirect\b/i.test(b.ledger.subGroup || ''));
     const grossIncome = round2(directIncome.reduce((s, b) => s + (b.type === 'Cr' ? b.balance : -b.balance), 0));
     const grossExpense = round2(directExpense.reduce((s, b) => s + (b.type === 'Dr' ? b.balance : -b.balance), 0));
 
@@ -166,6 +173,14 @@ class FinancialReportsService {
       period: { from: from || null, to: to || null },
       income,
       expenses,
+      // The Trading / direct-vs-indirect split (additive; existing callers that only use the
+      // totals/grossProfit/netProfit figures are unaffected) — direct items make up the Trading
+      // Account, the rest make up the Profit & Loss Account below it, as JSM's own two-block
+      // GridReports print shows (confirmed against the owner's own JSM, 03/11/2026).
+      directIncome,
+      directExpense,
+      indirectIncome: income.filter((b) => !directIncome.includes(b)),
+      indirectExpense: expenses.filter((b) => !directExpense.includes(b)),
       totalIncome,
       totalExpenses,
       grossProfit: round2(grossIncome - grossExpense),
@@ -649,6 +664,8 @@ class FinancialReportsService {
 }
 
 function isTradingLedger(ledger) {
+  // an account brought from JSM: its own head decides (TRADING EXPENSE / INCOME vs PROFIT & LOSS ...)
+  if (ledger.jsmHead) return /^TRADING\b/i.test(String(ledger.jsmHead).trim());
   const sub = String(ledger.subGroup || '').toUpperCase();
   const name = String(ledger.name || '').toUpperCase();
   if (/DIRECT|TRADING/.test(sub)) return true;

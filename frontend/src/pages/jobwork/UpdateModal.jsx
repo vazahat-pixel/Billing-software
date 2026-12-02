@@ -11,6 +11,8 @@ import PuBillLookupModal from './PuBillLookupModal';
 import { buildPuBillRows } from './puBillLookupUtils';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import AccountMasterModal from '../masters/AccountMasterModal';
+import { isJobWorkEntry } from '../../utils/jobWorkKind';
+import { isJobWorkParty } from '../../utils/partyFilter';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -105,8 +107,14 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
 
   const locked = mode === 'View';
 
+  // Job Issue only handles Job Work challans — never Mill/Process challans
+  const jobOnlyEntries = useMemo(
+    () => (jobWorkEntries || []).filter(isJobWorkEntry),
+    [jobWorkEntries]
+  );
+
   const bookJobs = useMemo(() => {
-    const list = [...(jobWorkEntries || [])].sort((a, b) => {
+    const list = [...jobOnlyEntries].sort((a, b) => {
       const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
       const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
       if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
@@ -121,7 +129,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
       unique.push(job);
     }
     return unique;
-  }, [jobWorkEntries]);
+  }, [jobOnlyEntries]);
 
   const filteredChallans = useMemo(() => {
     const q = findSearch.trim().toLowerCase();
@@ -195,7 +203,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
   const partyOptions = useMemo(
     () =>
       (parties || [])
-        .filter((p) => ['Job Worker', 'Both', 'Supplier'].includes(p.type) || (p.group || '').toUpperCase().includes('JOB'))
+        .filter(isJobWorkParty)
         .map((p) => ({
           value: p._id || p.id,
           label: p.name,
@@ -220,7 +228,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
   }, [selectedParty]);
 
   const jobOptions = useMemo(() => {
-    const list = [...(jobWorkEntries || [])];
+    const list = [...jobOnlyEntries];
     list.sort((a, b) => {
       const da = new Date(a.issueDate || a.createdAt || 0).getTime();
       const db = new Date(b.issueDate || b.createdAt || 0).getTime();
@@ -228,9 +236,9 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     });
     return list.map((j) => ({
       value: j._id || j.id,
-      label: `${j.jobCardNo || j.challanNo || '-'} · ${j.workerId?.name || 'Mill'} · ${Number(j.issueQty || 0).toFixed(2)} mts`,
+      label: `${j.jobCardNo || j.challanNo || '-'} · ${j.workerId?.name || 'Job Worker'} · ${Number(j.issueQty || 0).toFixed(2)} mts`,
     }));
-  }, [jobWorkEntries]);
+  }, [jobOnlyEntries]);
 
   // One Challan No can carry several item lines to the same Job Party in a single save —
   // each line becomes its own trackable Job Card (Job Receive matches against it later),
@@ -441,7 +449,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
   };
 
   const openNewParty = (search = '') => {
-    setAccountModal({ name: search || '', group: 'JOB WORKER' });
+    setAccountModal({ name: search || '', group: 'CREDITORS FOR JOBWORK', type: 'Job Worker' });
   };
 
   const handleAccountSuccess = (newAccount) => {
@@ -500,7 +508,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
           }, 100);
           return;
         }
-        const list = [...(useStore.getState().jobWorkEntries || [])].sort((a, b) => {
+        const list = (useStore.getState().jobWorkEntries || []).filter(isJobWorkEntry).sort((a, b) => {
           const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
           const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
           if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
@@ -691,7 +699,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     setSelectedJobId('');
     setFindOpen(false);
     setActiveItemId('');
-    const maxChallan = (useStore.getState().jobWorkEntries || []).reduce((max, j) => {
+    const maxChallan = (useStore.getState().jobWorkEntries || []).filter(isJobWorkEntry).reduce((max, j) => {
       const num = parseInt(String(j.challanNo || j.jobCardNo || '').replace(/\D/g, ''), 10);
       return !isNaN(num) && num > max ? num : max;
     }, 0);
@@ -743,7 +751,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
   const loadJob = (id, targetMode = 'View') => {
     setSelectedJobId(id);
     if (!id) return;
-    const job = (jobWorkEntries || []).find((j) => String(j._id || j.id) === String(id));
+    const job = jobOnlyEntries.find((j) => String(j._id || j.id) === String(id));
     if (!job) return;
 
     setMode(targetMode);
@@ -763,7 +771,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
 
     const baseCh = String(job.challanNo || '').trim();
     const siblingJobs = baseCh
-      ? (jobWorkEntries || []).filter(
+      ? jobOnlyEntries.filter(
           (j) =>
             String(j.challanNo || '').trim() === baseCh &&
             String(j.workerId?._id || j.workerId || '') === String(job.workerId?._id || job.workerId || '')
@@ -956,8 +964,8 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     if (overIssued) {
       const [lotId, totalQty] = overIssued;
       const lot = (inventoryLots || []).find((iv) => String(iv._id || iv.id) === lotId);
-      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Qty ${totalQty.toFixed(2)} exceeds available stock (${Number(lot?.remainingMtrs || 0).toFixed(2)})`);
-      return;
+      // JSM lets stock go below zero: warn, do not stop the save
+      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Qty ${totalQty.toFixed(2)} exceeds available stock (${Number(lot?.remainingMtrs || 0).toFixed(2)}) — stock will go negative`);
     }
     const overIssuedPcs = [...pcsByLot.entries()].find(([lotId, totalPcs]) => {
       const lot = (inventoryLots || []).find((iv) => String(iv._id || iv.id) === lotId);
@@ -966,8 +974,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     if (overIssuedPcs) {
       const [lotId, totalPcs] = overIssuedPcs;
       const lot = (inventoryLots || []).find((iv) => String(iv._id || iv.id) === lotId);
-      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Pcs ${totalPcs} exceeds available stock (${Number(lot?.remainingPcs || 0)})`);
-      return;
+      notifyWarning(`Lot ${lot?.lotId || lotId} — combined Pcs ${totalPcs} exceeds available stock (${Number(lot?.remainingPcs || 0)}) — stock will go negative`);
     }
 
     setSaving(true);
@@ -987,7 +994,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
           date: header.date,
           lotId: line.lotId,
           workerId: header.partyId,
-          processType: 'Process Charge',
+          processType: 'Job Work',
           workKind: 'Job',
           issueQty: Number(line.qty) || 0,
           issuePcs: Number(line.pcs) || 0,
@@ -1014,7 +1021,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
       notifySuccess(`Job Issue saved — ${ok} challan(s) issued`);
       await Promise.all([fetchJobs(), fetchInventory()]);
       const savedChallanNo = header.challanNo;
-      const freshList = (useStore.getState().jobWorkEntries || []).sort((a, b) => {
+      const freshList = (useStore.getState().jobWorkEntries || []).filter(isJobWorkEntry).sort((a, b) => {
         const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
         const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
         if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
@@ -1102,7 +1109,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
         bare
       >
         {({ WindowControls }) => (
-          <div className="classic-erp-window erp-density erp-job-issue-window flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined}>
+          <div className="classic-erp-window erp-density erp-job-issue-window flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined} data-erp-bill data-erp-mode={mode}>
             <ErpBusyOverlay show={bootLoading} message="Loading job issue registry…" />
             <ErpBusyOverlay show={!bootLoading && saving} message="Saving job issue entries…" />
 

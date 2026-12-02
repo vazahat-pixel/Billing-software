@@ -158,6 +158,11 @@ class LedgerEngineService {
             docNo: d.voucherNo,
             chequeNo: d.chequeNo || '',
             remarks,
+            // bankName/billNos kept separately (additive) so a consumer that prints them as JSM
+            // does — the voucher's own line, then an indented "Bill No.:X" line — doesn't have to
+            // re-parse the combined `remarks` string.
+            bankName,
+            billNos,
             accBill: d.accBill || 'B',
             scCode: d.scCode || 'SCC',
           };
@@ -231,7 +236,7 @@ class LedgerEngineService {
     if (mongoose.Types.ObjectId.isValid(cleanId)) {
       ledger = await LedgerMaster.findOne({ _id: cleanId, companyId });
     }
-    if (!ledger) {
+    if (!ledger && mongoose.Types.ObjectId.isValid(cleanId)) {
       ledger = await LedgerMaster.findOne({ companyId, linkedPartyId: cleanId });
     }
     if (!ledger) {
@@ -359,6 +364,8 @@ class LedgerEngineService {
               billVoucherNo: src.docNo || entry.entryNo,
               chequeNo: src.chequeNo || '',
               remarks: src.remarks || opp.narration || '',
+              bankName: src.bankName || '',
+              billNos: src.billNos || '',
               accBill: src.accBill || (['SalesInvoice', 'PurchaseBill', 'Sales', 'Purchase'].includes(entry.voucherType || entry.refType) ? 'B' : (entry.voucherType === 'Contra' ? 'A' : 'B')),
               cp: src.scCode || 'SCC',
               contraShortCode: src.scCode || 'SCC',
@@ -419,6 +426,8 @@ class LedgerEngineService {
             billVoucherNo: src.docNo || entry.entryNo,
             chequeNo: src.chequeNo || '',
             remarks: src.remarks || '',
+            bankName: src.bankName || '',
+            billNos: src.billNos || '',
             accBill: src.accBill || (['SalesInvoice', 'PurchaseBill', 'Sales', 'Purchase'].includes(entry.voucherType || entry.refType) ? 'B' : (entry.voucherType === 'Contra' ? 'A' : 'B')),
             cp: src.scCode || 'SCC',
             contraShortCode: src.scCode || 'SCC',
@@ -426,8 +435,10 @@ class LedgerEngineService {
             narration: line.narration || entry.narration || '',
             particulars,
             contraAccount: particulars,
-            debit: line.type === 'Dr' ? round2(line.amount) : 0,
-            credit: line.type === 'Cr' ? round2(line.amount) : 0,
+            // a JSM-imported row JSM printed with a minus in the other column (Round Off Dr -0.85) prints as JSM did;
+            // the running balance is the same either way
+            debit: line.jsmColumn && line.jsmColumn !== line.type ? (line.jsmColumn === 'Dr' ? -round2(line.amount) : 0) : (line.type === 'Dr' ? round2(line.amount) : 0),
+            credit: line.jsmColumn && line.jsmColumn !== line.type ? (line.jsmColumn === 'Cr' ? -round2(line.amount) : 0) : (line.type === 'Cr' ? round2(line.amount) : 0),
             runningBalance: round2(Math.abs(current)),
             balanceType: current >= 0 ? 'Dr' : 'Cr',
             refType: entry.refType,

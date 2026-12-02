@@ -34,6 +34,11 @@ const ItemSchema = new mongoose.Schema({
   mrp: { type: Number, default: 0 },
   openingStock: { type: Number, default: 0 },
   openingPcs: { type: Number, default: 0 },
+  /** JSM import: the three openings JSM keeps apart (finish OP_, grey G_OP_, at mill M_OP_) — its stock reports read each. */
+  jsmOpening: {
+    qty: Number, pcs: Number, kgs: Number, greyQty: Number, greyPcs: Number, greyKgs: Number,
+    millQty: Number, millPcs: Number, millKgs: Number, itemCode: Number,
+  },
   openingQty: { type: Number, default: 0 },
   openingRate: { type: Number, default: 0 },
   openingValue: { type: Number, default: 0 },

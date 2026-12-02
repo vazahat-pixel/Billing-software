@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
@@ -53,7 +54,7 @@ import { useConfig } from '../context/ConfigContext';
 import { isFlagEnabled } from '../utils/configHelpers';
 import { toast } from '../store/useToastStore';
 import { CardGridLoader, InlineLoader, TopProgressBar } from '../components/ui/loaders';
-import { buildReportsMenuItems } from '../utils/reportTree';
+import { buildReportsMenuItems, JSM_OTHERS_TREE } from '../utils/reportTree';
 
 // Daily-path modals — eager so click → form is instant (no blank Suspense wait)
 import SalesModal from './sales/SalesModal';
@@ -104,6 +105,22 @@ const CuttingBeamEntryModal = lazy(() => import('./inventory/CuttingBeamEntryMod
 const JobWorkerMaster = lazy(() => import('./masters/JobWorkerMaster'));
 const InventoryPage = lazy(() => import('./inventory/InventoryPage'));
 const Gst3bMonthlyModal = lazy(() => import('./gst/Gstr3bJsmReport'));
+
+/** The entries of one menu level (a section's dropdown or one side flyout), in screen order. */
+const menuListItems = (container) => (container
+  ? [...container.querySelectorAll(':scope > button.erp-menu-item, :scope > .erp-menu-item-row > button.erp-menu-item')]
+    .filter((b) => !b.disabled && b.offsetParent !== null)
+  : []);
+const focusMenuList = (container, last = false) => {
+  const list = menuListItems(container);
+  (last ? list[list.length - 1] : list[0])?.focus();
+};
+const JsmGstr1Screen = lazy(() => import('../jsm/JsmGstr1Screen'));
+const JsmLedgerOsDiffScreen = lazy(() => import('../jsm/JsmLedgerOsDiffScreen'));
+const JsmTdsAddressScreen = lazy(() => import('../jsm/JsmTdsAddressScreen'));
+const JsmImportBankScreen = lazy(() => import('../jsm/JsmImportBankScreen'));
+const JsmEwayBulkScreen = lazy(() => import('../jsm/JsmEwayBulkScreen'));
+const JsmGstr2Screen = lazy(() => import('../jsm/JsmGstr2Screen'));
 const GstinJsmReport = lazy(() => import('./gst/GstinJsmReport'));
 const Gstr1Modal = lazy(() => import('./gst/Gstr1JsmReport'));
 const Gst2bMatchingModal = lazy(() => import('./gst/GstModals').then((m) => ({ default: m.Gst2bMatchingModal })));
@@ -187,32 +204,34 @@ const idOf = (value) => {
 const ledgerRefId = (row) => idOf(row?.refId);
 
 async function resolveSaleDoc(sales, refId, docNo) {
+   const cleanDoc = String(docNo || '').trim();
    const found = (sales || []).find((s) =>
       (refId && idOf(s._id || s.id) === refId) ||
-      (docNo && (s.invoiceNo === docNo || s.billNo === docNo))
+      (cleanDoc && (s.invoiceNo === cleanDoc || s.billNo === cleanDoc))
    );
    if (Array.isArray(found?.items) && found.items.length) return found;
-   const id = idOf(found?._id || found?.id) || refId;
+   const id = idOf(found?._id || found?.id) || refId || cleanDoc;
    if (!id) return null;
    try {
       const full = await salesApi.get(id);
-      return Array.isArray(full?.items) ? full : null;
+      return Array.isArray(full?.items) ? full : (found || null);
    } catch {
       return Array.isArray(found?.items) ? found : null;
    }
 }
 
 async function resolvePurchaseDoc(purchases, refId, docNo) {
+   const cleanDoc = String(docNo || '').trim();
    const found = (purchases || []).find((p) =>
       (refId && idOf(p._id || p.id) === refId) ||
-      (docNo && (p.invoiceNo === docNo || p.billNo === docNo || p.supplierInvoiceNo === docNo))
+      (cleanDoc && (p.invoiceNo === cleanDoc || p.billNo === cleanDoc || p.supplierInvoiceNo === cleanDoc))
    );
    if (Array.isArray(found?.items) && found.items.length) return found;
-   const id = idOf(found?._id || found?.id) || refId;
+   const id = idOf(found?._id || found?.id) || refId || cleanDoc;
    if (!id) return null;
    try {
       const full = await purchasesApi.get(id);
-      return Array.isArray(full?.items) ? full : null;
+      return Array.isArray(full?.items) ? full : (found || null);
    } catch {
       return Array.isArray(found?.items) ? found : null;
    }
@@ -626,6 +645,16 @@ const Dashboard = () => {
       }
    }, [user?.companyId, user?.role, fetchDashboardSummary, fetchBooks]);
 
+   // A bill, voucher or challan saved anywhere changes these lists; recount the cards a moment later
+   // (one recount for a burst of changes) instead of only on login and the Sync button.
+   const firstListsRender = useRef(true);
+   useEffect(() => {
+      if (firstListsRender.current) { firstListsRender.current = false; return undefined; }
+      if (!user?.companyId && user?.role !== 'super_admin') return undefined;
+      const t = setTimeout(() => { fetchDashboardSummary(); }, 800);
+      return () => clearTimeout(t);
+   }, [sales, purchases, vouchers, notes, jobWorkEntries, user?.companyId, user?.role, fetchDashboardSummary]);
+
    useEffect(() => {
       if (!user?.companyId || user?.role === 'super_admin') return;
       const dismissed = sessionStorage.getItem('erp_onboarding_dismissed');
@@ -696,7 +725,9 @@ const Dashboard = () => {
       return list;
    }, [storeBooks, ledgers]);
 
-   const toggleModal = (key, val) => {
+   // opts.askBook: the user opened the screen (toolbar / menu / hotkey) — ask for the book every time, as
+   // JSM does. Opening a particular bill from a ledger / report keeps the book already chosen.
+   const toggleModal = (key, val, opts = {}) => {
       if (val === true && CORE_MODULES_WITH_BOOKS.includes(key)) {
          const available = getAvailableBooksForModule(key);
 
@@ -709,8 +740,14 @@ const Dashboard = () => {
             return;
          }
 
-         // 2. Previously Selected Book: If user already selected a book in this session, reuse it directly!
-         if (selectedBooks[key]) {
+         // 2. Already open: bring that window forward instead of asking again. Otherwise ask every
+         //    time, as JSM does (it used to remember the first choice for the whole session).
+         if (modals[key]) {
+            yieldOtherWindows(key);
+            setModals(prev => ({ ...prev, [key]: true }));
+            return;
+         }
+         if (!opts.askBook && selectedBooks[key]) {
             yieldOtherWindows(key);
             setModals(prev => ({ ...prev, [key]: true }));
             return;
@@ -820,10 +857,47 @@ const Dashboard = () => {
    };
 
    const [jsmReportForm, setJsmReportForm] = useState(null);
+   const [jsmGstr1Form, setJsmGstr1Form] = useState(null);
+   // JSM's desk icons open its own report windows: 2B MATCHING = "2B Matching New (Re-Concilation)",
+   // R-1 ERRORCHEK = "Gstr-1 Error Checking" (not the older summary screens)
+   useEffect(() => {
+      const routes = { gst2bMatching: 'Rpt_Match2B_Report_Tejas', gstr1Errorchek: 'Stp_Gst_OutWrad_ErrorCheck' };
+      const open = Object.keys(routes).find((k) => modals[k]);
+      if (!open) return;
+      setModals((prev) => ({ ...prev, [open]: false }));
+      setJsmReportForm(routes[open]);
+   }, [modals.gst2bMatching, modals.gstr1Errorchek]);
    const [gstinJsmKind, setGstinJsmKind] = useState('gstinPurchase');
 
    const openReportLeaf = (leafId) => {
       openReportsHub('summary', leafId);
+   };
+
+   /** Opens whichever screen a Reports / Others Reports entry points at. Shared by both menus. */
+   const openReportExternal = (node) => {
+      const ext = typeof node === 'string' ? node : node?.external;
+      if (ext === 'jsmReport') setJsmReportForm(node.jsmForm);
+      else if (ext === 'jsmGstr1') setJsmGstr1Form(node.jsmForm);
+      else if (ext === 'gstReports' && node?.reportKind === 'gst3b') toggleModal('gst3bMonthly', true);
+      else if (ext === 'gstReports' && GSTIN_JSM_FORMS[node?.reportKind]) setJsmReportForm(GSTIN_JSM_FORMS[node.reportKind]);
+      else if (ext === 'gstReports') {
+         setGstExcelVersion(node?.templateVersion || null);
+         openGstReport(node?.reportKind || 'gstr1');
+      }
+      else if (ext === 'gstr1') openGstReport('gstr1');
+      else if (ext === 'finalReport') {
+         setFinalReportKind(node.reportKind || 'groupList');
+         setModals((prev) => ({ ...prev, finalReport: true }));
+      } else if (ext === 'fasCheck') {
+         setFasCheckKind(node?.reportKind || 'interest');
+         setModals((prev) => ({ ...prev, fasCheck: true }));
+      } else if (ext === 'stockLedger') {
+         setStockLedgerKind(node.reportKind || 'stockMts');
+         setModals((prev) => ({ ...prev, stockLedger: true }));
+      } else if (ext === 'outstanding' || ext === 'outstandingSalesFull') {
+         yieldOtherWindows('outstanding');
+         setModals((prev) => ({ ...prev, outstanding: true, outstandingSalesFull: true }));
+      } else if (ext) toggleModal(ext, true);
    };
 
    const [companyPanel, setCompanyPanel] = useState('list');
@@ -849,7 +923,7 @@ const Dashboard = () => {
          const ctrl = e.ctrlKey || e.metaKey;
          if (ctrl && !e.altKey && !e.shiftKey && key === 's') {
             e.preventDefault();
-            toggleModal('sales', true);
+            toggleModal('sales', true, { askBook: true });
             return;
          }
          if (!ctrl && !e.altKey && !e.shiftKey && (e.key === 'F2' || e.key === 'F3')) {
@@ -868,13 +942,13 @@ const Dashboard = () => {
          }
          if (!e.altKey || ctrl || e.shiftKey) return;
          const open = {
-            s: () => toggleModal('sales', true),
-            p: () => toggleModal('purchase', true),
+            s: () => toggleModal('sales', true, { askBook: true }),
+            p: () => toggleModal('purchase', true, { askBook: true }),
             r: () => openReportsHub('summary'),
-            l: () => toggleModal('ledger', true),
-            b: () => toggleModal('receipt', true),
-            y: () => toggleModal('payment', true),
-            m: () => toggleModal('millIssue', true),
+            l: () => { setLedgerOpenSeed(null); toggleModal('ledger', true); },
+            b: () => toggleModal('receipt', true, { askBook: true }),
+            y: () => toggleModal('payment', true, { askBook: true }),
+            m: () => toggleModal('millIssue', true, { askBook: true }),
             g: () => toggleModal('gstr1', true),
             o: () => toggleModal('outstanding', true),
          }[key];
@@ -888,8 +962,8 @@ const Dashboard = () => {
 
    useEffect(() => {
       const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-      const triggers = () => [...document.querySelectorAll('.erp-menu-bar .erp-menu-trigger')];
-      const openItems = () => [...document.querySelectorAll('.erp-menu-dropdown button.erp-menu-item')].filter((el) => el.offsetParent !== null);
+      // The section buttons only — never the bar's Exit (logout) button.
+      const triggers = () => [...document.querySelectorAll('.erp-menu-bar .erp-menu-trigger')].filter((b) => !b.hasAttribute('data-menu-exit'));
       // A plain Alt press-and-release focuses the menu bar, as in JSM (Windows menus); F10 is JSM's Help.
       let altAlone = false;
       const onAltDown = (e) => { altAlone = e.key === 'Alt' && !e.ctrlKey && !e.shiftKey && !e.metaKey; };
@@ -929,39 +1003,94 @@ const Dashboard = () => {
             next?.focus();
             return;
          }
+         // ── Menu bar, Windows / JSM style: Left/Right between sections, Down into the list, Up/Down in a
+         // list, Right (or Enter) opens a side list and goes into it, Left (or Esc) comes back out of it.
          const onTrigger = el?.closest?.('.erp-menu-trigger');
-         const inMenu = el?.closest?.('.erp-menu-dropdown');
+         const item = el?.closest?.('button.erp-menu-item');
+         const inMenu = item && item.closest('.erp-menu-dropdown') ? item : null;
          if (!onTrigger && !inMenu) return;
-         if (e.key === 'Escape') {
-            e.preventDefault();
-            setOpenMenuSection(null);
-            setOpenFlyoutPath(null);
-            return;
-         }
-         if (onTrigger && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+         const pathOf = (b) => b?.getAttribute('data-menu-path') || null;
+         const levelOf = (b) => b.closest('.erp-menu-flyout, .erp-menu-dropdown');
+         const ownerOf = (level) => (level?.classList.contains('erp-menu-flyout')
+            ? level.parentElement?.querySelector(':scope > button.erp-menu-item') : null);
+         const sectionTrigger = (b) => b.closest('.erp-menu-dropdown')?.parentElement?.querySelector(':scope > .erp-menu-trigger');
+         const goSection = (from, dir) => {
             const list = triggers();
-            const i = list.indexOf(onTrigger);
+            const i = list.indexOf(from);
             if (i < 0) return;
-            e.preventDefault();
-            const next = list[(i + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length];
+            const next = list[(i + dir + list.length) % list.length];
             next?.focus();
-            next?.click();
+            next?.click(); // opens it; the click puts the cursor on its first entry
+         };
+         const stop = () => { e.preventDefault(); e.stopPropagation(); };
+
+         if (onTrigger) {
+            if (e.key === 'Escape') { stop(); setOpenMenuSection(null); setOpenFlyoutPath(null); return; }
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { stop(); goSection(onTrigger, e.key === 'ArrowRight' ? 1 : -1); return; }
+            if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowUp') {
+               stop();
+               if (!onTrigger.classList.contains('erp-menu-trigger--open')) onTrigger.click();
+               focusMenuList(onTrigger.parentElement?.querySelector(':scope > .erp-menu-dropdown'), e.key === 'ArrowUp');
+            }
             return;
          }
-         if (onTrigger && (e.key === 'ArrowDown' || e.key === 'Enter')) {
-            e.preventDefault();
-            if (!document.querySelector('.erp-menu-dropdown')) onTrigger.click();
-            setTimeout(() => openItems()[0]?.focus(), 30);
+
+         const level = levelOf(inMenu);
+         const owner = ownerOf(level);
+         const isParent = inMenu.classList.contains('erp-menu-item--parent');
+         const backOut = () => {
+            // close this side list and put the cursor back on the entry that opened it
+            const ownerLevel = levelOf(owner);
+            setOpenFlyoutPath(pathOf(ownerOf(ownerLevel)));
+            owner.focus();
+         };
+         const goIn = () => {
+            // rendered at once, so a fast next key press already lands inside the side list
+            flushSync(() => setOpenFlyoutPath(pathOf(inMenu)));
+            focusMenuList(inMenu.parentElement?.querySelector(':scope > .erp-menu-flyout'));
+         };
+
+         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+            const list = menuListItems(level);
+            const i = list.indexOf(inMenu);
+            if (i < 0) return;
+            stop();
+            const next = e.key === 'Home' ? list[0]
+               : e.key === 'End' ? list[list.length - 1]
+               : list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length];
+            // moving within a list closes any side list another entry had open
+            setOpenFlyoutPath(pathOf(owner));
+            next?.focus();
             return;
          }
-         if (inMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-            const list = openItems();
-            const i = list.indexOf(el.closest('button') || el);
-            if (i < 0) return;
-            e.preventDefault();
-            const next = list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length];
-            next?.focus();
+         if (e.key === 'ArrowRight') {
+            stop();
+            if (isParent) goIn();
+            else goSection(sectionTrigger(inMenu), 1);
+            return;
          }
+         if (e.key === 'ArrowLeft') {
+            stop();
+            if (owner) backOut();
+            else goSection(sectionTrigger(inMenu), -1);
+            return;
+         }
+         if ((e.key === 'Enter' || e.key === ' ') && isParent) {
+            stop();
+            goIn();
+            return;
+         }
+         if (e.key === 'Escape') {
+            stop();
+            if (owner) backOut();
+            else {
+               const trig = sectionTrigger(inMenu);
+               setOpenMenuSection(null);
+               setOpenFlyoutPath(null);
+               trig?.focus();
+            }
+         }
+         // Enter on an ordinary entry: the browser presses the button, which opens the screen.
       };
       window.addEventListener('keydown', onMenuKey, true);
       window.addEventListener('keydown', onAltDown, true);
@@ -973,8 +1102,35 @@ const Dashboard = () => {
       };
    }, []);
 
+   // The quick-toolbar sidebar's width, read by the bill windows (useErpWindow / erp-polish.css) so they open
+   // beside it instead of over it. Cleared when the shell unmounts (login, admin pages).
+   useEffect(() => {
+      const root = document.documentElement;
+      if (isCaUser) root.style.removeProperty('--erp-rail-w');
+      else root.style.setProperty('--erp-rail-w', '96px');
+      window.dispatchEvent(new Event('resize'));
+      return () => root.style.removeProperty('--erp-rail-w');
+   }, [isCaUser]);
+
    const [gstHubInitialReport, setGstHubInitialReport] = useState('gstr1');
+   // The older GSTR-1 Excel entries open the same report but download that template's layout.
+   const [gstExcelVersion, setGstExcelVersion] = useState(null);
+   // JSM opens its own parameter screen (From/To, Party/Book lists, GroupBy) before any GSTIN book;
+   // these keys go straight to that screen instead of the older in-hub grid.
+   const GSTIN_JSM_FORMS = {
+      gstinSales: 'A_Gstr1_SalesInvoiceSummary',
+      gstinPurchase: 'A_Gstr2_PurchaseSummary#All',
+      gstinProcess: 'A_Gstr2_ProcessSummary',
+      gstinJobwork: 'A_Gstr2_JobWorkReceiptSummary',
+      gstinJournal: 'Rpt_Journal_Details_Report',
+      gstinExpense: 'A_Gstr2_Expense',
+   };
    const openGstReport = (reportKey = 'gstr1') => {
+      if (GSTIN_JSM_FORMS[reportKey]) {
+         setModals(prev => ({ ...prev, gstReports: false }));
+         setJsmReportForm(GSTIN_JSM_FORMS[reportKey]);
+         return;
+      }
       setGstHubInitialReport(reportKey);
       setModals(prev => ({ ...prev, gstReports: true }));
    };
@@ -1043,7 +1199,7 @@ const Dashboard = () => {
       if (item.action) {
          item.action();
       } else if (item.key) {
-         toggleModal(item.key, true);
+         toggleModal(item.key, true, { askBook: true });
       } else {
          openPlaceholder(item.label || item);
       }
@@ -1168,65 +1324,19 @@ const Dashboard = () => {
          ...buildReportsMenuItems({
             openLeaf: openReportLeaf,
             openHub: openReportsHub,
-            openExternal: (node) => {
-               const ext = typeof node === 'string' ? node : node?.external;
-               if (ext === 'jsmReport') setJsmReportForm(node.jsmForm);
-               else if (ext === 'gstReports' && node?.reportKind === 'gst3b') toggleModal('gst3bMonthly', true);
-               else if (ext === 'gstReports' && /^gstin(Sales|Purchase|Process|Jobwork|Journal|Expense)$/.test(node?.reportKind || '')) { setGstinJsmKind(node.reportKind); toggleModal('gstinJsm', true); }
-               else if (ext === 'gstReports') openGstReport(node?.reportKind || 'gstr1');
-               else if (ext === 'gstr1') openGstReport('gstr1');
-               else if (ext === 'finalReport') {
-                  setFinalReportKind(node.reportKind || 'groupList');
-                  setModals((prev) => ({ ...prev, finalReport: true }));
-               } else if (ext === 'fasCheck') {
-                  setFasCheckKind(node?.reportKind || 'interest');
-                  setModals((prev) => ({ ...prev, fasCheck: true }));
-               } else if (ext === 'stockLedger') {
-                  setStockLedgerKind(node.reportKind || 'stockMts');
-                  setModals((prev) => ({ ...prev, stockLedger: true }));
-               } else if (ext === 'outstanding' || ext === 'outstandingSalesFull') {
-                  yieldOtherWindows('outstanding');
-                  setModals((prev) => ({ ...prev, outstanding: true, outstandingSalesFull: true }));
-               } else if (ext) toggleModal(ext, true);
-            },
+            openExternal: openReportExternal,
          }).filter((i) => i.label !== 'All Reports Hub'),
       ],
-      // Same order and sub-menus as JSM's Others Reports; the MERN-only hubs sit at the end.
+      // JSM's own Others Reports menu, entry for entry (utils/jsmMenuTree.js), with this
+      // software's own two extras after it.
       'Others Reports': [
-         {
-            label: 'Outstanding Zoom',
-            children: [
-               { label: 'Debitors', action: () => setModals(prev => ({ ...prev, outstandingSalesFull: true })) },
-               { label: 'Creditors', action: () => setModals(prev => ({ ...prev, outstandingPurchaseFull: true })) },
-               { label: 'Process', action: () => setModals(prev => ({ ...prev, outstandingProcessFull: true })) },
-               { label: 'JobWork', action: () => setModals(prev => ({ ...prev, outstandingJobworkFull: true })) },
-               { label: 'Age Analysis', action: () => setModals(prev => ({ ...prev, outstandingSalesFull: true })) },
-               { label: 'Os New Format Testing', action: () => setModals(prev => ({ ...prev, outstandingSalesFull: true })) },
-            ],
-         },
-         {
-            label: 'Outstanding',
-            children: [
-               { label: 'Debitors', action: () => setModals(prev => ({ ...prev, outstandingSalesFull: true })) },
-               { label: 'Creditors', action: () => setModals(prev => ({ ...prev, outstandingPurchaseFull: true })) },
-               { label: 'Process', action: () => setModals(prev => ({ ...prev, outstandingProcessFull: true })) },
-               { label: 'JobWork', action: () => setModals(prev => ({ ...prev, outstandingJobworkFull: true })) },
-               { label: 'Update O/s. Bill', action: () => setModals(prev => ({ ...prev, outstanding: true })) },
-               { label: 'UnAdjust Setup', action: () => setModals(prev => ({ ...prev, outstanding: true })) },
-            ],
-         },
-         {
-            label: 'Brokreg Statment',
-            children: [
-               { label: 'Sales', action: () => setModals(prev => ({ ...prev, outstandingSalesFull: true })) },
-               { label: 'Purchase', action: () => setModals(prev => ({ ...prev, outstandingPurchaseFull: true })) },
-               { label: 'JobWork', action: () => setModals(prev => ({ ...prev, outstandingJobworkFull: true })) },
-            ],
-         },
-         { label: 'Daily Transaction', action: () => openReportsHub('daily') },
-         { label: 'Master List', action: () => openReportsHub('masters') },
-         { label: 'Letter Pad', action: () => openReportsHub('general') },
-         { label: 'Zoom Item Ledger', action: () => openReportsHub('stockItem') },
+         ...buildReportsMenuItems({
+            nodes: JSM_OTHERS_TREE,
+            hub: false,
+            openLeaf: openReportLeaf,
+            openHub: openReportsHub,
+            openExternal: openReportExternal,
+         }),
          { label: 'All Reports Hub', action: () => openReportsHub('summary'), separatorBefore: true },
          { label: 'CA Desk', key: 'caDashboard' },
       ],
@@ -1275,6 +1385,8 @@ const Dashboard = () => {
                { label: 'Add Column In Reports', action: () => openSettings('reports') },
                { label: 'Sp Find Column Setting', action: () => openSettings('columns') },
                { label: 'Change PassWord', action: () => openSettings('users'), separatorBefore: true },
+               { label: 'App Lock (PIN)', action: () => openSettings('appLock') },
+               { label: 'Desktop-only Entries', action: () => openSettings('desktopOnly') },
                { label: 'Theme', action: () => openSettings('appearance') },
             ],
          },
@@ -1399,6 +1511,109 @@ const Dashboard = () => {
       { id: 'desk', label: 'Desk', title: 'CA Desk', small: true },
    ];
    const showKeyHelp = () => toast.info('1 Sales · 2 Pur · 3 Rec · 4 Pay · Z Trail · 5 M.Iss · 6 M.Rec · 7 J.Iss · 8 J.Rec · 9 Debt O/s · Alt menu · F9 toolbar · F2 year · F3 company. Inside a bill: Enter next field, Ctrl+Enter save, Esc close.');
+   const onOpenJobById = (id) => {
+      const jobs = useStore.getState().jobWorkEntries || [];
+      const found = jobs.find((j) => idOf(j._id || j.id) === String(id));
+      if (!found) { toast.info('This record could not be opened'); return; }
+      const isJobWork = String(found.processType || '') === 'Job Work';
+      setJobInitialId(idOf(found._id || found.id));
+      toggleModal(isJobWork ? 'jobRec' : 'millRec', true);
+      setTimeout(() => focusErpWindow(isJobWork ? 'jobRec' : 'millRec'), 40);
+   };
+   const onOpenJsmReportRow = async (row) => {
+      if (!row) return;
+      const id = row.ENT_NO || row._id || row.id || '';
+      const billNo = row.NCBILL_NO || row.SRAL_NO || row.INVOICE || row.billNo || row.invoiceNo || '';
+      const saleDoc = await resolveSaleDoc(sales, id, billNo);
+      if (saleDoc) {
+         setSalesInitialData(saleDoc);
+         openModalDirect('sales');
+         setTimeout(() => focusErpWindow('sales'), 40);
+         return;
+      }
+      const purDoc = await resolvePurchaseDoc(purchases, id, billNo);
+      if (purDoc) {
+         setPurchaseInitialData(purDoc);
+         openModalDirect('purchase');
+         setTimeout(() => focusErpWindow('purchase'), 40);
+         return;
+      }
+      const jobs = useStore.getState().jobWorkEntries || [];
+      const foundJob = jobs.find((j) => (id && idOf(j._id || j.id) === id) || (billNo && (String(j.billGpNo || '') === billNo || String(j.jobCardNo || '') === billNo)));
+      if (foundJob) {
+         const isJobWork = String(foundJob.processType || '') === 'Job Work';
+         setJobInitialId(idOf(foundJob._id || foundJob.id));
+         openModalDirect(isJobWork ? 'jobRec' : 'millRec');
+         setTimeout(() => focusErpWindow(isJobWork ? 'jobRec' : 'millRec'), 40);
+         return;
+      }
+      if (id) onOpenJobById(id);
+   };
+   const onOpenGstr1Invoice = async (invoiceNo) => {
+      try {
+         const found = await resolveSaleDoc(sales, '', invoiceNo);
+         if (!found) { toast.error('Bill could not be opened'); return; }
+         setSalesInitialData(found);
+         toggleModal('sales', true);
+         setTimeout(() => focusErpWindow('sales'), 40);
+      } catch {
+         toast.error('Bill could not be opened');
+      }
+   };
+   const onOpenGstinRow = async ({ id, sourceType }) => {
+      try {
+         if (sourceType === 'sales') {
+            const found = await resolveSaleDoc(sales, id, '');
+            if (!found) { toast.error('Bill could not be opened'); return; }
+            setSalesInitialData(found);
+            toggleModal('sales', true);
+            setTimeout(() => focusErpWindow('sales'), 40);
+         } else if (sourceType === 'purchase') {
+            const found = await resolvePurchaseDoc(purchases, id, '');
+            if (!found) { toast.error('Bill could not be opened'); return; }
+            setPurchaseInitialData(found);
+            toggleModal('purchase', true);
+            setTimeout(() => focusErpWindow('purchase'), 40);
+         } else if (sourceType === 'job') {
+            onOpenJobById(id);
+         }
+      } catch {
+         toast.error('Bill could not be opened');
+      }
+   };
+
+   const [ledgerOpenSeed, setLedgerOpenSeed] = useState(null);
+   const onOpenReportLedger = ({ ledgerId, name }) => {
+      if (!ledgerId && !name) return;
+      setLedgerOpenSeed({ ledgerId: ledgerId || null, name: name || '' });
+      toggleModal('ledger', true);
+      setTimeout(() => focusErpWindow('ledger'), 40);
+   };
+
+   const onOpenOutstandingBill = async ({ billId, billType, type: osType }) => {
+      const isSales = billType ? billType === 'SalesInvoice' : osType === 'receivable';
+      const isPurchase = billType ? billType === 'PurchaseBill' : osType === 'payable';
+      try {
+         if (isSales) {
+            const found = await resolveSaleDoc(sales, billId, '');
+            if (!found) { toast.error('Bill could not be opened'); return; }
+            setSalesInitialData(found);
+            toggleModal('sales', true);
+            setTimeout(() => focusErpWindow('sales'), 40);
+         } else if (isPurchase) {
+            const found = await resolvePurchaseDoc(purchases, billId, '');
+            if (!found) { toast.error('Bill could not be opened'); return; }
+            setPurchaseInitialData(found);
+            toggleModal('purchase', true);
+            setTimeout(() => focusErpWindow('purchase'), 40);
+         } else {
+            toast.info('Open this bill from Mill / Job Receive records.');
+         }
+      } catch {
+         toast.error('Bill could not be opened');
+      }
+   };
+
    const runToolbarItem = (t) => {
       setActiveMenuKey(t.id);
       if (t.id === 'zTrial') setModals(prev => ({ ...prev, zTrial: true }));
@@ -1409,7 +1624,7 @@ const Dashboard = () => {
       else if (t.id === 'update') refreshAllData().then(() => toast.success('All data refreshed.'));
       else if (t.id === 'eway') openGstReport('ewayStatus');
       else if (t.id === 'desk') toggleModal('caDashboard', true);
-      else toggleModal(t.id, true);
+      else toggleModal(t.id, true, { askBook: true });
    };
    const runToolbarItemRef = useRef(runToolbarItem);
    runToolbarItemRef.current = runToolbarItem;
@@ -1463,7 +1678,7 @@ const Dashboard = () => {
             <div className="mt-auto pt-2 border-t border-[var(--border)] mx-1.5">
                {!isCaUser && <button
                   type="button"
-                  onClick={() => { setActiveMenuKey('ledger'); toggleModal('ledger', true); }}
+                  onClick={() => { setActiveMenuKey('ledger'); setLedgerOpenSeed(null); toggleModal('ledger', true); }}
                   className={`w-full flex items-center gap-2 h-8 px-2 rounded-lg text-left transition-colors cursor-pointer ${
                      activeMenuKey === 'ledger'
                         ? 'bg-[var(--accent)] text-white shadow-sm'
@@ -1499,6 +1714,27 @@ const Dashboard = () => {
                </button>
             </div>
          </aside>}
+
+         {/* JSM quick toolbar as a left sidebar (1 Sales, 2 Pur, ...). F9 focuses it; Up/Down move, Enter opens. */}
+         {!isCaUser && (
+            <nav className="erp-jsm-toolbar erp-jsm-toolbar--side select-none" aria-label="Quick toolbar (F9)">
+               <span className="erp-jsm-toolbar__user" aria-hidden>{(user?.name || 'U').charAt(0).toUpperCase()}</span>
+               {JSM_TOOLBAR.map((t) => (t.sep ? (
+                  <span key={t.sep} className="erp-jsm-toolbar__sep" aria-hidden />
+               ) : (
+                  <button
+                     key={t.id || t.label}
+                     type="button"
+                     data-jsm-tool={t.id}
+                     title={t.hotkey ? `${t.title} (${t.hotkey})` : t.title}
+                     onClick={() => runToolbarItem(t)}
+                     className={`erp-jsm-toolbar__btn${t.small ? ' erp-jsm-toolbar__btn--small' : ''}${activeMenuKey === t.id ? ' erp-jsm-toolbar__btn--active' : ''}`}
+                  >
+                     {t.hotkey && !t.small ? `${t.hotkey} ` : ''}{t.label}
+                  </button>
+               )))}
+            </nav>
+         )}
 
          {/* Main area */}
          <main className="flex-1 min-w-0 flex flex-col bg-[var(--bg-base)] relative min-h-0">
@@ -1606,9 +1842,14 @@ const Dashboard = () => {
                      <div key={section} className="relative shrink-0">
                         <button
                            type="button"
-                           onClick={() => {
-                              setOpenMenuSection(isOpen ? null : section);
-                              setOpenFlyoutPath(null);
+                           onClick={(e) => {
+                              const self = e.currentTarget;
+                              flushSync(() => {
+                                 setOpenMenuSection(isOpen ? null : section);
+                                 setOpenFlyoutPath(null);
+                              });
+                              // Opened (mouse or keys): put the cursor on the first entry so the arrows work from here on.
+                              if (!isOpen) focusMenuList(self.parentElement?.querySelector(':scope > .erp-menu-dropdown'));
                            }}
                            className={`erp-menu-trigger ${isOpen ? 'erp-menu-trigger--open' : ''}`}
                         >
@@ -1635,10 +1876,17 @@ const Dashboard = () => {
                                                 >
                                                    <button
                                                       type="button"
+                                                      data-menu-path={keyPrefix}
+                                                      aria-haspopup="menu"
                                                       className={`erp-menu-item erp-menu-item--parent ${openFlyoutPath === keyPrefix ? 'erp-menu-trigger--open' : ''}`}
                                                       onClick={(e) => {
                                                          e.stopPropagation();
-                                                         setOpenFlyoutPath((prev) => (prev === keyPrefix ? null : keyPrefix));
+                                                         // Hovering already opened this flyout, so a click must keep it open
+                                                         // (toggling shut here made a click look like it did nothing).
+                                                         const self = e.currentTarget;
+                                                         flushSync(() => setOpenFlyoutPath(keyPrefix));
+                                                         // Clicked: carry the cursor into the side list, so the arrows go on from there.
+                                                         focusMenuList(self.parentElement?.querySelector(':scope > .erp-menu-flyout'));
                                                       }}
                                                    >
                                                       {badge && (
@@ -1651,8 +1899,8 @@ const Dashboard = () => {
                                                    </button>
                                                    {flyoutOpen && (
                                                       <div
-                                                         className={section === 'Reports' ? 'erp-menu-nest' : 'erp-menu-flyout erp-menu-flyout--open'}
-                                                         ref={section === 'Reports' ? undefined : keepFlyoutOnScreen}
+                                                         className="erp-menu-flyout erp-menu-flyout--open"
+                                                         ref={keepFlyoutOnScreen}
                                                       >
                                                          {kids.map((child, cIdx) => renderMenuNode(child, `${keyPrefix}-${cIdx}`))}
                                                       </div>
@@ -1667,6 +1915,7 @@ const Dashboard = () => {
                                              {needsSeparator && <div className="erp-menu-separator" />}
                                              <button
                                                 type="button"
+                                                data-menu-path={keyPrefix}
                                                 onClick={() => {
                                                    setOpenMenuSection(null);
                                                    setOpenFlyoutPath(null);
@@ -1694,32 +1943,13 @@ const Dashboard = () => {
                   );})}
                   <button
                      type="button"
+                     data-menu-exit
                      className="erp-menu-trigger ml-auto text-rose-600 hover:text-rose-700 hover:bg-rose-50"
                      onClick={handleLogout}
                   >
                      Exit
                   </button>
                </div>}
-
-               {!isCaUser && (
-                  <nav className="erp-jsm-toolbar select-none" aria-label="Quick toolbar (F9)">
-                     <span className="erp-jsm-toolbar__user" aria-hidden>{(user?.name || 'U').charAt(0).toUpperCase()}</span>
-                     {JSM_TOOLBAR.map((t) => (t.sep ? (
-                        <span key={t.sep} className="erp-jsm-toolbar__sep" aria-hidden>|</span>
-                     ) : (
-                        <button
-                           key={t.label}
-                           type="button"
-                           data-jsm-tool={t.id}
-                           title={t.hotkey ? `${t.title} (${t.hotkey})` : t.title}
-                           onClick={() => runToolbarItem(t)}
-                           className={`erp-jsm-toolbar__btn${t.small ? ' erp-jsm-toolbar__btn--small' : ''}${activeMenuKey === t.id ? ' erp-jsm-toolbar__btn--active' : ''}`}
-                        >
-                           {t.hotkey && !t.small ? `${t.hotkey} ` : ''}{t.label}
-                        </button>
-                     )))}
-                  </nav>
-               )}
 
             </header>
 
@@ -1805,15 +2035,27 @@ const Dashboard = () => {
                   </div>
                )}
                {showDashboardSkeleton ? (
-                  <CardGridLoader count={6} />
+                  <CardGridLoader count={7} />
                ) : (
-               <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2 erp-motion-stagger">
+               <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2 erp-motion-stagger">
                    {[
+                      { 
+                         label: `Sales FY ${dashboardSummary?.currentFy || ''} (Taxable)`, 
+                         value: dashboardSummary?.salesFy?.amount, 
+                         sub: dashboardSummary?.salesFy?.count != null ? `${dashboardSummary.salesFy.count} bills` : null,
+                         iconBg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20',
+                         svg: (
+                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                               <path d="M22 7L13.5 15.5L8.5 10.5L2 17" />
+                               <polyline points="16 7 22 7 22 13" />
+                            </svg>
+                         )
+                      },
                       { 
                          label: 'Sales Today', 
                          value: dashboardSummary?.salesToday?.amount, 
                          sub: dashboardSummary?.salesToday?.count != null ? `${dashboardSummary.salesToday.count} bills` : null,
-                         iconBg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20',
+                         iconBg: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20',
                          svg: (
                             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                                <path d="M22 7L13.5 15.5L8.5 10.5L2 17" />
@@ -2105,7 +2347,7 @@ const Dashboard = () => {
             isOpen={modals.sales}
             onClose={() => {
                setSalesInitialData(null);
-               toggleModal('sales', false);
+               toggleModal('sales', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm);
             }}
             initialData={salesInitialData}
             selectedBook={selectedBooks.sales?.name}
@@ -2116,7 +2358,7 @@ const Dashboard = () => {
             isOpen={modals.purchase} 
             onClose={() => {
                setPurchaseInitialData(null);
-               toggleModal('purchase', false);
+               toggleModal('purchase', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm);
             }}
             initialData={purchaseInitialData}
             selectedBook={selectedBooks.purchase?.name} 
@@ -2144,7 +2386,7 @@ const Dashboard = () => {
 
          <CashBankBookModal
             isOpen={modals.cashBook}
-            onClose={() => { setVoucherInitialId(null); toggleModal('cashBook', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('cashBook', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="cash"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2153,7 +2395,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.bankBook}
-            onClose={() => { setVoucherInitialId(null); toggleModal('bankBook', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('bankBook', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="bank"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2162,7 +2404,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.receipt}
-            onClose={() => { setVoucherInitialId(null); toggleModal('receipt', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('receipt', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="bank"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2171,7 +2413,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.payment}
-            onClose={() => { setVoucherInitialId(null); toggleModal('payment', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('payment', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="bank"
             initialType="Payment"
             initialVoucherId={voucherInitialId}
@@ -2180,7 +2422,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.cashPayment}
-            onClose={() => { setVoucherInitialId(null); toggleModal('cashPayment', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('cashPayment', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="cash"
             initialType="Payment"
             initialVoucherId={voucherInitialId}
@@ -2189,7 +2431,7 @@ const Dashboard = () => {
          />
          <CashBankBookModal
             isOpen={modals.cashReceipt}
-            onClose={() => { setVoucherInitialId(null); toggleModal('cashReceipt', false); }}
+            onClose={() => { setVoucherInitialId(null); toggleModal('cashReceipt', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             bookKind="cash"
             initialType="Receipt"
             initialVoucherId={voucherInitialId}
@@ -2200,14 +2442,13 @@ const Dashboard = () => {
             isOpen={modals.millIssue}
             onClose={() => {
                setMillIssueInitialData(null);
-               toggleModal('millIssue', false);
-            }}
+               toggleModal('millIssue', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.millIssue?.name}
             initialData={millIssueInitialData}
          />
          <ReceiveModal
             isOpen={modals.millRec}
-            onClose={() => { setJobInitialId(null); toggleModal('millRec', false); }}
+            onClose={() => { setJobInitialId(null); toggleModal('millRec', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.millRec?.name}
             initialJobId={jobInitialId}
             onOpenPayment={(partyId) => {
@@ -2219,14 +2460,13 @@ const Dashboard = () => {
             isOpen={modals.jobIssue}
             onClose={() => {
                setJobIssueInitialData(null);
-               toggleModal('jobIssue', false);
-            }}
+               toggleModal('jobIssue', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.jobIssue?.name}
             initialData={jobIssueInitialData}
          />
          <JobReceiptModal
             isOpen={modals.jobRec}
-            onClose={() => { setJobInitialId(null); toggleModal('jobRec', false); }}
+            onClose={() => { setJobInitialId(null); toggleModal('jobRec', false); if (modals.ledger) focusErpWindow('ledger'); else if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm); }}
             selectedBook={selectedBooks.jobRec?.name}
             initialJobId={jobInitialId}
             onOpenPayment={(partyId) => {
@@ -2237,19 +2477,24 @@ const Dashboard = () => {
          <ProcessUpdateModal isOpen={modals.updateJob} onClose={() => toggleModal('updateJob', false)} />
          <LedgerModal
             isOpen={modals.ledger}
-            onClose={() => toggleModal('ledger', false)}
-            onOpenJournal={() => {
-               minimizeErpWindow('ledger');
-               openModalDirect('journal');
+            onClose={() => {
+               setLedgerOpenSeed(null);
+               toggleModal('ledger', false); if (jsmReportForm) focusErpWindow('jsm-grid-' + jsmReportForm);
             }}
+            initialLedgerId={ledgerOpenSeed?.ledgerId || null}
+            initialAccountText={ledgerOpenSeed?.name || ''}
+            autoRun
+            onOpenJournal={() => {
+                openModalDirect('journal');
+                focusErpWindow('journal');
+             }}
             onOpenPayment={(data) => {
                const docNo = data?.voucherNo || data?.docNo || data?.row?.billVoucherNo || '';
                const refId = ledgerRefId(data?.row);
                const found = (vouchers || []).find(v => (refId && idOf(v._id || v.id) === refId) || (docNo && (v.voucherNo === docNo || v.billNo === docNo)));
                const vId = found?._id || refId || null;
                setVoucherInitialId(vId);
-               minimizeErpWindow('ledger');
-               const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CPV') || (found && found.bookKind === 'cash');
+                              const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CPV') || (found && found.bookKind === 'cash');
                if (isCash) {
                   openModalDirect('cashPayment');
                   focusErpWindow('cashbank-cash-Payment');
@@ -2270,8 +2515,8 @@ const Dashboard = () => {
                }
                const isJobWork = String(found.processType || '') === 'Job Work';
                setJobInitialId(idOf(found._id || found.id));
-               minimizeErpWindow('ledger');
                openModalDirect(isJobWork ? 'jobRec' : 'millRec');
+                focusErpWindow(isJobWork ? 'jobRec' : 'millRec');
             }}
             onOpenReceipt={(data) => {
                const docNo = data?.voucherNo || data?.docNo || data?.row?.billVoucherNo || '';
@@ -2279,8 +2524,7 @@ const Dashboard = () => {
                const found = (vouchers || []).find(v => (refId && idOf(v._id || v.id) === refId) || (docNo && (v.voucherNo === docNo || v.billNo === docNo)));
                const vId = found?._id || refId || null;
                setVoucherInitialId(vId);
-               minimizeErpWindow('ledger');
-               const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CRV') || (found && found.bookKind === 'cash');
+                              const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CRV') || (found && found.bookKind === 'cash');
                if (isCash) {
                   openModalDirect('cashReceipt');
                   focusErpWindow('cashbank-cash-Receipt');
@@ -2297,8 +2541,7 @@ const Dashboard = () => {
                   toast.error('Sales bill could not be opened');
                   return;
                }
-               minimizeErpWindow('ledger');
-               setSalesInitialData(found);
+                              setSalesInitialData(found);
                openModalDirect('sales');
                focusErpWindow('sales');
             }}
@@ -2310,8 +2553,7 @@ const Dashboard = () => {
                   toast.error('Purchase bill could not be opened');
                   return;
                }
-               minimizeErpWindow('ledger');
-               setPurchaseInitialData(found);
+                              setPurchaseInitialData(found);
                openModalDirect('purchase');
                focusErpWindow('purchase');
             }}
@@ -2370,6 +2612,7 @@ const Dashboard = () => {
                type={outstandingSeed?.osType || 'receivable'}
                directPartyId={outstandingSeed?.partyId || ''}
                directPartyName={outstandingSeed?.partyName || ''}
+               onOpenBill={onOpenOutstandingBill}
             />
          )}
          {modals.partyOsReport && outstandingSeed?.partyId && (
@@ -2378,6 +2621,7 @@ const Dashboard = () => {
                type={outstandingSeed.osType || 'receivable'}
                directPartyId={outstandingSeed.partyId}
                directPartyName={outstandingSeed.partyName || ''}
+               onOpenBill={onOpenOutstandingBill}
                onClose={() => {
                   setOutstandingSeed(null);
                   setModals((prev) => ({ ...prev, partyOsReport: false }));
@@ -2423,6 +2667,7 @@ const Dashboard = () => {
                isOpen
                kind={finalReportKind}
                onClose={() => setModals(prev => ({ ...prev, finalReport: false }))}
+               onOpenLedger={onOpenReportLedger}
             />
          )}
          {modals.fasCheck && (
@@ -2492,14 +2737,16 @@ const Dashboard = () => {
                   mode="beam"
                />
             )}
-            {modals.gstinJsm && <GstinJsmReport isOpen kind={gstinJsmKind} onClose={() => toggleModal('gstinJsm', false)} />}
+            {modals.gstinJsm && <GstinJsmReport isOpen kind={gstinJsmKind} onClose={() => toggleModal('gstinJsm', false)} onOpenRow={onOpenGstinRow} />}
             {modals.gst3bMonthly && <Gst3bMonthlyModal isOpen onClose={() => toggleModal('gst3bMonthly', false)} />}
-            {modals.gstr1 && <Gstr1Modal isOpen onClose={() => toggleModal('gstr1', false)} />}
+            {modals.gstr1 && <Gstr1Modal isOpen onClose={() => toggleModal('gstr1', false)} onOpenInvoice={onOpenGstr1Invoice} />}
             {modals.gstReports && (
                <GstReportsHub
                   isOpen
                   onClose={() => toggleModal('gstReports', false)}
                   initialReport={gstHubInitialReport || 'gstr1'}
+                  excelVersion={gstExcelVersion}
+                  onOpenJsmReport={(form) => { toggleModal('gstReports', false); setJsmReportForm(form); }}
                />
             )}
             {modals.gst2bMatching && <Gst2bMatchingModal isOpen onClose={() => toggleModal('gst2bMatching', false)} />}
@@ -2748,6 +2995,21 @@ const Dashboard = () => {
             onClose={() => setModals(prev => ({ ...prev, recordsHub: false }))}
             initialTab={modals.recordsTab}
          />
+         {jsmGstr1Form && (
+            <Suspense fallback={null}>
+               {jsmGstr1Form === 'Tran_ImportCashBank'
+                  ? <JsmImportBankScreen isOpen onClose={() => setJsmGstr1Form(null)} />
+                  : jsmGstr1Form === 'Rpt_Tds3_Add_Ackn'
+                  ? <JsmTdsAddressScreen isOpen onClose={() => setJsmGstr1Form(null)} />
+                  : jsmGstr1Form === 'Rpt_Jsm_Ledger_os_Diff_Check'
+                  ? <JsmLedgerOsDiffScreen isOpen onClose={() => setJsmGstr1Form(null)} />
+                  : jsmGstr1Form === 'Eway_Billing_Bulk'
+                  ? <JsmEwayBulkScreen isOpen onClose={() => setJsmGstr1Form(null)} />
+                  : jsmGstr1Form === 'Rpt_Jsm_GSTR2_AllExcel'
+                  ? <JsmGstr2Screen isOpen onClose={() => setJsmGstr1Form(null)} />
+                  : <JsmGstr1Screen formName={jsmGstr1Form} isOpen onClose={() => setJsmGstr1Form(null)} onOpenInvoice={onOpenGstr1Invoice} />}
+            </Suspense>
+         )}
          {jsmReportForm && (
             <Suspense fallback={null}>
                <JsmReport
@@ -2755,6 +3017,8 @@ const Dashboard = () => {
                   isOpen={Boolean(jsmReportForm)}
                   onClose={() => setJsmReportForm(null)}
                   companyName={user?.companyName || user?.company?.name || companySettings?.legalName || companyMeta?.name || ''}
+                  onOpenRow={onOpenJsmReportRow}
+                  onOpenLedger={onOpenReportLedger}
                />
             </Suspense>
          )}
@@ -2764,10 +3028,30 @@ const Dashboard = () => {
             initialTab={modals.reportsTab}
             initialLeafId={modals.reportsLeafId}
             popupOnly={Boolean(modals.reportsLeafId)}
+            onOpenDoc={async ({ id, type }) => {
+               try {
+                  if (type === 'purchase') {
+                     const found = await resolvePurchaseDoc(purchases, id, '');
+                     if (!found) { toast.error('Bill could not be opened'); return; }
+                     setPurchaseInitialData(found);
+                     toggleModal('purchase', true);
+                     setTimeout(() => focusErpWindow('purchase'), 40);
+                  } else if (type === 'sales') {
+                     const found = await resolveSaleDoc(sales, id, '');
+                     if (!found) { toast.error('Bill could not be opened'); return; }
+                     setSalesInitialData(found);
+                     toggleModal('sales', true);
+                     setTimeout(() => focusErpWindow('sales'), 40);
+                  }
+               } catch {
+                  toast.error('Bill could not be opened');
+               }
+            }}
             onOpenExternal={(node) => {
                const ext = typeof node === 'string' ? node : node?.external;
                setModals(prev => ({ ...prev, reportsHub: false, reportsLeafId: null }));
                if (ext === 'jsmReport') setJsmReportForm(node.jsmForm);
+               else if (ext === 'jsmGstr1') setJsmGstr1Form(node.jsmForm);
                else if (ext === 'gstReports') toggleModal('gstReports', true);
                else if (ext === 'gstr1') toggleModal('gstr1', true);
                else if (ext === 'finalReport') {

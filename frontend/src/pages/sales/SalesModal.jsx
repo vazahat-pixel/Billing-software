@@ -10,6 +10,7 @@ import { toast } from '../../store/useToastStore';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { Trash2, Plus } from 'lucide-react';
 import AccountMasterModal from '../masters/AccountMasterModal';
+import { isSalesParty } from '../../utils/partyFilter';
 import ItemMasterModal from '../masters/ItemMasterModal';
 import BillSaveNextActions from '../../components/BillSaveNextActions';
 import SalesPrint from './SalesPrint';
@@ -101,6 +102,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
   const openedOnceRef = useRef(false);
   const modalContainerRef = useRef(null);
   const lastEnterRef = useRef({ time: 0, idx: -1 });
+  const btnNewRef = useRef(null);
 
   const [showFindModal, setShowFindModal] = useState(false);
   const [findSearch, setFindSearch] = useState('');
@@ -434,6 +436,26 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     dis2: true,
     addAmt: true,
   };
+  // T.Sales = this financial year's sales (1 April - 31 March of the bill being shown), cancelled bills left
+  // out — the same total the Sales register / P&L show. It summed every bill in memory before: all years,
+  // the old outstanding bills brought in by the JSM import, and cancelled ones too.
+  const yearSalesTotal = useMemo(() => {
+    const d = header?.date ? new Date(header.date) : new Date();
+    const base = Number.isNaN(d.getTime()) ? new Date() : d;
+    const y = base.getMonth() >= 3 ? base.getFullYear() : base.getFullYear() - 1;
+    const from = new Date(y, 3, 1).getTime();
+    const to = new Date(y + 1, 2, 31, 23, 59, 59).getTime();
+    // As in JSM: T.Sales is the balance of this book's sales account, i.e. the taxable value (before
+    // GST) of this book's bills in the financial year. Bills saved without a book belong to SALES BOOK.
+    const book = String(header?.book || selectedBook || 'SALES BOOK').trim().toUpperCase();
+    return (sales || []).reduce((sum, s) => {
+      if (/cancel/i.test(String(s.status || ''))) return sum;
+      if (String(s.bookId || 'SALES BOOK').trim().toUpperCase() !== book) return sum;
+      const t = new Date(s.date || s.invoiceDate || 0).getTime();
+      return t >= from && t <= to ? sum + Number(s.taxableAmount || 0) : sum;
+    }, 0);
+  }, [sales, header?.date, header?.book, selectedBook]);
+
   const [salesCols, setSalesCols] = useState(() => {
     try {
       const saved = localStorage.getItem('erp_sales_grid_cols');
@@ -613,13 +635,23 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     if (invId) setSelectedInvoiceId(invId);
     else if (isFromPurchase) setSelectedInvoiceId('');
 
+    const partyObj = typeof inv.customerId === 'object' ? inv.customerId : (parties || []).find((p) => String(p._id || p.id) === String(inv.customerId));
+    const resolvedCity = inv.station || inv.customerId?.station || inv.customerId?.city || partyObj?.station || partyObj?.city || inv.city || '';
+    const resolvedTransport = inv.transport || inv.customerId?.transport || partyObj?.transport || '';
+    const rawBroker = typeof inv.brokerId === 'object' ? (inv.brokerId?._id || inv.brokerId?.id) : (inv.brokerId || partyObj?.brokerId || '');
+    let resolvedBroker = rawBroker;
+    if (resolvedBroker && !(parties || []).some((p) => String(p._id || p.id) === String(resolvedBroker))) {
+      const matched = (parties || []).find((p) => p.name?.trim().toLowerCase() === String(resolvedBroker).trim().toLowerCase());
+      if (matched) resolvedBroker = matched._id || matched.id;
+    }
+
     setHeader({
       party: isFromPurchase ? '' : (inv.customerId?._id || inv.customerId || ''),
       add: isFromPurchase ? '' : (inv.remarks || ''),
-      broker: inv.brokerId || '',
+      broker: isFromPurchase ? '' : (resolvedBroker || ''),
       book: inv.bookId || selectedBook || 'SALES BOOK',
-      gstin: isFromPurchase ? '' : (inv.customerId?.gstin || ''),
-      city: isFromPurchase ? '' : (inv.station || ''),
+      gstin: isFromPurchase ? '' : (inv.customerId?.gstin || partyObj?.gstin || ''),
+      city: isFromPurchase ? '' : resolvedCity,
       haste: isFromPurchase ? '' : (inv.haste || ''),
       billNo: isFromPurchase ? '' : (inv.invoiceNo || ''),
       billDate: inv.date && !isFromPurchase ? inv.date.split('T')[0] : today(),
@@ -687,8 +719,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     }
 
     setFooter({
-      transport: inv.transport || '',
-      station: inv.station || '',
+      transport: resolvedTransport,
+      station: resolvedCity,
       lrNo: inv.lrNo || '',
       lrDate: inv.lrDate ? inv.lrDate.split('T')[0] : today(),
       baleNo: inv.baleNo || '',
@@ -896,7 +928,12 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
       return;
     }
     setHeader(prev => ({
-      ...prev, party: id, add: newAccount.address || '', gstin: newAccount.gstin || '', city: newAccount.station || newAccount.city || ''
+      ...prev,
+      party: id,
+      add: newAccount.address || '',
+      gstin: newAccount.gstin || '',
+      city: newAccount.station || newAccount.city || '',
+      ...(newAccount.brokerId ? { broker: newAccount.brokerId } : {})
     }));
     focusAfterParty();
   };
@@ -1007,6 +1044,15 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
   handleNewRef.current = handleNew;
 
   useEffect(() => {
+    if (isOpen && mode === 'View' && !showFindModal) {
+      const timer = setTimeout(() => {
+        btnNewRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, mode, showFindModal]);
+
+  useEffect(() => {
     if (!isOpen || showFindModal) return undefined;
     const onKey = (e) => {
       if (document.querySelector('[data-erp-confirm-dialog]')) return;
@@ -1024,9 +1070,30 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
         navigateToAdjacentBill(prevKey ? -1 : 1);
         return;
       }
+      if (mode === 'View' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName)) {
+          const bar = modalContainerRef.current?.querySelector('.erp-bill-action-bar');
+          if (bar) {
+            const buttons = Array.from(bar.querySelectorAll('button:not([disabled])'));
+            const currentIndex = buttons.indexOf(document.activeElement);
+            if (buttons.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              const nextIndex = currentIndex === -1
+                ? (e.key === 'ArrowRight' ? 0 : buttons.length - 1)
+                : e.key === 'ArrowRight'
+                  ? (currentIndex + 1) % buttons.length
+                  : (currentIndex - 1 + buttons.length) % buttons.length;
+              buttons[nextIndex]?.focus();
+              return;
+            }
+          }
+        }
+      }
       if (mode !== 'View' || readOnly) return;
       if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
         if (e.target?.closest?.('[data-book-selection-modal], [data-command-palette]')) return;
+        if (e.target instanceof HTMLButtonElement || e.target?.closest?.('button')) return;
         const own = modalContainerRef.current?.closest('.erp-bill-window-shell') || modalContainerRef.current;
         const inOwn = own && e.target instanceof Node && own.contains(e.target);
         if (!inOwn && e.target instanceof Element && e.target.closest('[data-erp-dialog], [data-form-enter-nav], .classic-erp-window')) return;
@@ -1295,7 +1362,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
   const partyOptions = useMemo(
     () =>
       parties
-        .filter((p) => ['Customer', 'Both'].includes(p.type) || !p.type)
+        .filter(isSalesParty)
         .map((p) => {
           let badge = null;
           const bal = Number(p.outstandingReceivable || 0);
@@ -1316,8 +1383,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
 
   const brokerOptions = useMemo(
     () => {
-      const list = parties
-        .filter((p) => p.type === 'Broker')
+      const list = (parties || [])
+        .filter((p) => p.type === 'Broker' || /broker/i.test(p.type || '') || /broker/i.test(p.group || ''))
         .map((p) => ({
           value: p._id || p.id,
           label: p.name,
@@ -1390,6 +1457,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
       add: p?.address || '',
       gstin: p?.gstin || '',
       city: p?.station || p?.city || '',
+      ...(p?.brokerId ? { broker: p.brokerId } : {}),
       ...(autoType ? { type: autoType } : {}),
     });
 
@@ -1564,7 +1632,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
         className="flex flex-col h-full min-h-0 overflow-hidden bg-[var(--bg-card)] erp-bill-window-shell relative"
         onPointerDown={win.onShellPointerDown}
       >
-      <div className="classic-erp-window erp-density erp-sales-bill-compact flex flex-col flex-1 min-h-0 overflow-hidden !max-h-none !h-auto" data-enter-skip={mode === 'View' ? 'true' : undefined}>
+      <div className="classic-erp-window erp-density erp-sales-bill-compact flex flex-col flex-1 min-h-0 overflow-hidden !max-h-none !h-auto" data-enter-skip={mode === 'View' ? 'true' : undefined} data-erp-bill data-erp-mode={mode}>
         <ErpBusyOverlay show={bootLoading} message="Loading sales bill…" />
         <ErpBusyOverlay show={!bootLoading && saving} message="Saving invoice…" />
         {/* Title Bar */}
@@ -1583,7 +1651,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
             )}
           </span>
           <span className="text-xs font-mono opacity-90 hidden md:inline erp-window-meta">
-            T.Sales: <strong>{sales.reduce((a, s) => a + (s.netAmount || 0), 0).toFixed(0)}</strong>
+            T.Sales: <strong>{yearSalesTotal.toFixed(2)}</strong>
             &nbsp;&nbsp;|
             &nbsp;&nbsp;{new Date().toLocaleDateString('en-IN', { weekday: 'long' })}
           </span>
@@ -2531,9 +2599,27 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
       </div>
 
         {/* Action bar — outside window so New/Save never clip */}
-        <div className="erp-bill-action-bar shrink-0 flex flex-wrap items-center justify-end gap-1.5 px-2 py-1 border-t border-[var(--border)] bg-[var(--bg-base,#f8fafc)]">
+        <div 
+          className="erp-bill-action-bar shrink-0 flex flex-wrap items-center justify-end gap-1.5 px-2 py-1 border-t border-[var(--border)] bg-[var(--bg-base,#f8fafc)]"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              const buttons = Array.from(e.currentTarget.querySelectorAll('button:not([disabled])'));
+              const currentIndex = buttons.indexOf(document.activeElement);
+              if (buttons.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                const nextIndex = currentIndex === -1
+                  ? (e.key === 'ArrowRight' ? 0 : buttons.length - 1)
+                  : e.key === 'ArrowRight'
+                    ? (currentIndex + 1) % buttons.length
+                    : (currentIndex - 1 + buttons.length) % buttons.length;
+                buttons[nextIndex]?.focus();
+              }
+            }
+          }}
+        >
           <ErpKeyboardHintBar items={SALES_KEYBOARD_HINTS} dense className="mr-auto min-w-0 flex-1 max-w-full sm:max-w-[55%]" />
-          <button className="classic-erp-btn" type="button" onClick={handleNew} disabled={readOnly || mode !== 'View' || saving} title="New Bill (Alt+N)">New</button>
+          <button ref={btnNewRef} className="classic-erp-btn" type="button" onClick={handleNew} disabled={readOnly || mode !== 'View' || saving} title="New Bill (Alt+N)">New</button>
           <button className="classic-erp-btn btn-blue" type="button" data-enter-save onClick={handleSave} disabled={locked || saving || bootLoading}>
             <SaveButtonLabel saving={saving} />
           </button>

@@ -9,6 +9,8 @@ import { erpConfirmDeleteLine } from '../../utils/confirm';
 import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import { handleFormEnterKeyDown, handleFormArrowKeyDown, focusNextField } from '../../utils/formEnterNavigation';
 import AccountMasterModal from '../masters/AccountMasterModal';
+import { isJobWorkEntry } from '../../utils/jobWorkKind';
+import { isJobWorkParty } from '../../utils/partyFilter';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { Plus, Trash2 } from 'lucide-react';
 import {
@@ -89,15 +91,21 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   const locked = mode === 'View';
   const titleBook = selectedBook || header.book || 'JOBWORK BOOK';
 
+  // Job Receive only handles Job Work challans — never Mill/Process challans
+  const jobOnlyEntries = useMemo(
+    () => (jobWorkEntries || []).filter(isJobWorkEntry),
+    [jobWorkEntries]
+  );
+
   const sortedReceipts = useMemo(() => {
-    const list = (jobWorkEntries || []).filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued');
+    const list = jobOnlyEntries.filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued');
     return list.sort((a, b) => {
       const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
       const numB = parseInt(String(b.billChNo || b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
       if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
       return new Date(a.receiveDate || a.issueDate || a.createdAt || 0) - new Date(b.receiveDate || b.issueDate || b.createdAt || 0);
     });
-  }, [jobWorkEntries]);
+  }, [jobOnlyEntries]);
 
   const filteredReceipts = useMemo(() => {
     const q = findSearch.trim().toLowerCase();
@@ -246,7 +254,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       setBootLoading(false);
     }
 
-    const existingJobs = state.jobWorkEntries || [];
+    const existingJobs = (state.jobWorkEntries || []).filter(isJobWorkEntry);
     const list = existingJobs
       .filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued')
       .sort((a, b) => {
@@ -269,8 +277,9 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       .then(() => {
         if (cancelled) return;
         const freshState = useStore.getState();
-        if (!list.length && freshState.jobWorkEntries?.length) {
-          const freshList = freshState.jobWorkEntries
+        if (!list.length && (freshState.jobWorkEntries || []).some(isJobWorkEntry)) {
+          const freshList = (freshState.jobWorkEntries || [])
+            .filter(isJobWorkEntry)
             .filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued')
             .sort((a, b) => {
               const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
@@ -300,11 +309,9 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   // Job Receive is against the Job Worker/mill you sent material to — Customers, plain
   // Suppliers-of-goods etc. showing up here was the exact confusion this list should avoid.
   const partyOptions = useMemo(() => {
-    const list = (parties || []).filter(
-      (p) => ['Job Worker', 'Both', 'Supplier'].includes(p.type) || (p.group || '').toUpperCase().includes('JOB')
-    );
+    const list = (parties || []).filter(isJobWorkParty);
     const partyIds = new Set(list.map((p) => String(p._id || p.id)));
-    (jobWorkEntries || []).forEach((j) => {
+    jobOnlyEntries.forEach((j) => {
       if (j.workerId) {
         const id = String(typeof j.workerId === 'object' ? j.workerId._id || j.workerId.id : j.workerId);
         const name = typeof j.workerId === 'object' ? j.workerId.name : null;
@@ -319,7 +326,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       label: p.name,
       gstin: p.gstin || '',
     }));
-  }, [parties, jobWorkEntries]);
+  }, [parties, jobOnlyEntries]);
 
   const selectedPartyObj = useMemo(
     () => (parties || []).find((p) => String(p._id || p.id) === String(header.partyId)),
@@ -332,7 +339,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   }, [selectedPartyObj]);
 
   const pendingJobs = useMemo(
-    () => (jobWorkEntries || []).filter((j) => {
+    () => jobOnlyEntries.filter((j) => {
       const s = String(j.status || '').toLowerCase();
       if (s === 'received' || s === 'cancelled') return false;
       const issueQty = Number(j.issueQty) || 0;
@@ -343,12 +350,12 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       const remPcs = issuePcs - recvPcs;
       return s === 'issued' || s === 'partial' || remQty > 0.01 || remPcs > 0;
     }),
-    [jobWorkEntries]
+    [jobOnlyEntries]
   );
 
   const receivedJobs = useMemo(
-    () => (jobWorkEntries || []).filter((j) => String(j.status || '').toLowerCase() === 'received'),
-    [jobWorkEntries]
+    () => jobOnlyEntries.filter((j) => String(j.status || '').toLowerCase() === 'received'),
+    [jobOnlyEntries]
   );
 
   const receiptOptions = useMemo(
@@ -413,7 +420,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   }, []);
 
   const getNextSerialNo = useCallback(() => {
-    const list = Array.isArray(jobWorkEntries) ? jobWorkEntries : [];
+    const list = jobOnlyEntries;
     let max = 0;
     list.forEach((j) => {
       const num = parseInt(String(j.serialNo || j.billChNo || '').replace(/\D/g, ''), 10);
@@ -421,7 +428,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
     });
     const receivedCount = list.filter((j) => j.status === 'Received' || j.status === 'Partial').length;
     return String(Math.max(max, receivedCount) + 1);
-  }, [jobWorkEntries]);
+  }, [jobOnlyEntries]);
 
   const addLine = () => setLines((prev) => [...prev, { ...blankLine(), srNo: prev.length + 1 }]);
 
@@ -443,7 +450,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
   const openNewParty = (search = '') => {
     if (locked) return;
-    setAccountModal({ name: search || '', group: 'JOB WORKER' });
+    setAccountModal({ name: search || '', group: 'CREDITORS FOR JOBWORK', type: 'Job Worker' });
   };
 
   const handleAccountSuccess = (newAccount) => {
@@ -556,7 +563,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   };
 
   const loadReceipt = (jobId, targetMode = 'Edit') => {
-    const job = (jobWorkEntries || []).find((j) => String(j._id || j.id) === String(jobId));
+    const job = jobOnlyEntries.find((j) => String(j._id || j.id) === String(jobId));
     if (!job) return;
     setSelectedReceiptId(jobId);
     setMode(targetMode);
@@ -623,7 +630,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
         const recMts = Number(line.recMts) || 0;
         const recPcs = Number(line.recPcs) || 0;
-        const targetJob = (jobWorkEntries || []).find((j) => String(j._id || j.id) === String(line.jobId));
+        const targetJob = jobOnlyEntries.find((j) => String(j._id || j.id) === String(line.jobId));
         const prevRecvMts = Number(targetJob?.receivedQty || 0);
         const prevRecvPcs = Number(targetJob?.receivedPcs || 0);
         const totalIssueMts = Number(targetJob?.issueQty || line.issueMtsRef || 0);
@@ -644,6 +651,10 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
           serialNo: header.serialNo || getNextSerialNo(),
           srNo: ok + 1,
           isFinal,
+          // TDS is a bill-level figure: kept on the first line, 0 on the rest (TDS reports count it once).
+          tdsBase: ok === 0 ? (Number(footer.tdsOnAmount) || Number(calc.taxable) || 0) : 0,
+          tdsPercent: ok === 0 ? Number(footer.tdsPercent) || 0 : 0,
+          tdsAmount: ok === 0 ? Number(calc.tdsAmt) || 0 : 0,
         });
         ok += 1;
       }
@@ -721,7 +732,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
         bare
       >
         {({ WindowControls }) => (
-          <div className="classic-erp-window erp-density erp-job-receipt-window flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined}>
+          <div className="classic-erp-window erp-density erp-job-receipt-window flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined} data-erp-bill data-erp-mode={mode}>
             <ErpBusyOverlay show={bootLoading} message="Loading job receipt…" />
             <ErpBusyOverlay show={!bootLoading && saving} message="Saving job receipt…" />
 

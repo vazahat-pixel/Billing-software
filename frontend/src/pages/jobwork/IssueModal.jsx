@@ -11,6 +11,8 @@ import PuBillLookupModal from './PuBillLookupModal';
 import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { peekBillNo } from '../../utils/nextBillNo';
+import { isMillWorkEntry } from '../../utils/jobWorkKind';
+import { isMillParty } from '../../utils/partyFilter';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -146,16 +148,22 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   const focusPuRate = () => setTimeout(() => { puRateRef.current?.focus(); try { puRateRef.current?.select(); } catch {} }, 60);
   const focusJobRate = () => setTimeout(() => { jobRateRef.current?.focus(); try { jobRateRef.current?.select(); } catch {} }, 60);
 
+  // Mill Issue only handles Mill/Process challans — never Job Work challans
+  const millJobs = useMemo(
+    () => (jobWorkEntries || []).filter(isMillWorkEntry),
+    [jobWorkEntries]
+  );
+
   // Sorted list of challans for Find
   const bookJobs = useMemo(() => {
-    const list = [...(jobWorkEntries || [])];
+    const list = [...millJobs];
     return list.sort((a, b) => {
       const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
       const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
       if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
       return new Date(a.issueDate || a.createdAt || 0) - new Date(b.issueDate || b.createdAt || 0);
     });
-  }, [jobWorkEntries]);
+  }, [millJobs]);
 
   const filteredChallans = useMemo(() => {
     const q = findSearch.trim().toLowerCase();
@@ -223,18 +231,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   };
 
   const mills = useMemo(
-    () =>
-      parties.filter((p) => {
-        const type = String(p.type || '');
-        const group = String(p.group || '').toUpperCase();
-        return (
-          type === 'Job Worker' ||
-          type === 'Both' ||
-          group.includes('JOB') ||
-          group.includes('WORKER') ||
-          group.includes('MILL')
-        );
-      }),
+    () => (parties || []).filter(isMillParty),
     [parties]
   );
 
@@ -383,7 +380,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   );
 
   const jobOptions = useMemo(() => {
-    const list = [...(jobWorkEntries || [])];
+    const list = [...millJobs];
     list.sort((a, b) => {
       const da = new Date(a.issueDate || a.createdAt || 0).getTime();
       const db = new Date(b.issueDate || b.createdAt || 0).getTime();
@@ -393,10 +390,10 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       value: j._id || j.id,
       label: `${j.challanNo || j.jobCardNo || '-'} · ${j.workerId?.name || 'Mill'} · ${Number(j.issueQty || 0).toFixed(2)} mts`,
     }));
-  }, [jobWorkEntries, lotSort]);
+  }, [millJobs, lotSort]);
 
   const getNextChallanNo = useCallback(async () => {
-    const maxFromStore = (jobWorkEntries || []).reduce((max, j) => {
+    const maxFromStore = millJobs.reduce((max, j) => {
       const raw = String(j.challanNo || j.jobCardNo || '').trim();
       const n = parseInt(raw, 10);
       if (!isNaN(n) && String(n) === raw && n > max) return n;
@@ -413,7 +410,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
     }
 
     return String(Math.max(maxFromStore + 1, nextFromCounter));
-  }, [jobWorkEntries]);
+  }, [millJobs]);
 
   const resetForm = useCallback((nextChallan = '') => {
     setForm({
@@ -497,7 +494,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
     const partyList = state.parties || [];
     const purchaseList = state.purchases || [];
     const lots = state.inventoryLots || [];
-    const jobs = state.jobWorkEntries || [];
+    const jobs = (state.jobWorkEntries || []).filter(isMillWorkEntry);
 
     const hasBasicMasters = partyList.length > 0 && (state.items || []).length > 0;
     if (!hasBasicMasters) {
@@ -556,8 +553,8 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
             freshState.purchases || [],
             freshState.parties || []
           );
-        } else if (!jobs.length && freshState.jobWorkEntries?.length && mode === 'View') {
-          const freshSorted = [...(freshState.jobWorkEntries || [])].sort((a, b) => {
+        } else if (!jobs.length && (freshState.jobWorkEntries || []).some(isMillWorkEntry) && mode === 'View') {
+          const freshSorted = (freshState.jobWorkEntries || []).filter(isMillWorkEntry).sort((a, b) => {
             const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
             const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
             if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
@@ -693,7 +690,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   };
 
   const handleCreateMill = (search = '') => {
-    setAccountModal({ open: true, initialData: { name: search || '', group: 'JOB WORKER' } });
+    setAccountModal({ open: true, initialData: { name: search || '', group: 'CREDITORS FOR PROCESS', type: 'Job Worker' } });
   };
 
   const handleMillSuccess = (party) => {
@@ -861,7 +858,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       return false;
     }
     const typedPuBill = String(form.puBillNo).trim().toLowerCase();
-    const isPuBillOccupied = jobWorkEntries.some(j => 
+    const isPuBillOccupied = millJobs.some(j => 
       j.status === 'Issued' && 
       String(j.purchaseBillNo || '').trim().toLowerCase() === typedPuBill
     );
@@ -880,13 +877,12 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         toast.error('Enter Iss Qty');
         return false;
       }
+      // JSM lets stock go below zero: issuing more than the lot holds only warns (the lot goes negative)
       if (selectedLot && qty > Number(selectedLot.remainingMtrs || 0) + 0.0001) {
-        toast.error(`Iss Qty exceeds stock (${Number(selectedLot.remainingMtrs || 0).toFixed(2)})`);
-        return false;
+        toast.warning(`Iss Qty exceeds stock (${Number(selectedLot.remainingMtrs || 0).toFixed(2)}) — stock will go negative`);
       }
       if (selectedLot && pcs > 0 && Number(selectedLot.remainingPcs || 0) > 0 && pcs > Number(selectedLot.remainingPcs || 0) + 0.0001) {
-        toast.error(`Iss Pcs exceeds available stock (${Number(selectedLot.remainingPcs || 0)})`);
-        return false;
+        toast.warning(`Iss Pcs exceeds available stock (${Number(selectedLot.remainingPcs || 0)}) — stock will go negative`);
       }
     } else {
       if (!pcs || pcs <= 0) {
@@ -894,8 +890,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         return false;
       }
       if (selectedLot && pcs > Number(selectedLot.remainingPcs || 0) + 0.0001) {
-        toast.error(`Iss Pcs exceeds stock (${Number(selectedLot.remainingPcs || 0)})`);
-        return false;
+        toast.warning(`Iss Pcs exceeds stock (${Number(selectedLot.remainingPcs || 0)}) — stock will go negative`);
       }
     }
 
@@ -1049,7 +1044,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         bare
       >
         {({ WindowControls }) => (
-          <div className="classic-erp-window erp-density erp-job-issue-window erp-mill-issue-window flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined}>
+          <div className="classic-erp-window erp-density erp-job-issue-window erp-mill-issue-window flex flex-col h-full min-h-0 !max-h-none" data-enter-skip={mode === 'View' ? 'true' : undefined} data-erp-bill data-erp-mode={mode}>
             <ErpBusyOverlay show={bootLoading} message="Loading mill issue…" />
             <ErpBusyOverlay show={!bootLoading && saving} message="Saving mill issue…" />
 

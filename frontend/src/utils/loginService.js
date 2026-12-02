@@ -1,6 +1,7 @@
 import api from '../api/client';
 import { saveOfflineCredential, tryOfflineLogin } from './offlineAuth';
 import { getDeviceIdentity } from './deviceIdentity';
+import { isDesktopLocalMode } from './desktopMode';
 
 /**
  * Login online when possible; fall back to verified offline credentials
@@ -20,6 +21,66 @@ export const loginWithOfflineSupport = async ({
     }
     return user;
   };
+
+  // Desktop (local / mirrored): the API runs on this PC, so it answers with or without internet.
+  // Never fall back to the browser's cached CLOUD login here — the local API cannot accept it.
+  if (isDesktopLocalMode()) {
+    let activated = true;
+    try {
+      const st = await api.get('/desktop/is-activated', { skipAuthRedirect: true, forceNetwork: true });
+      activated = !!(st.data?.data?.activated);
+    } catch {
+      activated = true; // older local API without this route: treat as set up
+    }
+
+    if (activated) {
+      // Set-up PC: normal local sign-in. A wrong password is reported as such.
+      try {
+        const response = await api.post('/auth/login', { email: emailNorm, password, ...(totpCode ? { totpCode } : {}) }, { skipAuthRedirect: true, forceNetwork: true });
+        const body = response.data || {};
+        if (body.requires2fa || body.code === 'TOTP_REQUIRED') {
+          const err = new Error(body.message || 'Two-factor code required');
+          err.requires2fa = true;
+          throw err;
+        }
+        const payload = body.data && (body.data.token || body.data.user) ? body.data : body;
+        if (!payload.token || !payload.user) throw new Error(body.message || 'Login failed: invalid server response');
+        assertRole(payload.user);
+        return { token: payload.token, user: payload.user };
+      } catch (localErr) {
+        if (localErr.requires2fa) throw localErr;
+        if (localErr.response?.data?.requires2fa || localErr.response?.data?.code === 'TOTP_REQUIRED') {
+          const e = new Error(localErr.response.data.message || 'Two-factor code required');
+          e.requires2fa = true;
+          throw e;
+        }
+        throw new Error(localErr.response?.data?.message || localErr.message || 'Login failed. Please check your credentials.');
+      }
+    }
+
+    // First sign-in on this PC: connect it to the cloud company (needs internet this one time).
+    try {
+      let identity = {};
+      try { identity = await getDeviceIdentity(); } catch { /* ok */ }
+      const actRes = await api.post('/desktop/auto-activate', {
+        email: emailNorm,
+        password,
+        deviceId: identity.deviceId,
+        deviceName: identity.deviceName || 'Textile ERP Desktop',
+      }, { skipAuthRedirect: true, forceNetwork: true });
+      const actBody = actRes.data?.data || actRes.data || {};
+      if (!actBody.token || !actBody.user) throw new Error('Unexpected reply while connecting this computer');
+      assertRole(actBody.user);
+      return { token: actBody.token, user: actBody.user };
+    } catch (actErr) {
+      if (actErr.requires2fa) throw actErr;
+      const msg = actErr.response?.data?.message || actErr.message || 'Login failed';
+      if (/reach cloud|timed out|ENOTFOUND|ECONNREFUSED|fetch failed|getaddrinfo/i.test(msg)) {
+        throw new Error('This computer needs internet once for its first sign-in, to download your company. Connect to the internet and try again.');
+      }
+      throw new Error(msg);
+    }
+  }
 
   // Only use offline login when the browser itself has NO internet
   const browserHasNoInternet = typeof navigator !== 'undefined' && !navigator.onLine;

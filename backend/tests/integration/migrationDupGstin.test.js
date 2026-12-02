@@ -1,6 +1,7 @@
 /**
  * Two JSM accounts with the same GSTIN (one firm with two accounts): the import must not stop on the
- * one-GSTIN-per-company rule. Bills of both go under one party, each account keeps its own ledger, report has 0 mismatches.
+ * one-GSTIN-per-company rule. As in JSM both stay separate parties (told apart by gstinSeq), each with its own
+ * ledger and bills, and the report has 0 mismatches.
  */
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -40,7 +41,7 @@ describe('JSM import: two accounts with the same GSTIN (isolated DB)', { skip: f
   });
   after(async () => { if (shutdown) await shutdown(); });
 
-  it('imports, with one party for the shared GSTIN, two ledgers, and 0 mismatches', async () => {
+  it('imports, with two parties for the shared GSTIN (as in JSM), two ledgers, and 0 mismatches', async () => {
     const { buf, customers } = packageWithSharedGstin();
     assert.equal(customers.length, 2);
     const runId = unwrapBody(await api('post', '/runs', {})).id;
@@ -54,10 +55,11 @@ describe('JSM import: two accounts with the same GSTIN (isolated DB)', { skip: f
     const { companyId: cid } = await require('../../models/MigrationRun').MigrationRun.findById(runId).lean();
     const parties = await require('../../models/Party').collection.find({ companyId: cid, gstin: GSTIN }).toArray();
     const allG = await require('../../models/Party').collection.find({ companyId: cid }, { projection: { name: 1, gstin: 1, accd: 1 } }).toArray();
-    assert.equal(parties.length, 1, `one party for the GSTIN: ${JSON.stringify(allG.filter((p) => p.gstin || customers.includes(String(p.accd))))} total ${allG.length}`);
+    assert.equal(parties.length, 2, `two parties for the GSTIN: ${JSON.stringify(allG.filter((p) => p.gstin || customers.includes(String(p.accd))))} total ${allG.length}`);
     const ledgers = await require('../../models/LedgerMaster').collection.find({ companyId: cid, code: { $in: customers } }).toArray();
     assert.equal(ledgers.length, 2, 'each JSM account keeps its own ledger');
-    assert.ok(ledgers.every((l) => String(l.linkedPartyId) === String(parties[0]._id)));
+    assert.equal(new Set(parties.map((p) => p.gstinSeq)).size, 2, 'told apart by gstinSeq');
+    assert.deepEqual(ledgers.map((l) => String(l.linkedPartyId)).sort(), parties.map((p) => String(p._id)).sort(), 'each ledger opens its own party');
 
     const rep = unwrapBody(await api('post', `/runs/${runId}/reconcile`, {}));
     assert.equal(rep.mismatched, 0, JSON.stringify(rep.checks.filter((c) => !c.ok).slice(0, 6)));
