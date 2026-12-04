@@ -1705,6 +1705,13 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
                     className="classic-erp-input"
                     value={header.billNo}
                     onChange={e => setHeader({ ...header, billNo: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !locked && !String(header.billNo || '').trim()) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toast.warning('Bill No is required');
+                      }
+                    }}
                     disabled={locked}
                     autoFocus={!locked}
                   />

@@ -57,7 +57,26 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
   const gridRef = useRef(null);
   useEffect(() => {
     const t = setTimeout(() => winRef.current?.focus(), 50);
-    return () => clearTimeout(t);
+    const onKeyRef = useRef(null);
+  onKeyRef.current = onKey;
+  useEffect(() => {
+    const handler = (e) => {
+      const win = winRef.current;
+      if (!win || win.contains(e.target)) return;
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      const myDialog = win.closest('[role="dialog"], .erp-windowed-modal');
+      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
+      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
+      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
+        onKeyRef.current?.(e);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  return () => clearTimeout(t);
   }, []);
   const onKey = (e) => {
     if (e.target === searchRef.current) {
@@ -66,7 +85,7 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
       return;
     }
     if (e.key === 'Escape') { e.preventDefault(); onClose?.(); return; }
-    const onGrid = e.target === winRef.current;
+    const onGrid = winRef.current && (e.target === winRef.current || !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes((e.target?.tagName || '').toUpperCase()));
     // Typing a letter or digit on the grid starts a search (Ctrl+F also opens it).
     if (onGrid && ((e.key.length === 1 && !e.altKey && !e.ctrlKey && e.key !== ' ') || (e.ctrlKey && e.key.toLowerCase() === 'f'))) {
       e.preventDefault();
@@ -99,6 +118,25 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
       if (k === 'c') setSetOpen((o) => !o);
     }
   };
+
+  const onKeyRef = useRef(null);
+  onKeyRef.current = onKey;
+  useEffect(() => {
+    const handler = (e) => {
+      const win = winRef.current;
+      if (!win || win.contains(e.target)) return;
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      const myDialog = win.closest('[role="dialog"], .erp-windowed-modal');
+      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
+      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
+      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
+        onKeyRef.current?.(e);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
 
   return (
     <div className="jsmg-window" tabIndex={0} onKeyDown={onKey} ref={winRef}>

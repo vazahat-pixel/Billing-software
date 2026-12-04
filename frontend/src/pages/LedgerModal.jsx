@@ -720,14 +720,23 @@ const LedgerModal = ({
         return;
       }
       const tag = (e.target?.tagName || '').toUpperCase();
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (['TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (tag === 'INPUT' && !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedRow((i) => Math.min(i + 1, Math.max(0, filteredRows.length - 1)));
+        setSelectedRow((i) => {
+          const next = Math.min(i + 1, Math.max(0, filteredRows.length - 1));
+          requestAnimationFrame(() => document.querySelector('.ledger-stmt-table tbody tr.is-selected')?.scrollIntoView?.({ block: 'nearest' }));
+          return next;
+        });
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedRow((i) => Math.max(i - 1, 0));
+        setSelectedRow((i) => {
+          const next = Math.max(i - 1, 0);
+          requestAnimationFrame(() => document.querySelector('.ledger-stmt-table tbody tr.is-selected')?.scrollIntoView?.({ block: 'nearest' }));
+          return next;
+        });
       } else if (e.key === 'Enter') {
         e.preventDefault();
         const row = filteredRows[activeRow];

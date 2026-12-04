@@ -999,6 +999,110 @@ class JobService {
     });
   }
 
+  async updateJobIssue(jobId, companyId, updateData = {}) {
+    return withTransaction(async (session) => {
+      const job = await Job.findOne({ _id: jobId, companyId }).session(session);
+      if (!job) throw AppError.notFound('Job challan not found');
+
+      const nextChallan = String(updateData.jobCardNo || updateData.challanNo || job.jobCardNo || '').trim();
+      if (!nextChallan) throw AppError.badRequest('Challan number is required');
+
+      if (nextChallan !== job.jobCardNo) {
+        const dup = await Job.findOne({ jobCardNo: nextChallan, companyId, _id: { $ne: job._id } }).session(session);
+        if (dup) {
+          throw AppError.badRequest(`Challan number "${nextChallan}" is already occupied. Please use a different challan number.`);
+        }
+      }
+
+      const oldQty = Number(job.issueQty) || 0;
+      const oldPcs = Number(job.issuePcs) || 0;
+      const newQty = updateData.issueQty != null ? Number(updateData.issueQty) || 0 : oldQty;
+      const newPcs = updateData.issuePcs != null ? Number(updateData.issuePcs) || 0 : oldPcs;
+
+      const oldLotId = String(job.lotId?._id || job.lotId || '');
+      const newLotId = String(updateData.lotId || oldLotId);
+
+      if (newLotId && oldLotId && newLotId !== oldLotId) {
+        const oldLot = await loadLotForUpdate(session, oldLotId, companyId);
+        await applyLotMovement({
+          session,
+          lot: oldLot,
+          companyId,
+          deltaMts: oldQty,
+          deltaPcs: oldPcs,
+          type: 'RECEIVE',
+          referenceId: job._id,
+          idempotencyKey: `ISSUE_EDIT_RET:${job._id}:${Date.now()}`,
+          remarks: `Job Issue Edit Lot Return: ${nextChallan}`,
+        });
+        const newLot = await loadLotForUpdate(session, newLotId, companyId);
+        await applyLotMovement({
+          session,
+          lot: newLot,
+          companyId,
+          deltaMts: -newQty,
+          deltaPcs: -newPcs,
+          type: 'ISSUE',
+          referenceId: job._id,
+          idempotencyKey: `ISSUE_EDIT_NEW:${job._id}:${Date.now()}`,
+          remarks: `Job Issue Edit Lot Issue: ${nextChallan}`,
+        });
+        job.lotId = newLot._id;
+      } else if (oldLotId && (newQty !== oldQty || newPcs !== oldPcs)) {
+        const lot = await loadLotForUpdate(session, oldLotId, companyId);
+        await applyLotMovement({
+          session,
+          lot,
+          companyId,
+          deltaMts: -(newQty - oldQty),
+          deltaPcs: -(newPcs - oldPcs),
+          type: newQty >= oldQty ? 'ISSUE' : 'RECEIVE',
+          referenceId: job._id,
+          idempotencyKey: `ISSUE_EDIT:${job._id}:${Date.now()}`,
+          remarks: `Job Issue Edited: ${nextChallan}`,
+        });
+      }
+
+      job.jobCardNo = nextChallan;
+      job.challanNo = updateData.challanNo || nextChallan;
+      if (updateData.issueDate || updateData.date) job.issueDate = new Date(updateData.issueDate || updateData.date);
+      if (updateData.workerId !== undefined) job.workerId = updateData.workerId;
+      if (updateData.processType !== undefined) job.processType = updateData.processType;
+      if (updateData.finish !== undefined) job.finish = updateData.finish;
+      job.issueQty = newQty;
+      job.issuePcs = newPcs;
+      if (updateData.weaver !== undefined) job.weaver = updateData.weaver;
+      if (updateData.purchaseBillNo !== undefined) job.purchaseBillNo = updateData.purchaseBillNo;
+      if (updateData.purchaseRate !== undefined) job.purchaseRate = Number(updateData.purchaseRate) || 0;
+      const rate = updateData.jobRate ?? updateData.processCharges ?? updateData.chargesRate;
+      if (rate !== undefined) {
+        job.jobRate = Number(rate) || 0;
+        job.processCharges = Number(rate) || 0;
+        job.chargesRate = Number(rate) || 0;
+      }
+      if (updateData.transport !== undefined) job.transport = updateData.transport;
+      if (updateData.lrNo !== undefined) job.lrNo = updateData.lrNo;
+      if (updateData.markaNo !== undefined) job.markaNo = updateData.markaNo;
+      if (updateData.baleNo !== undefined) job.baleNo = updateData.baleNo;
+      if (updateData.hsnCode !== undefined || updateData.hsnCd !== undefined) {
+        job.hsnCode = updateData.hsnCode ?? updateData.hsnCd;
+      }
+      if (updateData.broker !== undefined) job.broker = updateData.broker;
+      if (updateData.issueKgs !== undefined) job.issueKgs = Number(updateData.issueKgs) || 0;
+      if (updateData.masterName !== undefined) job.masterName = updateData.masterName;
+      if (updateData.remark !== undefined || updateData.remarks !== undefined) {
+        job.remark = updateData.remark ?? updateData.remarks;
+      }
+      if (updateData.note !== undefined) job.note = updateData.note;
+      if (updateData.gstType !== undefined) job.gstType = updateData.gstType;
+      if (updateData.taxRate !== undefined) job.taxRate = Number(updateData.taxRate) || 0;
+      if (updateData.reFinish !== undefined) job.reFinish = updateData.reFinish;
+
+      await job.save({ session });
+      return job;
+    });
+  }
+
   async getJobs(companyId, { status } = {}) {
     const query = { companyId };
     if (status) query.status = status;

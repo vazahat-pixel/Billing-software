@@ -713,7 +713,30 @@ class ReportService {
     // Every bill for every selected party in ONE query, instead of one query per party.
     const docFilter = { companyId, status: { $ne: 'cancelled' } };
     docFilter[isReceivable ? 'customerId' : 'supplierId'] = { $in: selectedPartyIds };
-    if (brokerIds.length) docFilter.brokerId = { $in: brokerIds };
+    if (brokerIds.length) {
+      const brokerDocs = await Party.find({ _id: { $in: brokerIds } }).select('name').lean();
+      const brokerNames = brokerDocs.map((b) => String(b.name || '').trim()).filter(Boolean);
+      const partyById = new Map(parties.map((p) => [String(p._id), p]));
+      const brokerPartyIds = parties
+        .filter((p) =>
+          (p.brokerId && brokerIds.map(String).includes(String(p.brokerId))) ||
+          (p.broker && brokerNames.some((bn) => bn.toUpperCase() === String(p.broker).trim().toUpperCase()))
+        )
+        .map((p) => p._id);
+      const brokerOr = [{ brokerId: { $in: brokerIds } }];
+      if (brokerNames.length) {
+        brokerOr.push({ broker: { $in: brokerNames } });
+      }
+      if (brokerPartyIds.length) {
+        brokerOr.push({
+          [isReceivable ? 'customerId' : 'supplierId']: { $in: brokerPartyIds },
+          $or: [{ brokerId: null }, { brokerId: { $exists: false } }],
+        });
+      }
+      docFilter.$and = docFilter.$and || [];
+      docFilter.$and.push({ $or: brokerOr });
+      void partyById;
+    }
     if (bookIds.length) docFilter.bookId = { $in: bookIds };
     if (isReceivable && stations.length) docFilter.station = { $in: stations };
     if (isReceivable && hastes.length) docFilter.haste = { $in: hastes };
@@ -905,15 +928,30 @@ class ReportService {
     const companyGroupService = require('./companyGroupService');
     const masterCompanyId = await companyGroupService.masterId(companyId);
     // mill / job work: the parties that have challans, whatever their type
+    // sales / purchase: usual party types PLUS anyone with a bill on this side (matches getOutstanding)
+    const billField = isReceivable ? 'customerId' : 'supplierId';
     const partyScope = isJob
       ? { companyId: masterCompanyId, _id: { $in: await Job.distinct('workerId', { companyId, status: { $ne: 'Cancelled' } }) } }
-      : { companyId: masterCompanyId, type: { $in: partyTypes } };
+      : {
+          companyId: masterCompanyId,
+          $or: [
+            { type: { $in: partyTypes } },
+            { _id: { $in: await DocModel.distinct(billField, { companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true } }) } },
+          ],
+        };
     const [parties, brokers, stations, hastes, bookIds, states, mainGroups] = await Promise.all([
       Party.find(partyScope)
         .select('name address city state msmeType accd')
         .sort({ name: 1 })
         .lean(),
-      Party.find({ companyId: masterCompanyId, type: { $in: ['Broker', 'Both'] } })
+      Party.find({
+        companyId: masterCompanyId,
+        $or: [
+          { type: { $in: ['Broker', 'Both'] } },
+          { accountType: 'Broker' },
+          { group: /broker/i },
+        ],
+      })
         .select('name')
         .sort({ name: 1 })
         .lean(),

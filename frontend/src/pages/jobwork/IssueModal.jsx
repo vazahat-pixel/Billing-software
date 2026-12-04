@@ -106,6 +106,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
     fetchInventory,
     fetchJobs,
     issueToMill,
+    updateJobIssue,
   } = useStore();
 
   const [mode, setMode] = useState('Add');
@@ -913,7 +914,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       ].filter(Boolean).join(' | ');
       const remark = [form.remark1, form.remark2, dispatchNotes].filter(Boolean).join('\n');
       const { millId, procType, finish, jobRate } = form;
-      const savedJob = await issueToMill({
+      const payload = {
         jobCardNo: form.challanNo,
         challanNo: form.challanNo,
         issueDate: form.date,
@@ -940,7 +941,10 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         masterName: form.masterName || '',
         remark,
         remarks: remark,
-      });
+      };
+      const savedJob = (mode === 'Edit' && selectedJobId)
+        ? await updateJobIssue(selectedJobId, payload)
+        : await issueToMill(payload);
       toast.success('Mill Issue saved — stock reduced from lot');
       fetchInventory().catch(() => {});
 
@@ -1117,8 +1121,12 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                       onChange={(e) => setField('challanNo', e.target.value)}
                       disabled={locked}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !locked) {
+                        if (e.key === 'Enter' && !e.shiftKey && !locked) {
                           e.preventDefault(); e.stopPropagation();
+                          if (!String(form.challanNo || '').trim()) {
+                            toast.warning('Challan No is required');
+                            return;
+                          }
                           focusIssueDate();
                         }
                       }}

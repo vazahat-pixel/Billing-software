@@ -98,7 +98,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   );
 
   const sortedReceipts = useMemo(() => {
-    const list = jobOnlyEntries.filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued');
+    const list = jobOnlyEntries.filter((j) => j.status === 'Received' || j.status === 'Partial');
     return list.sort((a, b) => {
       const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
       const numB = parseInt(String(b.billChNo || b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
@@ -256,7 +256,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
     const existingJobs = (state.jobWorkEntries || []).filter(isJobWorkEntry);
     const list = existingJobs
-      .filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued')
+      .filter((j) => j.status === 'Received' || j.status === 'Partial')
       .sort((a, b) => {
         const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
         const numB = parseInt(String(b.billChNo || b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
@@ -557,6 +557,9 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
     if (selectedReceiptId) {
       loadReceipt(selectedReceiptId, 'View');
       setMode('View');
+      requestAnimationFrame(() => {
+        document.querySelector('[data-erp-job-receipt-new="true"]')?.focus();
+      });
     } else {
       handleNew();
     }
@@ -661,6 +664,9 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       toast.success(`Job receipt saved — ${ok} challan(s) received`);
       handleNew();
       setMode('View');
+      requestAnimationFrame(() => {
+        document.querySelector('[data-erp-job-receipt-new="true"]')?.focus();
+      });
       await fetchJobs();
     } catch (err) {
       toast.error(err, { fallback: ok > 0 ? `Partial save: ${ok} received, then failed` : 'Failed to save job receipt' });
@@ -865,6 +871,13 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           value={header.billChNo}
                           data-erp-start="challan"
                           onChange={(e) => setHeader({ ...header, billChNo: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey && !locked && !String(header.billChNo || '').trim()) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              toast.warning('Bill/Challan No is required');
+                            }
+                          }}
                           disabled={locked}
                         />
                       </div>
@@ -1382,6 +1395,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                   ref={newBtnRef}
                   type="button"
                   className="classic-erp-btn"
+                  data-erp-job-receipt-new="true"
                   onClick={handleNew}
                   disabled={saving}
                   data-autofocus={mode === 'View' ? 'true' : undefined}
