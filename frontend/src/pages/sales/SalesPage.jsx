@@ -11,6 +11,7 @@ const SalesPage = () => {
    const [isLrModalOpen, setIsLrModalOpen] = useState(false);
    const [billToOpen, setBillToOpen] = useState(null);
    const [printInvoiceId, setPrintInvoiceId] = useState(null);
+   const reopenLrAfterBillRef = React.useRef(false);
    const [activeTab, setActiveTab] = useState('ALL');
    const [searchQuery, setSearchQuery] = useState('');
 
@@ -53,6 +54,17 @@ const SalesPage = () => {
 
    const monthlySalesTotal = useMemo(
       () => (sales || []).reduce((sum, s) => {
+         if (s.status === 'cancelled') return sum;
+         const d = new Date(s.date || s.createdAt || 0);
+         if (Number.isNaN(d.getTime()) || d < monthStart) return sum;
+         return sum + Number(s.taxableAmount ?? s.totals?.taxableAmount ?? s.netAmount ?? s.totals?.total ?? 0);
+      }, 0),
+      [sales, monthStart]
+   );
+
+   const monthlySalesGross = useMemo(
+      () => (sales || []).reduce((sum, s) => {
+         if (s.status === 'cancelled') return sum;
          const d = new Date(s.date || s.createdAt || 0);
          if (Number.isNaN(d.getTime()) || d < monthStart) return sum;
          return sum + Number(s.netAmount || s.totals?.total || 0);
@@ -62,8 +74,9 @@ const SalesPage = () => {
 
    const fySalesTotal = useMemo(
       () => (sales || []).reduce((sum, s) => {
+         if (s.status === 'cancelled') return sum;
          if (selectedFy !== 'ALL' && fyOf(s) !== selectedFy) return sum;
-         return sum + Number(s.netAmount || s.totals?.total || 0);
+         return sum + Number(s.taxableAmount ?? s.totals?.taxableAmount ?? s.netAmount ?? s.totals?.total ?? 0);
       }, 0),
       [sales, selectedFy, fyOf]
    );
@@ -180,9 +193,9 @@ const SalesPage = () => {
                   </div>
                   <span className="text-[10px] font-bold text-blue-500 uppercase tracking-widest">Monthly</span>
                </div>
-               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">This Month Sales</p>
+               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">This Month Sales (Taxable)</p>
                <h3 className="text-2xl font-black text-black mt-1">₹ {monthlySalesTotal.toLocaleString('en-IN')}</h3>
-               <p className="text-[10px] text-slate-400 font-semibold mt-1">Current Calendar Month</p>
+               <p className="text-[10px] text-slate-500 font-semibold mt-1">Gross (Net): ₹ {monthlySalesGross.toLocaleString('en-IN')}</p>
             </div>
 
             <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm relative overflow-hidden group">
@@ -314,7 +327,14 @@ const SalesPage = () => {
          <SalesModal
             isOpen={isModalOpen}
             initialData={billToOpen}
-            onClose={() => { setIsModalOpen(false); setBillToOpen(null); }}
+            onClose={() => {
+              setIsModalOpen(false);
+              setBillToOpen(null);
+              if (reopenLrAfterBillRef.current) {
+                reopenLrAfterBillRef.current = false;
+                setIsLrModalOpen(true);
+              }
+            }}
          />
          {printInvoiceId && <SalesPrint invoiceId={printInvoiceId} onClose={() => setPrintInvoiceId(null)} />}
          <LrEntryModal
@@ -322,6 +342,7 @@ const SalesPage = () => {
             defaultFy={selectedFy}
             onClose={() => setIsLrModalOpen(false)}
             onOpenBill={(bill) => {
+              reopenLrAfterBillRef.current = true;
               setBillToOpen(bill);
               setIsLrModalOpen(false);
               setIsModalOpen(true);

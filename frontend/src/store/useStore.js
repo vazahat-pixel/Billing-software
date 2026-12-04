@@ -1301,6 +1301,16 @@ const useStore = create((set, get) => ({
     }
   },
 
+  updateJobIssue: async (jobId, issueData, { skipRefetch = false } = {}) => {
+    const _ji = await jobsApi.updateIssue(jobId, issueData);
+    const res = { data: { data: _ji } };
+    if (!skipRefetch) {
+      await get().fetchJobs();
+      await get().fetchInventory();
+    }
+    return res.data.data;
+  },
+
   updateJobReceive: async (receiveData, { skipRefetch = false } = {}) => {
     const saveLocal = async () => {
       const targetId = receiveData.jobId || receiveData._id || receiveData.id;

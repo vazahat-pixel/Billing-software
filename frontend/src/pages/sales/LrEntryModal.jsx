@@ -35,6 +35,8 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
   const [filterText, setFilterText] = useState('');
   const [printId, setPrintId] = useState(null);
   const cellRefs = useRef({});
+  const saveBtnRefs = useRef({});
+  const viewBtnRefs = useRef({});
   const savedKeep = useRef(new Map());
 
   const currentFy = useMemo(() => {
@@ -240,6 +242,9 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
         [id]: { ...prev[id], _saved: true, _dirty: false },
       }));
       if (onSaved) onSaved(1);
+      requestAnimationFrame(() => {
+        viewBtnRefs.current[id]?.focus();
+      });
     } catch (err) {
       toast.error(err?.message || 'Save failed');
     } finally {
@@ -248,14 +253,13 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
   }, [lrData, fetchSales, onSaved]);
 
   const COLS = [
-    // Client's order: Date, Party, Transport, LR Date, LR No, Save, View, Print. Station is still saved
-    // (filled from the party's city), just not shown.
-    { key: 'transport', label: 'Transport', type: 'text',   width: '24%' },
-    { key: 'lrDate',    label: 'LR Date',   type: 'date',   width: '12%' },
+    // Only LR No is editable; Transport and LR Date are read-only display.
+    { key: 'transport', label: 'Transport', type: 'text',   width: '24%', readOnly: true },
+    { key: 'lrDate',    label: 'LR Date',   type: 'date',   width: '12%', readOnly: true },
     { key: 'lrNo',      label: 'LR No.',    type: 'text',   width: '14%', required: true },
   ];
 
-  const focusCell = (rowIdx, colIdx) => {
+  const focusCell = (rowIdx, colIdx = 2) => {
     const el = cellRefs.current[`${rowIdx}-${colIdx}`];
     if (!el || el.disabled) return false;
     el.focus();
@@ -293,19 +297,22 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
     e.stopPropagation();
     const backward = e.shiftKey;
     if (backward) {
-      if (colIdx > 0) {
-        focusCell(rowIdx, colIdx - 1);
-        return;
-      }
-      if (rowIdx > 0) focusCell(rowIdx - 1, COLS.length - 1);
+      if (rowIdx > 0) focusCell(rowIdx - 1, 2);
       return;
     }
-    if (colIdx < COLS.length - 1) {
-      focusCell(rowIdx, colIdx + 1);
+    const bill = filtered[rowIdx];
+    const bid = bill?._id || bill?.id;
+    const isSavedRow = Boolean(lrData[bid]?._saved);
+    if (!isSavedRow && saveBtnRefs.current[bid] && !saveBtnRefs.current[bid].disabled) {
+      saveBtnRefs.current[bid].focus();
+      return;
+    }
+    if (viewBtnRefs.current[bid]) {
+      viewBtnRefs.current[bid].focus();
       return;
     }
     if (rowIdx < filtered.length - 1) {
-      focusCell(rowIdx + 1, 0);
+      focusCell(rowIdx + 1, 2);
       return;
     }
     document.querySelector('[data-lr-save-all]')?.focus();
@@ -512,24 +519,30 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
 
                       {COLS.map((col, colIdx) => (
                         <td key={col.key} className="px-1 py-1">
-                          <input
-                            ref={(el) => { cellRefs.current[`${rowIdx}-${colIdx}`] = el; }}
-                            type={col.type}
-                            value={lr[col.key] ?? ''}
-                            disabled={isSaved || saving}
-                            step={col.type === 'number' ? '0.01' : undefined}
-                            onChange={(e) => setCell(id, col.key, e.target.value)}
-                            onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
-                            className={[
-                              'w-full px-1.5 py-1 border rounded text-[11px] font-mono focus:outline-none focus:ring-1 focus:ring-blue-500',
-                              isSaved
-                                ? 'bg-green-100 border-green-300 text-green-800 cursor-default'
-                                : col.required && !lr[col.key] && isDirty
-                                ? 'border-red-400 bg-white'
-                                : 'border-slate-300 bg-white',
-                            ].join(' ')}
-                            placeholder={col.required ? col.label : ''}
-                          />
+                          {col.readOnly ? (
+                            <span className="block px-1.5 py-1 text-[11px] font-mono text-slate-600 truncate">
+                              {lr[col.key] || '—'}
+                            </span>
+                          ) : (
+                            <input
+                              ref={(el) => { cellRefs.current[`${rowIdx}-${colIdx}`] = el; }}
+                              type={col.type}
+                              value={lr[col.key] ?? ''}
+                              disabled={isSaved || saving}
+                              step={col.type === 'number' ? '0.01' : undefined}
+                              onChange={(e) => setCell(id, col.key, e.target.value)}
+                              onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
+                              className={[
+                                'w-full px-1.5 py-1 border rounded text-[11px] font-mono focus:outline-none focus:ring-1 focus:ring-blue-500',
+                                isSaved
+                                  ? 'bg-green-100 border-green-300 text-green-800 cursor-default'
+                                  : col.required && !lr[col.key] && isDirty
+                                  ? 'border-red-400 bg-white'
+                                  : 'border-slate-300 bg-white',
+                              ].join(' ')}
+                              placeholder={col.required ? col.label : ''}
+                            />
+                          )}
                         </td>
                       ))}
 
@@ -538,7 +551,17 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
                           <span className="text-[10px] font-bold text-emerald-700">Saved ✓</span>
                         ) : (
                           <button
+                            ref={(el) => { saveBtnRefs.current[id] = el; }}
                             onClick={() => handleSaveRow(bill)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+                                e.preventDefault();
+                                viewBtnRefs.current[id]?.focus();
+                              } else if (e.key === 'ArrowDown' && rowIdx < filtered.length - 1) {
+                                e.preventDefault();
+                                focusCell(rowIdx + 1, 2);
+                              }
+                            }}
                             disabled={saving || !lr.lrNo?.trim()}
                             className="px-2 py-1 bg-blue-600 text-white text-[10px] font-bold rounded hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
                           >
@@ -548,10 +571,17 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
                       </td>
                       <td className="px-1 py-1 text-center">
                         <button
+                          ref={(el) => { viewBtnRefs.current[id] = el; }}
                           type="button"
                           onClick={openBill}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+                              e.preventDefault();
+                              if (rowIdx < filtered.length - 1) focusCell(rowIdx + 1, 2);
+                            }
+                          }}
                           className="px-2 py-1 bg-slate-600 text-white text-[10px] font-bold rounded hover:bg-slate-700"
-                          title="Open this sale bill"
+                          title="Open this sale bill (ArrowDown/Tab -> Next LR No)"
                         >
                           View
                         </button>

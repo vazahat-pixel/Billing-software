@@ -386,7 +386,7 @@ const GenericMasterModal = ({ isOpen, onClose, type, readOnly = false }) => {
         tabIndex={0}
         data-form-enter-nav="true"
         onKeyDown={(e) => {
-          if (e.key === 'F3') {
+          if (e.key === 'F3' || (mode === 'VIEW' && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'f' && !e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])'))) {
             e.preventDefault();
             setFindOpen(true);
           } else if (e.key === 'F2') {
@@ -950,7 +950,14 @@ const GenericMasterModal = ({ isOpen, onClose, type, readOnly = false }) => {
           const gst = type === 'ItemTaxSlab' && (ex.igstRate ?? ex.gstRate) != null ? `GST ${ex.igstRate ?? ex.gstRate}%` : '';
           return { id: it._id, no: ex.code || ex.graccd || '', name: it.name, meta: [ex.city, ex.state || ex.jsmStateName, gst, ex.branch, ex.phone].filter(Boolean).join(' · ') };
         })}
-        onPick={(id) => { setFindOpen(false); const rec = subMasters.find((it) => it._id === id); if (rec) loadRecord(rec, false); }}
+        onPick={(id) => {
+          setFindOpen(false);
+          const rec = subMasters.find((it) => it._id === id);
+          if (rec) loadRecord(rec, false);
+          requestAnimationFrame(() => {
+            document.querySelector('[data-action="edit"]:not([disabled]), .classic-erp-window [data-action="new"]:not([disabled])')?.focus();
+          });
+        }}
         onClose={() => setFindOpen(false)}
       />
     </Modal>

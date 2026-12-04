@@ -1830,9 +1830,13 @@ const PurchaseModal = ({
                         placeholder="Supp Bill No…"
                         onChange={e => setHeader({ ...header, billNo: e.target.value })}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
+                          if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
                             e.stopPropagation();
+                            if (!String(header.billNo || '').trim()) {
+                              toast.warning('Bill No is required');
+                              return;
+                            }
                             focusPurchaseDate();
                           }
                         }}

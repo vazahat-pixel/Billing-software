@@ -1584,6 +1584,14 @@ const CashBankBookModal = ({
                           key={row.id || idx}
                           onKeyDown={(e) => {
                             if (locked) return;
+                            if (e.shiftKey && e.key === 'Enter') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const footerInput = document.querySelector('.cash-bank-footer-grid input:not([disabled]):not([readonly])');
+                              footerInput?.focus();
+                              footerInput?.select?.();
+                              return;
+                            }
                             const isPlainDelete = e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
                             const isShortcutDelete =
                               (e.shiftKey && e.key === 'Delete') ||
@@ -1657,7 +1665,7 @@ const CashBankBookModal = ({
                                   e.preventDefault();
                                   e.stopPropagation();
                                   openBillLookup(idx);
-                                } else if (e.key === 'Enter') {
+                                } else if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   if (cellEmpty) {
@@ -1698,7 +1706,7 @@ const CashBankBookModal = ({
                               value={row.adjust || ''}
                               onChange={(e) => updateRow(idx, 'adjust', Number(e.target.value))}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   advanceToNextBillRow(idx);
@@ -1717,7 +1725,7 @@ const CashBankBookModal = ({
                               value={row.discount || ''}
                               onChange={(e) => updateRow(idx, 'discount', Number(e.target.value))}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   advanceToNextBillRow(idx);
@@ -1736,7 +1744,7 @@ const CashBankBookModal = ({
                               value={row.bc}
                               onChange={(e) => updateRow(idx, 'bc', e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   advanceToNextBillRow(idx);
@@ -1780,7 +1788,7 @@ const CashBankBookModal = ({
                     Load Outstanding Bills {partyInvoices.length ? `(${partyInvoices.length})` : ''}
                   </button>
                   <span className="text-[10px] text-slate-500 self-center ml-2">
-                    Enter / SpaceBar / F4 ⇒ Open O/S Bill · auto-allocates &amp; moves to next line · Del ⇒ Delete Row
+                    Enter / SpaceBar / F4 ⇒ Open O/S Bill · Enter on Adjust ⇒ Next Line · Shift+Enter ⇒ Jump to Footer/Save · Del ⇒ Delete Row
                   </span>
                 </div>
               )}

@@ -11,6 +11,7 @@ const write = requirePermission('jobWork', 'create');
 const update = requirePermission('jobWork', 'update');
 
 router.post('/issue', write, jobController.issueToJob);
+router.put('/issue/:id', update, jobController.updateJobIssue);
 router.post('/receive', write, jobController.receiveFromJob);
 router.put('/receive/:id', update, jobController.updateJobReceive);
 router.put('/receive', update, jobController.updateJobReceive);

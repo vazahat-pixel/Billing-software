@@ -336,7 +336,7 @@ const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null
 
   // Keyboard Navigation on Master Window
   const handleWindowKeyDown = (e) => {
-    if (e.key === 'F3') {
+    if (e.key === 'F3' || (mode === 'VIEW' && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'f' && !e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])'))) {
       e.preventDefault();
       handleFind();
     } else if (e.key === 'F2') {
@@ -898,6 +898,7 @@ const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null
             {mode === 'VIEW' && editId && !readOnly && (
               <button
                 type="button"
+                data-action="edit"
                 onClick={handleEdit}
                 className="h-8 px-4 border border-blue-500 bg-blue-50 hover:bg-blue-100 text-xs font-bold text-blue-700 rounded-none shadow-xs"
                 title="Edit Item (F2)"
@@ -951,7 +952,14 @@ const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null
         open={findOpen}
         title="FIND ITEM"
         rows={items.map((it) => ({ id: it._id || it.id, no: it.itemCode || '', name: it.itemName || it.name, meta: [it.category, it.unit, it.hsnCode && `HSN ${it.hsnCode}`].filter(Boolean).join(' · ') }))}
-        onPick={(id) => { setFindOpen(false); const it = items.find((x) => (x._id || x.id) === id); if (it) loadItem(it, false); }}
+        onPick={(id) => {
+          setFindOpen(false);
+          const it = items.find((x) => (x._id || x.id) === id);
+          if (it) loadItem(it, false);
+          requestAnimationFrame(() => {
+            document.querySelector('[data-action="edit"]:not([disabled])')?.focus();
+          });
+        }}
         onClose={() => setFindOpen(false)}
       />
     </Modal>

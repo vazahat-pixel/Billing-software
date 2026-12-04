@@ -170,6 +170,7 @@ const OutstandingReportModal = ({
   const [activeTab, setActiveTab] = useState('parties');
   const [quickFilter, setQuickFilter] = useState('');
   const [focusedRowIndex, setFocusedRowIndex] = useState(0);
+  const [selectedResultIdx, setSelectedResultIdx] = useState(0);
   const [options, setOptions] = useState(emptyOptions());
   const [selected, setSelected] = useState(emptySelected());
 
@@ -451,6 +452,39 @@ const OutstandingReportModal = ({
         box?.select();
         return;
       }
+      if (stage === 'result') {
+        const tag = (e.target?.tagName || '').toUpperCase();
+        if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setSelectedResultIdx((i) => {
+              const rows = document.querySelectorAll('.jsm-bill-data-row');
+              const next = Math.min(i + 1, Math.max(0, rows.length - 1));
+              rows[next]?.scrollIntoView?.({ block: 'nearest' });
+              return next;
+            });
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setSelectedResultIdx((i) => {
+              const rows = document.querySelectorAll('.jsm-bill-data-row');
+              const next = Math.max(i - 1, 0);
+              rows[next]?.scrollIntoView?.({ block: 'nearest' });
+              return next;
+            });
+            return;
+          }
+          if (e.key === 'Enter') {
+            const rows = document.querySelectorAll('.jsm-bill-data-row');
+            if (rows[selectedResultIdx]) {
+              e.preventDefault();
+              rows[selectedResultIdx].click();
+              return;
+            }
+          }
+        }
+      }
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return; // the list's search took this Esc to clear itself
         if (stage === 'result' && !partyDirect) {
@@ -463,7 +497,7 @@ const OutstandingReportModal = ({
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [isOpen, stage, partyDirect, onClose]);
+  }, [isOpen, stage, partyDirect, onClose, selectedResultIdx]);
 
   /* ── report computation ── */
   const dimVal = (dim, party, inv) => {
@@ -808,13 +842,19 @@ const OutstandingReportModal = ({
                   ref={searchRef}
                   type="text"
                   aria-label="Search list"
-                  data-enter-nav="off"
                   placeholder={`Type to search ${TABS.find((t) => t.key === activeTab)?.label || ''} (name, address, city, code)…`}
                   value={quickFilter}
                   onChange={(e) => { setQuickFilter(e.target.value); setFocusedRowIndex(0); }}
                   onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); tableRef.current?.focus(); }
-                    else if (e.key === 'Escape' && quickFilter) { e.preventDefault(); e.stopPropagation(); setQuickFilter(''); }
+                    if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      tableRef.current?.focus();
+                    } else if (e.key === 'Escape' && quickFilter) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setQuickFilter('');
+                    }
                   }}
                   style={{ flex: 1, border: 'none', outline: 'none', fontSize: 13, background: 'transparent' }}
                 />
@@ -1335,8 +1375,12 @@ const OutstandingReportModal = ({
                               <tr
                                 key={`${key}-${i}`}
                                 className={`jsm-bill-data-row${onOpenBill && r.billId ? ' jsm-bill-data-row--clickable' : ''}`}
+                                data-bill-row-idx={`${key}-${i}`}
                                 title={onOpenBill && r.billId ? 'Open this bill' : undefined}
-                                onClick={() => {
+                                onClick={(ev) => {
+                                  const all = Array.from(document.querySelectorAll('.jsm-bill-data-row'));
+                                  const idx = all.indexOf(ev.currentTarget);
+                                  if (idx >= 0) setSelectedResultIdx(idx);
                                   if (onOpenBill && r.billId) onOpenBill({ billId: r.billId, billType: r.billType, type: curType, row: r });
                                 }}
                               >
