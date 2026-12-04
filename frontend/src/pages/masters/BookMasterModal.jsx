@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import useStore from '../../store/useStore';
 import Modal from '../../components/ui/Modal';
 import MasterFindOverlay from '../../components/erp/MasterFindOverlay';
@@ -123,11 +123,28 @@ const BookMasterModal = ({ isOpen, onClose, readOnly = false }) => {
     stateCode: book.stateCode != null ? String(book.stateCode) : '0',
   });
 
+const bookTypeToModule = (bt = '') => {
+  const s = String(bt).toUpperCase();
+  if (s.includes('SALE')) return 'sales';
+  if (s.includes('PURCHASE')) return 'purchase';
+  if (s.includes('CASH') || s.includes('BANK') || s.includes('RECEIPT')) return 'receipt';
+  if (s.includes('PAYMENT')) return 'payment';
+  if (s.includes('MILL') || s.includes('PROCESS')) return 'millIssue';
+  if (s.includes('JOB')) return 'jobIssue';
+  return 'ledger';
+};
+
   const loadBooks = async ({ startNew = false } = {}) => {
     setLoading(true);
     try {
-      const data = await fetchBooksByModule(selectedModule);
-      setBooks(data || []);
+      const results = await Promise.all(MODULES.map((m) => fetchBooksByModule(m.key).catch(() => [])));
+      const byId = new Map();
+      results.flat().forEach((b) => {
+        const id = b?._id || b?.id;
+        if (id && !byId.has(String(id))) byId.set(String(id), b);
+      });
+      const data = [...byId.values()].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
+      setBooks(data);
       if (startNew) {
         // JSM: a New book opens empty with the cursor in Book Name
         setSelectedBookId('');
@@ -238,7 +255,7 @@ const BookMasterModal = ({ isOpen, onClose, readOnly = false }) => {
       const payload = {
         ...form,
         name: form.name.toUpperCase(),
-        module: selectedModule,
+        module: form.module || bookTypeToModule(form.bookType) || selectedModule,
         opBalance: Number(formData.opBalance || 0),
         tdsCode: Number(formData.tdsCode || 0),
       };
@@ -334,7 +351,7 @@ const BookMasterModal = ({ isOpen, onClose, readOnly = false }) => {
         className="classic-erp-window flex flex-col h-full max-h-[90vh]"
         data-form-enter-nav="true"
         onKeyDown={(e) => {
-          if (e.key === 'F3') {
+          if (e.key === 'F3' || (mode === 'View' && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'f' && !e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])'))) {
             e.preventDefault();
             setFindOpen(true);
           } else if (e.key === 'F2') {
@@ -382,31 +399,8 @@ const BookMasterModal = ({ isOpen, onClose, readOnly = false }) => {
         </div>
 
         <div className="classic-erp-body bm-body flex-1 overflow-y-auto">
-          {/* Toolbar row */}
+          {/* Toolbar row (JSM Book Master: Find only, no Module / Select Book dropdowns) */}
           <div className="bm-toolbar">
-            <div className="bm-field bm-field--module">
-              <span className="bm-label">Module</span>
-              <ERPSelect
-                className="classic-erp-select"
-                value={selectedModule}
-                onChange={(e) => {
-                  setSelectedModule(e.target.value);
-                  setMode('View');
-                }}
-                options={moduleOptions}
-              />
-            </div>
-            <div className="bm-field bm-field--grow">
-              <span className="bm-label">Select Book</span>
-              <ERPSelect
-                className="classic-erp-select"
-                value={selectedBookId}
-                onChange={handleSelectBook}
-                options={bookOptions}
-                placeholder="- Select Book -"
-                recentKey="book-master"
-              />
-            </div>
             <div className="bm-field bm-field--find">
               <span className="bm-label">Find</span>
               <div className="bm-inline">

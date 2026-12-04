@@ -569,7 +569,7 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
             e.stopPropagation();
             if (!locked && !saving && !bootLoading) handleSave();
           }
-          if (e.key === 'F3') {
+          if (e.key === 'F3' || (mode === 'View' && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'f' && !e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])'))) {
             e.preventDefault();
             setMode('View');
             setFindOpen(true);
@@ -1011,7 +1011,19 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
 
         {/* Action Button Bar matching JSM Desktop Form */}
         <div className="classic-erp-form-footer select-none flex items-center justify-between">
-          <div className="flex items-center gap-1">
+          <div
+            className="flex items-center gap-1"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+              const btns = Array.from(e.currentTarget.querySelectorAll('button:not([disabled])'));
+              const idx = btns.indexOf(document.activeElement);
+              if (idx < 0 || !btns.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length;
+              btns[next]?.focus();
+            }}
+          >
             <button
               className="classic-erp-btn"
               type="button"
@@ -1058,7 +1070,19 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1">
+          <div
+            className="flex items-center gap-1"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+              const btns = Array.from(e.currentTarget.querySelectorAll('button:not([disabled])'));
+              const idx = btns.indexOf(document.activeElement);
+              if (idx < 0 || !btns.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length;
+              btns[next]?.focus();
+            }}
+          >
             <button
               className={`classic-erp-btn ${mode === 'Add' ? 'bg-[#0000d0] text-white ring-2 ring-blue-400 font-bold' : ''}`}
               type="button"
@@ -1151,7 +1175,14 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
         open={findOpen}
         title="FIND ACCOUNT"
         rows={(parties || []).map((p) => ({ id: p._id || p.id, no: p.accd || '', name: p.name, meta: [p.type, p.city, p.gstin].filter(Boolean).join(' · ') }))}
-        onPick={(id) => { setFindOpen(false); handleSelectParty(id); setMode('View'); }}
+        onPick={(id) => {
+          setFindOpen(false);
+          handleSelectParty(id);
+          setMode('View');
+          requestAnimationFrame(() => {
+            document.querySelector('[data-action="edit"]:not([disabled])')?.focus();
+          });
+        }}
         onClose={() => setFindOpen(false)}
       />
     </Modal>

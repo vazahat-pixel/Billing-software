@@ -182,6 +182,10 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
     rootRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    rootRef.current?.querySelector('tr.is-selected')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
+
   const curSide = selected.side === 'left' ? left : right;
   const curLines = curSide?.lines || [];
   const curLine = curLines[selected.index];
@@ -286,6 +290,26 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
     }
   };
 
+  const onKeyRef = useRef(null);
+  onKeyRef.current = onKey;
+
+  useEffect(() => {
+    const handler = (e) => {
+      const root = rootRef.current;
+      if (!root || root.contains(e.target)) return;
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      const myDialog = root.closest('[role="dialog"], .erp-windowed-modal');
+      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
+      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
+      if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
+        onKeyRef.current?.(e);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
   return (
     <div
       ref={rootRef}
@@ -346,7 +370,7 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
         }}
       >
         <div style={{ color: '#475569', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-          <span>💡 <strong>Click / Enter</strong> on Account $\rightarrow$ Zoom Ledger | on Group $\rightarrow$ Expand/Collapse</span>
+          <span>💡 <strong>Click / Enter</strong> on Account → Zoom Ledger | on Group → Expand/Collapse</span>
           <span><strong>↑ / ↓</strong> Navigate</span>
           <span><strong>← / →</strong> Switch Side</span>
           <span><strong>Esc</strong> Exit</span>
@@ -411,23 +435,43 @@ function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
   };
   const open = (l) => { if (l?.type === 'detail' && onOpenLedger) onOpenLedger({ ledgerId: l.ledgerId, name: l.label }); };
   const amt = (v, l) => (l.type === 'header' ? '' : formatNumber(v || 0, 2));
+  const singleOnKey = (e) => {
+    if (e.target === searchRef.current) return;
+    if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault(); setQuery((s) => s + e.key); searchRef.current?.focus(); return;
+    }
+    if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); return; }
+    if (e.key === 'Escape') { e.preventDefault(); onClose?.(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
+    else if (e.key === 'Enter') { e.preventDefault(); open(lines[sel]); }
+  };
+  const singleOnKeyRef = useRef(null);
+  singleOnKeyRef.current = singleOnKey;
+  useEffect(() => {
+    const handler = (e) => {
+      const root = rootRef.current;
+      if (!root || root.contains(e.target)) return;
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      const myDialog = root.closest('[role="dialog"], .erp-windowed-modal');
+      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
+      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
+      if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(e.key)) {
+        singleOnKeyRef.current?.(e);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
   return (
     <div
       ref={rootRef}
       className="jsmg-window"
       tabIndex={0}
       style={{ outline: 'none', display: 'flex', flexDirection: 'column', height: '100%' }}
-      onKeyDown={(e) => {
-        if (e.target === searchRef.current) return;
-        if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-          e.preventDefault(); setQuery((s) => s + e.key); searchRef.current?.focus(); return;
-        }
-        if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); return; }
-        if (e.key === 'Escape') { e.preventDefault(); onClose?.(); }
-        else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
-        else if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-        else if (e.key === 'Enter') { e.preventDefault(); open(lines[sel]); }
-      }}
+      onKeyDown={singleOnKey}
     >
       <div className="jsmg-print-head">
         <div className="jsmg-print-company">{companyName}</div>

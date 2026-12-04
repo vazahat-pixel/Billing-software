@@ -51,7 +51,7 @@ class DashboardService {
     ] = await Promise.all([
       Sales.aggregate([
         { $match: { companyId: cid, status: { $ne: 'cancelled' }, date: { $gte: start, $lte: end } } },
-        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$netAmount' } } },
+        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: { $ifNull: ['$taxableAmount', '$netAmount'] } } } },
       ]),
       Purchase.aggregate([
         { $match: { companyId: cid, status: { $ne: 'cancelled' }, date: { $gte: start, $lte: end } } },
@@ -59,7 +59,7 @@ class DashboardService {
       ]),
       Sales.aggregate([
         { $match: { companyId: cid, status: { $ne: 'cancelled' }, date: { $gte: monthStart } } },
-        { $group: { _id: null, amount: { $sum: '$netAmount' } } },
+        { $group: { _id: null, amount: { $sum: { $ifNull: ['$taxableAmount', '$netAmount'] } } } },
       ]),
       Purchase.aggregate([
         { $match: { companyId: cid, status: { $ne: 'cancelled' }, date: { $gte: monthStart } } },

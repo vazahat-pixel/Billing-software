@@ -28,14 +28,15 @@ async function jsmProfitAndLoss(companyId, { from, to } = {}) {
       const signed = Number(b.signedBalance || 0) + Number(ledgerEngine.signedOpening(b.ledger) || 0); // Dr +
       return {
         ledger: b.ledger,
-        // amount on the head's own side: Income as credit, Expense as debit
-        amount: round2(b.ledger.group === 'Income' ? -signed : signed),
+        signed: round2(signed),
+        // Debit (signed > 0) always on Expenditure; Credit (signed < 0) always on Income.
+        amount: round2(Math.abs(signed)),
       };
     })
-    .filter((r) => Math.abs(r.amount) > 0.004);
+    .filter((r) => r.amount > 0.004);
 
-  const income = rows.filter((r) => r.ledger.group === 'Income');
-  const expenses = rows.filter((r) => r.ledger.group === 'Expenses');
+  const income = rows.filter((r) => r.signed < 0);
+  const expenses = rows.filter((r) => r.signed > 0);
   const sum = (list) => round2(list.reduce((s, r) => s + r.amount, 0));
   const tradingIncome = income.filter((r) => isTrading(r.ledger));
   const tradingExpense = expenses.filter((r) => isTrading(r.ledger));

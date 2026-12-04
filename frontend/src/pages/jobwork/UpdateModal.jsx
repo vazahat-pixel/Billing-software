@@ -60,6 +60,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
     fetchInventory,
     fetchJobs,
     issueToMill,
+    updateJobIssue,
   } = useStore();
 
   const [mode, setMode] = useState('Add'); // Add | Edit | View
@@ -983,12 +984,12 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
       // Each line saves as its own Job Card — jobCardNo already carries the per-line
       // suffix computed in `calc` (125, 125/1, 125/2 …), so a multi-item challan no
       // longer collides on a duplicate number the way a single shared value would.
-      for (const line of activeLines) {
+      for (let i = 0; i < activeLines.length; i += 1) {
+        const line = activeLines[i];
         // Same source as the on-screen Taxable/NetAmt calc — Fab.Rt only, not Rate.
         // Keeping these in sync means what you saved always matches what you saw before saving.
         const effectiveRate = Number(line.fabRate) || 0;
-
-        await issueToMill({
+        const payload = {
           jobCardNo: line.chlnNo,
           issueDate: header.date,
           date: header.date,
@@ -1015,7 +1016,13 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
           reFinish: header.reFinish,
           broker: header.broker,
           hsnCd: header.hsnCd,
-        });
+        };
+
+        if (mode === 'Edit' && selectedJobId && i === 0) {
+          await updateJobIssue(selectedJobId, payload);
+        } else {
+          await issueToMill(payload);
+        }
         ok += 1;
       }
       notifySuccess(`Job Issue saved — ${ok} challan(s) issued`);
@@ -1036,7 +1043,9 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
       } else {
         setMode('View');
       }
-      focusChallanNo();
+      requestAnimationFrame(() => {
+        document.querySelector('.erp-job-issue-window [data-erp-new-btn="true"]')?.focus();
+      });
     } catch (err) {
       notifyError(err, ok > 0 ? `Partial save: ${ok} issued, then failed` : 'Failed to save job issue');
     } finally {
@@ -1172,6 +1181,10 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
                               e.stopPropagation();
                               if (mode === 'View') {
                                 handleNew();
+                                return;
+                              }
+                              if (!String(header.challanNo || '').trim()) {
+                                notifyWarning('Challan No is required');
                                 return;
                               }
                               focusJobDate();
@@ -1699,7 +1712,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
 
               {/* Action Toolbar */}
               <div className="classic-erp-form-footer erp-job-issue-footer shrink-0">
-                <button type="button" className="classic-erp-btn" onClick={handleNew} disabled={saving}>
+                <button type="button" data-erp-new-btn="true" className="classic-erp-btn" onClick={handleNew} disabled={saving}>
                   New
                 </button>
                 <button
