@@ -69,6 +69,14 @@ function lineFoldLess(line) {
 /** JSM HSN quantity: pieces for piece units, otherwise the net-of-fold quantity (IT_QTY1). */
 function lineNetQty(line) {
   const unit = String(line.unit || 'MTRS').toUpperCase();
+  // a line imported from JSM (it keeps IT_QTY as itQty): its mts is JSM's IT_QTY1, already net of fold, and
+  // its fold is JSM's FOLD_PER (a percentage OFF, e.g. 20), not a fold to apply again — JSM's GSTR-1 HSN
+  // (Rpt_Jsm_GSTR1_3_2_2) takes IT_PCS for PCS, IT_KGS for KGS, else IT_QTY1
+  if (line.itQty != null) {
+    if (PCS_UNITS.has(unit)) return round2(Number(line.pcs || 0));
+    if (/^KG/.test(unit)) return round2(Number(line.kgs || 0));
+    return round2(Number(line.mts || 0));
+  }
   const qty = Number(lineQty(line) || 0);
   if (PCS_UNITS.has(unit)) return round2(qty);
   const fold = Number(line.fold || 0);

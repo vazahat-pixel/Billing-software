@@ -422,6 +422,32 @@ class GstReturnService {
       const noteType = n.noteType === 'Credit' ? 'C' : 'D';
       const taxRate = n.gstRate ?? (noteTaxable ? round2((((n.cgst || 0) + (n.sgst || 0) + (n.igst || 0)) / noteTaxable) * 100) : 0);
 
+      // A note imported from JSM is also in JSM's HSN tables (JSM_VW_GST_HSN_SUMMARY: TYPE DN, book SL-CN), as a
+      // row with no HSN and unit OTH — negative for a credit note — on the HSN (B2B) sheet when the party has a
+      // GSTIN, else on HSN B2CS (Rpt_Jsm_GSTR1_3_2_2)
+      if (n.jsmCrAccount != null || n.jsmDrAccount != null) {
+        const sign = noteType === 'C' ? -1 : 1;
+        const rtStr = Number(taxRate || 0).toFixed(2);
+        const key = `|OTH|${rtStr}`;
+        const addNote = (targetMap) => {
+          if (!targetMap[key]) {
+            targetMap[key] = {
+              num: Object.keys(targetMap).length + 1, hsn_sc: '', desc: '', uqc: 'OTH', uqcDesc: uqcLabel('OTH'),
+              qty: 0, val: 0, rt: rtStr, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0,
+            };
+          }
+          const h = targetMap[key];
+          h.txval = round2(h.txval + sign * noteTaxable);
+          h.iamt = round2(h.iamt + sign * round2(n.igst || 0));
+          h.camt = round2(h.camt + sign * round2(n.cgst || 0));
+          h.samt = round2(h.samt + sign * round2(n.sgst || 0));
+          h.csamt = round2(h.csamt + sign * round2(n.cess || 0));
+          h.val = round2(h.txval + h.iamt + h.camt + h.samt + h.csamt);
+        };
+        addNote(hsnMap);
+        addNote(ctin && ctin.length === 15 ? hsnB2bMap : hsnB2cMap);
+      }
+
       if (ctin && ctin.length === 15) {
         pushCdnr(ctin, partyName, {
           ntty: noteType,
