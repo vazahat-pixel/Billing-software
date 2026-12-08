@@ -94,23 +94,49 @@ async function loadOutstandingRows(companyId, kind, filters = {}) {
  * when the operator moves a boundary are the same bills re-bucketed here, against the same
  * per-bill balances — no figure is recomputed either way.
  */
-async function loadOutstandingAgeRows(companyId, kind, filters = {}, ageDays) {
+async function loadOutstandingAgeRows(companyId, kind, filters = {}, ageDays, options = {}) {
   const reportService = require('../../reportService');
   const parties = await reportService.getOutstanding(companyId, TYPE_OF[kind], filters);
-  const days = Array.isArray(ageDays) && ageDays.length === 3 && ageDays.every((d) => Number.isFinite(d))
-    ? ageDays
-    : null;
+  const given = Array.isArray(ageDays) ? ageDays.map(Number) : [];
+  const days = given.length >= 3 && given.slice(0, 3).every((d) => Number.isFinite(d)) ? given : [30, 60, 90];
+  // JSM's Day 4 box opens a fifth bucket (Genrate_Reports: BAL_AMT4 = d3+1..d4, BAL_AMT5 = d4+1 & above);
+  // with no fourth boundary the fourth bucket runs on to the end, as it always has here
+  const fifth = Number.isFinite(days[3]) && days[3] > days[2];
 
-  /** Re-bucket one party's bills when the operator has moved a boundary off JSM's defaults. */
-  const custom = (p) => {
-    const b = [0, 0, 0, 0];
+  // JSM counts a bill's age to the report's To date: DATEDIFF(day, A.BILL_DATE, <To date>)
+  const asOnRaw = filters.asOn || filters.billDateTo;
+  const asOn = asOnRaw ? new Date(String(asOnRaw).slice(0, 10)) : new Date();
+  const dayNo = (d) => Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
+  const ageOf = (inv) => (inv.date ? dayNo(asOn) - dayNo(new Date(inv.date)) : Number(inv.ageDays || 0));
+
+  /**
+   * One party's bills into JSM's columns: an unadjusted entry (Q_TYPE 3) only ever in UNADJUST; the bills
+   * by age — 0-d1, d1+1-d2, d2+1-d3, d3+1-d4, d4+1&Above — or, with "Only Before/After Days", d1 or less
+   * against more than d1.
+   */
+  // JSM_VW_OS_SALES_SUMMARY_SHORT_AGE (the sales Age screen) takes this year's unadjusted entries only, not the
+  // T_UNADJUST rows carried from last year that the Outstanding screen lists — so neither bucket nor BALANCE has them
+  const skipsLastYearUnadj = kind === 'sales';
+  // and it takes off cash receipts and returns only: a bill's GST-note (JV GST) adjustment stays in its balance
+  const lastYearUnadjOf = (p) => (skipsLastYearUnadj ? p.invoices.reduce((t, i) => t + (i.lastYearUnadjusted ? Number(i.outstanding || 0) : -Number(i.noteAdjusted || 0)), 0) : 0);
+  const bucketsOf = (p) => {
+    const b = [0, 0, 0, 0, 0];
+    let unadj = 0;
     for (const inv of p.invoices) {
-      const age = Number(inv.ageDays || 0);
-      const amount = Number(inv.outstanding || 0);
-      const i = age <= days[0] ? 0 : (age <= days[1] ? 1 : (age <= days[2] ? 2 : 3));
+      const amount = Number(inv.outstanding || 0) + (skipsLastYearUnadj ? Number(inv.noteAdjusted || 0) : 0);
+      if (skipsLastYearUnadj && inv.lastYearUnadjusted) continue;
+      if (inv.unadjusted) { unadj += amount; continue; }
+      const age = ageOf(inv);
+      let i;
+      if (options.beforeAfter) i = age <= days[0] ? 0 : 1;
+      else if (age <= days[0]) i = 0;
+      else if (age <= days[1]) i = 1;
+      else if (age <= days[2]) i = 2;
+      else if (!fifth || age <= days[3]) i = 3;
+      else i = 4;
       b[i] += amount;
     }
-    return b.map(round);
+    return [...b.map(round), round(unadj)];
   };
 
   const allInvoices = parties.flatMap((p) => p.invoices);
@@ -121,20 +147,20 @@ async function loadOutstandingAgeRows(companyId, kind, filters = {}, ageDays) {
   };
 
   return parties.map((p) => {
-    const [b1, b2, b3, b4] = days
-      ? custom(p)
-      : [p.aging.bucket30, p.aging.bucket60, p.aging.bucket90, p.aging.bucket90Plus].map(round);
+    const [b1, b2, b3, b4, b5, unadj] = bucketsOf(p);
     return {
       PARTY: p.partyName,
       BROKER: brokerOf(p),
       STATION: p.city || '',
       MAINGROUP: p.mainGroupId || '',
-      TOT_BALANCE: round(p.totalOutstanding),
+      TOT_BALANCE: round(p.totalOutstanding - lastYearUnadjOf(p)),
       BAL_AMT1: b1,
       BAL_AMT2: b2,
       BAL_AMT3: b3,
       BAL_AMT4: b4,
-      BAL_UNADJ: 0,
+      BAL_AMT5: b5,
+      BAL_UNADJ: unadj,
+      BAL_AMT9: round(b1 + b2 + b3 + b4 + b5 + unadj),
       _partyId: String(p.partyId),
     };
   });

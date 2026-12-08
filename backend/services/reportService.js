@@ -567,7 +567,7 @@ class ReportService {
         if (!inDates(u.date)) continue;
         addRow(String(u.partyId), {
           docNo: u.voucherNo || '', date: u.date, dueDate: null, creditDays: 0,
-          total: 0, paid: round2(u.amount), outstanding: round2(-sign * Number(u.amount || 0)),
+          total: 0, paid: round2(u.amount), outstanding: round2(-sign * Number(u.amount || 0)), lastYearUnadjusted: true,
           remarks: ['Last year unadjusted', u.bookName].filter(Boolean).join(' · '),
         });
       }
@@ -860,6 +860,8 @@ class ReportService {
         paymentCount: s.voucherCount,
         goodsRtn,
         addLess,
+        // the part of addLess that GST notes (JV GST) adjusted — JSM's sales Age view does not take it off
+        noteAdjusted: round2(Number(noteAdj[String(doc._id)] || 0)),
         rg: round2(s.rg),
         outstanding,
         ageDays: ageInDays,

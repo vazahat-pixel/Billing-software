@@ -39,22 +39,39 @@ const tailFor = (cat, spec) => ((cat.noQType && !spec.qtypeInMainGroup) ? BILL_T
 
 const LISTS = { parties: 'PARTY', brokers: 'BROKER', stations: 'STATION', books: 'BOOK', hastes: 'HASTE', states: 'STATE', msmeTypes: 'MSME_TYPE', mainGroups: 'MAINGROUP' };
 const SUM = ['NET_TOT', 'ADJUST', 'GOODS_RTN', 'TOT_DISC', 'TOT_BALANCE'];
-const AGE_SUM = ['TOT_BALANCE', 'BAL_AMT1', 'BAL_AMT2', 'BAL_AMT3', 'BAL_AMT4', 'BAL_UNADJ'];
+const AGE_SUM = ['TOT_BALANCE', 'BAL_AMT1', 'BAL_AMT2', 'BAL_AMT3', 'BAL_AMT4', 'BAL_AMT5', 'BAL_UNADJ', 'BAL_AMT9'];
 
-/** JSM's Day 1 / Day 2 / Day 3 boxes on the Age Analysis screen; it opens on 30 / 60 / 90. */
-const DEFAULT_AGE_DAYS = [30, 60, 90];
+/**
+ * JSM's Day 1-4 boxes on the Age Analysis screen. Leaving "Only Before/After Days" unticked fills them
+ * 30 / 60 / 90 / 120 (CheckBox_BeforeAfterDays_Leave); ticked, only Day 1 counts and it is 90.
+ */
+const DEFAULT_AGE_DAYS = [30, 60, 90, 120];
 function ageDaysOf(p) {
+  if (p.beforeAfter) {
+    const d1 = Number(p.ageDay1);
+    return [Number.isFinite(d1) && d1 >= 0 ? d1 : 90];
+  }
   const days = [p.ageDay1, p.ageDay2, p.ageDay3].map((d) => Number(d));
-  return days.every((d) => Number.isFinite(d) && d > 0) ? days : DEFAULT_AGE_DAYS;
+  if (!days.every((d) => Number.isFinite(d) && d > 0)) return DEFAULT_AGE_DAYS;
+  const d4 = Number(p.ageDay4);
+  return p.ageDay4 == null || p.ageDay4 === '' ? days : [...days, Number.isFinite(d4) ? d4 : 0];
 }
 
-/** The bucket headings follow those boxes, the way JSM labels them: 0-30, 31-60, 61-90, 91&Above. */
-function ageCaptions([d1, d2, d3]) {
+/**
+ * The bucket headings follow those boxes the way JSM relabels them: 0-30, 31-60, 61-90, 91-120,
+ * 121&Above — or "90 Days Before" / "90 Days After". BAL_AMT5 is not on the captured layout, so as in
+ * JSM the oldest bucket shows only in BALANCE.
+ */
+function ageCaptions(days, beforeAfter) {
+  const [d1, d2, d3, d4] = days;
+  if (beforeAfter) return { BAL_AMT1: `${d1} Days Before`, BAL_AMT2: `${d1} Days After` };
+  const fifth = Number.isFinite(d4) && d4 > d3;
   return {
     BAL_AMT1: `0-${d1}`,
     BAL_AMT2: `${d1 + 1}-${d2}`,
     BAL_AMT3: `${d2 + 1}-${d3}`,
-    BAL_AMT4: `${d3 + 1}&Above`,
+    BAL_AMT4: fifth ? `${d3 + 1}-${d4}` : `${d3 + 1}&Above`,
+    ...(fifth ? { BAL_AMT5: `${d4 + 1}&Above` } : {}),
   };
 }
 
@@ -142,34 +159,41 @@ function outstandingReport(spec) {
   }
 
   async function runAge(companyId, p = {}, deps = {}) {
-    const category = categoryOf(p.category, spec.categories.filter((c) => c <= 3));
-    // JSM's Age Analysis has only the two listings: a row per party, or those rows gathered
-    // under their broker (`A.PARTY AS JS_GROUP … ORDER BY A.PARTY` / `A.BROKER AS JS_GROUP,
-    // A.PARTY AS JS_DETAIL … ORDER BY A.BROKER,A.PARTY`).
-    const byBroker = category === 3;
+    // JSM's Age Analysis has only the two listings, "1-Party" and "2-Broker": a row per party, or the
+    // same party rows gathered under their broker (`'' AS GROUP1, A.PARTY AS GROUP2` / `A.BROKER AS
+    // GROUP1, A.PARTY AS GROUP2 … order by A.GROUP1,A.GROUP2`, JS_GROUP = GROUP1).
+    const byBroker = /broker/i.test(String(p.category ?? ''));
+    const beforeAfter = Boolean(p.beforeAfter);
     const ageDays = ageDaysOf(p);
 
-    let rows = deps.rows || await loadOutstandingAgeRows(companyId, spec.kind, toFilters(p), ageDays);
+    const filters = { ...toFilters(p), withUnadjust: p.withUnadjust !== false };
+    // JSM: with "Include Lastyear O/s." ticked the date condition is only A.BILL_DATE <= To date
+    if (filters.includeLastYear) delete filters.billDateFrom;
+    let rows = deps.rows || await loadOutstandingAgeRows(companyId, spec.kind, filters, ageDays, { beforeAfter });
     for (const [param, field] of Object.entries(LISTS)) {
       if (field === 'PARTY' || field === 'BROKER') rows = inList(rows, field, p[param]);
     }
 
-    if (byBroker) {
-      const grouped = groupBy(rows.map((r) => ({ ...r, GROUP2: r.BROKER || '' })), ['GROUP2'], { sum: AGE_SUM });
-      for (const g of grouped) for (const f of AGE_SUM) g[f] = round(g[f]);
-      rows = grouped;
-    } else {
-      rows = rows.map((r) => ({ ...r, GROUP2: r.PARTY }));
-    }
+    const keyOf = (r) => `${byBroker ? r.BROKER || '' : ''}\u0000${r.PARTY}`;
+    const sumFields = AGE_SUM.filter((f) => rows.some((r) => f in r));
+    const merged = groupBy(rows.map((r) => ({ ...r, _k: keyOf(r) })), ['_k'], { sum: sumFields }, (first) => {
+      const rest = { ...first };
+      for (const f of sumFields) delete rest[f];
+      return rest;
+    });
+    rows = merged.map(({ _k, ...r }) => {
+      for (const f of AGE_SUM) if (f in r) r[f] = round(r[f]);
+      return { ...r, GROUP1: byBroker ? r.BROKER || '' : '', GROUP2: r.PARTY };
+    });
 
     return {
-      rows: orderRows(rows, ['GROUP2']),
+      rows: orderRows(rows, byBroker ? ['GROUP1', 'GROUP2'] : ['GROUP2']),
       grid: {
         layout: spec.ageView,
-        variant: 1,
-        groupColumns: [],
-        groupDisplays: [],
-        captions: { GROUP2: byBroker ? 'BROKER' : 'PARTY', ...ageCaptions(ageDays) },
+        variant: byBroker ? 2 : 1,
+        groupColumns: byBroker ? ['GROUP1'] : [],
+        groupDisplays: byBroker ? ['GROUP1'] : [],
+        captions: { GROUP1: 'BROKER', GROUP2: 'PARTY', ...ageCaptions(ageDays, beforeAfter) },
         title: `${spec.noun} Age Analysis`,
         period: `BILLDATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`,
         pageWise: p.printout === '2-PageWise',

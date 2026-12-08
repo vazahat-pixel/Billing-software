@@ -71,7 +71,7 @@ for (const [form, view, ageView] of FORMS) {
     it('Age Analysis party totals equal the sum of its own buckets', async () => {
       const a = await ageReport.run('c1', { ...P, category: '1-Party' }, { rows: AGE_ROWS });
       for (const row of a.rows) {
-        const sum = row.BAL_AMT1 + row.BAL_AMT2 + row.BAL_AMT3 + row.BAL_AMT4 + row.BAL_UNADJ;
+        const sum = row.BAL_AMT1 + row.BAL_AMT2 + row.BAL_AMT3 + row.BAL_AMT4 + (row.BAL_AMT5 || 0) + row.BAL_UNADJ;
         assert.equal(sum, row.TOT_BALANCE, `${row.GROUP2 || row.PARTY}: buckets must add up to the balance`);
       }
     });
@@ -114,20 +114,26 @@ describe('Age Analysis follows the screen\'s own Day 1-4 boxes', () => {
     assert.equal(r.grid.captions.BAL_AMT4, '76&Above');
   });
 
-  it('keeps JSM\'s own 0-30 / 31-60 / 61-90 / 91&Above when the boxes are untouched', async () => {
+  it('opens on JSM\'s 30 / 60 / 90 / 120: 0-30 / 31-60 / 61-90 / 91-120, and 121&Above in BAL_AMT5', async () => {
     const r = await jsmReports.get('Rpt_Jsm_Os_Sales_AgeAnalysis').run('c1', P, { rows: AGE_ROWS });
     assert.deepEqual(
-      [r.grid.captions.BAL_AMT1, r.grid.captions.BAL_AMT2, r.grid.captions.BAL_AMT3, r.grid.captions.BAL_AMT4],
-      ['0-30', '31-60', '61-90', '91&Above']
+      [r.grid.captions.BAL_AMT1, r.grid.captions.BAL_AMT2, r.grid.captions.BAL_AMT3, r.grid.captions.BAL_AMT4, r.grid.captions.BAL_AMT5],
+      ['0-30', '31-60', '61-90', '91-120', '121&Above']
     );
   });
 
-  it('1-Normal and 2-Party both list a row per party; 3-Broker gathers them', async () => {
-    const party = await jsmReports.get('Rpt_Jsm_Os_Sales_AgeAnalysis').run('c1', { ...P, category: '2-Party' }, { rows: AGE_ROWS });
+  it('"Only Before/After Days" splits on Day 1 alone', async () => {
+    const r = await jsmReports.get('Rpt_Jsm_Os_Sales_AgeAnalysis').run('c1', { ...P, beforeAfter: true, ageDay1: 90 }, { rows: AGE_ROWS });
+    assert.equal(r.grid.captions.BAL_AMT1, '90 Days Before');
+    assert.equal(r.grid.captions.BAL_AMT2, '90 Days After');
+  });
+
+  it('1-Party lists a row per party; 2-Broker keeps those party rows, gathered under their broker', async () => {
+    const party = await jsmReports.get('Rpt_Jsm_Os_Sales_AgeAnalysis').run('c1', { ...P, category: '1-Party' }, { rows: AGE_ROWS });
     assert.equal(party.grid.captions.GROUP2, 'PARTY');
     assert.deepEqual(party.rows.map((x) => x.GROUP2), ['ALPHA']);
-    const broker = await jsmReports.get('Rpt_Jsm_Os_Sales_AgeAnalysis').run('c1', { ...P, category: '3-Broker' }, { rows: AGE_ROWS });
-    assert.equal(broker.grid.captions.GROUP2, 'BROKER');
-    assert.deepEqual(broker.rows.map((x) => x.GROUP2), ['B1']);
+    const broker = await jsmReports.get('Rpt_Jsm_Os_Sales_AgeAnalysis').run('c1', { ...P, category: '2-Broker' }, { rows: AGE_ROWS });
+    assert.deepEqual(broker.grid.groupColumns, ['GROUP1']);
+    assert.deepEqual(broker.rows.map((x) => [x.GROUP1, x.GROUP2, x.TOT_BALANCE]), [['B1', 'ALPHA', 300]]);
   });
 });

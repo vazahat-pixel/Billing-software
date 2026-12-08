@@ -30,7 +30,8 @@ async function loadPurchaseStockRows(companyId) {
   require('../../../models/Warehouse');
 
   const [purchases, lots, jobs, returns] = await Promise.all([
-    Purchase.find({ companyId })
+    // the bills brought forward from last year (T_OS_BILL) are outstanding entries, not stock JSM's view reads
+    Purchase.find({ companyId, type: { $ne: 'Opening Bill' } })
       .populate('supplierId', 'name city station')
       .populate('items.itemId', 'name')
       .populate('warehouseId', 'name')
@@ -38,7 +39,7 @@ async function loadPurchaseStockRows(companyId) {
     InventoryLot.find({ companyId, purchaseId: { $ne: null } })
       .populate('itemId', 'name')
       .lean(),
-    Job.find({ companyId, status: { $ne: 'Cancelled' }, workKind: { $ne: 'Job' }, processType: { $ne: 'Job Work' } }).select('lotId issuePcs issueQty challanNo issueDate purchaseBillNo').lean(),
+    Job.find({ companyId, status: { $ne: 'Cancelled' }, workKind: { $ne: 'Job' }, processType: { $ne: 'Job Work' } }).select('lotId issuePcs issueQty challanNo issueDate purchaseBillNo weaver jsmChallan jsmCarried jsmIssueItemCode').lean(),
     ReturnInvoice.find({ companyId, returnType: 'Purchase' }).select('originalInvoiceNo items').lean(),
   ]);
 
@@ -49,23 +50,36 @@ async function loadPurchaseStockRows(companyId) {
     lotsOf.get(key).push(l);
   }
 
+  // JSM ties a mill challan to the bill it names (I_MILL_CH.PU_CODE + PU_BILLNO): the supplier and that
+  // supplier's own bill number, so the same number from two suppliers stays two bills
+  const billKey = (party, bill) => `${String(party || '').trim().toUpperCase()}|${String(bill || '').trim().toUpperCase()}`;
   const purchaseByBill = new Map();
-  for (const p of purchases) {
-    const pid = String(p._id);
-    for (const raw of [p.supplierInvoiceNo, p.invoiceNo, p.billNo]) {
-      const bn = String(raw || '').trim().toUpperCase();
-      if (bn && !purchaseByBill.has(bn)) purchaseByBill.set(bn, pid);
+  const purchaseByNo = new Map();
+  // the supplier's bill number first, for every bill, so a serial number never shadows another bill's own number
+  for (const field of ['supplierInvoiceNo', 'invoiceNo', 'billNo']) {
+    for (const p of purchases) {
+      const bn = String(p[field] || '').trim().toUpperCase();
+      if (!bn) continue;
+      const k = billKey(p.supplierId?.name, bn);
+      if (!purchaseByBill.has(k)) purchaseByBill.set(k, String(p._id));
+      if (!purchaseByNo.has(bn)) purchaseByNo.set(bn, String(p._id));
     }
   }
 
   const lotById = new Map(lots.map((l) => [String(l._id), l]));
-  /** Mill issues gathered against the purchase the issued lot came from, or by purchaseBillNo. */
+  /** Mill issues gathered against the bill the challan names; a challan naming none, by the lot it took. */
   const issuedOf = new Map();
   for (const j of jobs) {
+    const named = String(j.purchaseBillNo || '').trim().toUpperCase();
     const lot = j.lotId ? lotById.get(String(j.lotId)) : null;
-    const key = lot?.purchaseId
-      ? String(lot.purchaseId)
-      : purchaseByBill.get(String(j.purchaseBillNo || '').trim().toUpperCase());
+    const imported = Boolean(j.jsmChallan || j.jsmCarried || j.jsmIssueItemCode != null);
+    const hasWeaver = Boolean(String(j.weaver || '').trim());
+    let key = null;
+    if (named && hasWeaver) key = purchaseByBill.get(billKey(j.weaver, named)) || null;
+    // JSM's join needs the supplier too (PU_CODE): an imported challan naming a bill but no supplier is
+    // left off every bill there, so it is here; one made in MERN falls back to its lot, then the number
+    else if (named && imported) key = null;
+    else key = (lot?.purchaseId ? String(lot.purchaseId) : null) || (named ? purchaseByNo.get(named) || null : null);
     if (!key) continue;
     const at = issuedOf.get(key) || { pcs: 0, qty: 0, challans: [] };
     at.pcs += Number(j.issuePcs || 0);
@@ -94,6 +108,9 @@ async function loadPurchaseStockRows(companyId) {
     const first = (d.items || [])[0] || {};
     const id = String(d._id);
     const billNo = String(d.invoiceNo || d.billNo || '').trim();
+    // JSM prints the supplier's own bill number (NCBILL_NO) and keeps its serial (SRAL_NO) apart
+    const ncBillNo = String(d.supplierInvoiceNo || billNo).trim();
+    const sralNo = String(d.billNo || billNo).trim();
     const iss = issuedOf.get(id) || { pcs: 0, qty: 0, challans: [] };
     const rtn = returnedOf.get(billNo) || { pcs: 0, qty: 0 };
     const myLots = lotsOf.get(id) || [];
@@ -107,9 +124,9 @@ async function loadPurchaseStockRows(companyId) {
     return {
       ENT_NO: id,
       CO_ENT_NO: id,
-      SRAL_NO: billNo,
-      BILL_NO: billNo,
-      NCBILL_NO: billNo,
+      SRAL_NO: sralNo,
+      BILL_NO: ncBillNo,
+      NCBILL_NO: ncBillNo,
       BILL_DATE: d.date,
       PARTY: d.supplierId?.name || '',
       ST_NAME: d.supplierId?.city || d.supplierId?.station || '',

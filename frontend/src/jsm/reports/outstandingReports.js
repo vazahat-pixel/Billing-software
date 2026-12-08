@@ -65,6 +65,8 @@ function ageConfig(form, categories) {
       cbo_category: categories[0] === 1 ? '1-Party' : '1-Party',
       cbo_company: '1-Current Company',
       CheckBox_NewYear: true,
+      CheckBox_LastYear: true,
+      CheckBox_Unadjust: true,
       CheckBox_Total: true,
       CheckBox_Address: true,
       CheckBox_Ledger: true,
@@ -84,11 +86,16 @@ function ageConfig(form, categories) {
       printout: s.cbo_printout,
       parties: s.ListView0 || [],
       brokers: s.ListView1 || [],
-      // Day 4 opens a fifth bucket in JSM's own code, but this company's captured layout shows
-      // four (0-30 / 31-60 / 61-90 / 91&Above), so only the first three boundaries are sent.
+      // As in JSM's Genrate_Reports: Day 4 ends the fourth bucket (91-120) and opens a fifth
+      // (121&Above) that the captured layout does not print; the Before/After tick uses Day 1 only;
+      // the Last Year / Unadjust ticks decide whether those entries are counted at all.
       ageDay1: s.txt_day1,
       ageDay2: s.txt_day2,
       ageDay3: s.txt_day3,
+      ageDay4: s.txt_day4,
+      beforeAfter: Boolean(s.CheckBox_BeforeAfterDays),
+      includeLastYear: Boolean(s.CheckBox_LastYear),
+      withUnadjust: Boolean(s.CheckBox_Unadjust),
     }),
   };
 }
