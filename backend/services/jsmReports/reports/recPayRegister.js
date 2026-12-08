@@ -39,14 +39,17 @@ async function settlementsByBill(companyId, voucherType, from, to) {
     if (from) match.date.$gte = new Date(from);
     if (to) match.date.$lte = new Date(`${to}T23:59:59.999Z`);
   }
-  const vouchers = await PaymentVoucher.find(match).select('date againstInvoices').lean();
+  const vouchers = await PaymentVoucher.find(match).select('date accBill againstInvoices').lean();
   const byBill = new Map();
   for (const v of vouchers) {
+    // JSM joins only bill-wise receipts (A.ACC_BILL='B') to the bill they name (XX_ENT + NCBILL_NO + AC_CODE)
+    if (v.accBill && String(v.accBill).toUpperCase() !== 'B') continue;
     for (const a of v.againstInvoices || []) {
-      const key = String(a.invoiceNo ?? '').trim();
-      if (!key) continue;
+      const key = a.invoiceId ? `id:${a.invoiceId}` : `no:${String(a.invoiceNo ?? '').trim()}`;
+      if (key === 'no:') continue;
       if (!byBill.has(key)) byBill.set(key, []);
-      byBill.get(key).push({ REC_DATE: v.date, ADJUST: round(Number(a.amount || 0)) });
+      // ADD_LESS is the receipt line's own TOT_DISC as JSM stores it (the import keeps it as discount = -TOT_DISC)
+      byBill.get(key).push({ REC_DATE: v.date, ADJUST: round(Number(a.amount || 0)), ADD_LESS: a.discount == null ? null : round(-Number(a.discount)) });
     }
   }
   return byBill;
@@ -74,9 +77,12 @@ function recPayReport(spec) {
         SLR_AMT: round(Number(b.GOODS_RTN || 0)),
         XGROUP: cat.key ? (b[cat.key] || '') : '',
       };
-      const lines = settled.get(String(b.NCBILL_NO ?? '').trim());
+      const lines = (b._billId && settled.get(`id:${b._billId}`)) || settled.get(`no:${String(b.NCBILL_NO ?? '').trim()}`);
       if (lines?.length) {
-        for (const l of lines) out.push({ ...base, REC_DATE: l.REC_DATE, ADJUST: l.ADJUST });
+        for (const l of lines) out.push({ ...base, REC_DATE: l.REC_DATE, ADJUST: l.ADJUST, ...(l.ADD_LESS == null ? {} : { ADD_LESS: l.ADD_LESS }) });
+      } else if (spec.voucherType) {
+        // JSM's LEFT JOIN: a bill with no receipt in the period prints once with nothing adjusted
+        out.push({ ...base, REC_DATE: null, ADJUST: 0, ADD_LESS: 0 });
       } else {
         out.push({ ...base, REC_DATE: b.PAID_DATE || null, ADJUST: round(Number(b.ADJUST || 0)) });
       }

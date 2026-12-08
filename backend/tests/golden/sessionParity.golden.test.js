@@ -212,8 +212,10 @@ describe('JSM live SC27 parity: Cash/Bank, Cheq, Brokerage, Master List, Stock',
     assert.ok(res.rows.length > 0 && expectedPerBill > 0);
 
     const jobBrk = await jsmReports.get('Rpt_Job_Brokerage').run('sc27', { commissionPer: 1.5, base: 'bill' }, { rows: fx.osSalesRaw });
-    assert.equal(jobBrk.rows.length, fx.osSalesRaw.length);
-    assert.equal(sum(jobBrk.rows, 'BILL_AMT'), sum(fx.osSalesRaw, 'NET_TOT'));
+    // JSM: A.BR_CODE in (<brokers>) — only bills that carry a broker
+    const withBroker = fx.osSalesRaw.filter((r) => String(r.BROKER || '').trim());
+    assert.equal(jobBrk.rows.length, withBroker.length);
+    assert.equal(sum(jobBrk.rows, 'BILL_AMT'), sum(withBroker, 'NET_TOT'));
   });
 });
 

@@ -48,6 +48,8 @@ const jobBrokerage = {
     rows = inList(rows, 'BOOK', p.books);
     rows = inList(rows, 'BROKER', p.brokers);
     rows = inList(rows, 'PARTY', p.parties);
+    // JSM: A.BR_CODE in (<brokers>) — a job bill with no broker is never on a brokerage report
+    rows = rows.filter((r) => String(r.BROKER || '').trim());
 
     const out = rows.map((r) => {
       const meta = partyMap.get(String(r.PARTY || '').trim()) || {};

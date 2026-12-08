@@ -676,7 +676,8 @@ function buildPlan(tables, { companyId }) {
       // JSM prints the discount as stored (TOT_DISC is kept minus; a plus one is an addition): shown signed, as JSM's totals add it.
       // A payment adjusted against a GST journal note (1JVGST) points at that note once the notes are built.
       return { invoiceId: tgt.t?.doc?._id, invoiceNo: str(r.INVOICE), billDate: date(r.BILL_DATE), billAmt: num(r.BILL_AMT), osAmt: num(r.OUT_AMT), amount: adjust, discount: r2(-num(r.TOT_DISC)), tds: num(r.TDS_AMT), billType: str(r.SP_TYPE),
-        jsmPaidInt: r2(str(v.newcbform ?? v.NEWCBFORM).toUpperCase() === 'N' ? num(r.AMT_5) : num(r.AMT_4)),
+        // JSM's column is NewCbForm (the export keeps SQL's own spelling): 'N' = new receipt form, interest in AMT_5
+        jsmPaidInt: r2(str(v.NewCbForm ?? v.newcbform ?? v.NEWCBFORM).toUpperCase() === 'N' ? num(r.AMT_5) : num(r.AMT_4)),
         ...(str(r.SP_TYPE) === '1JVGST' ? { _jvKey: `${path}:T_JV_GST:${num(r.XX_ENT)}` } : {}) };
     });
     const isCash = book.info.acct === 'Cash' || /CASH/i.test(str(book.row.AC_NAME));
