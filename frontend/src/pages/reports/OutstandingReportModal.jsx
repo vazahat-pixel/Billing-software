@@ -394,8 +394,39 @@ const OutstandingReportModal = ({
   const generateRef = useRef(generate);
   generateRef.current = generate;
 
+  /* ── Keyboard: list → Ok, JSM style ── */
+  const okRef = useRef(null);
+  // Enter on the list / its search box: with something typed it ticks the highlighted row (and clears the
+  // search for the next name); with nothing typed the cursor goes to Ok, where Enter runs the report.
+  const listEnter = () => {
+    if (quickFilter.trim()) {
+      const row = activeList[focusedRowIndex];
+      if (!row) return; // nothing matches: stay and let the user correct the search
+      toggleRow(rk(row));
+      setQuickFilter('');
+      setFocusedRowIndex(0);
+      searchRef.current?.focus();
+      return;
+    }
+    okRef.current?.focus();
+  };
+  // ← / → on the list (or on an empty search box) move between the Party / Broker / Station … tabs
+  const switchTab = (dir) => {
+    const i = TABS.findIndex((t) => t.key === activeTab);
+    const next = TABS[(i + dir + TABS.length) % TABS.length];
+    setActiveTab(next.key);
+    setQuickFilter('');
+    setFocusedRowIndex(0);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  };
+
   /* ── Keyboard navigation on table ── */
   const handleTableKeyDown = (e) => {
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      switchTab(e.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
     // type on the list = search it (as JSM's list views): the letters go to the search box
     if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
@@ -434,9 +465,10 @@ const OutstandingReportModal = ({
       e.preventDefault();
       const currentItem = activeList[focusedRowIndex];
       if (currentItem) toggleRow(rk(currentItem));
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      generate();
+      e.stopPropagation();
+      listEnter();
     }
   };
 
@@ -649,7 +681,7 @@ const OutstandingReportModal = ({
   return (
     <ErpWindowedModal isOpen onClose={onClose} title={title} windowId="outstanding-report" bare>
       {({ WindowControls }) => (
-        <div className="jsm-os-window">
+        <div className="jsm-os-window" data-form-enter-nav={stage === 'filter' ? 'true' : undefined}>
           <ErpBusyOverlay show={bootLoading || loading} message={loading ? 'Generating…' : 'Loading…'} />
           <style>{jsmCss}</style>
 
@@ -729,6 +761,7 @@ const OutstandingReportModal = ({
                   type="text"
                   value={todayDMY()}
                   readOnly
+                  data-enter-skip="true"
                   className="jsm-input jsm-date-display"
                   title="Current Date"
                 />
@@ -780,6 +813,13 @@ const OutstandingReportModal = ({
                 <select
                   value={status}
                   onChange={(e) => setStatus(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      searchRef.current?.focus();
+                    }
+                  }}
                   className="jsm-select jsm-status-select"
                 >
                   <option value="Pending">Pending</option>
@@ -795,6 +835,7 @@ const OutstandingReportModal = ({
                     type="checkbox"
                     checked={newProcess}
                     onChange={(e) => setNewProcess(e.target.checked)}
+                    data-enter-skip="true"
                     className="jsm-checkbox"
                   />
                   <span>New Process</span>
@@ -807,6 +848,7 @@ const OutstandingReportModal = ({
                     type="checkbox"
                     checked={allCurrentTabSelected}
                     onChange={toggleSelectUnselectAll}
+                    data-enter-skip="true"
                     className="jsm-checkbox"
                   />
                   <span>Select/UnSelect All</span>
@@ -825,7 +867,9 @@ const OutstandingReportModal = ({
                       className={`jsm-tab-btn ${isActive ? 'jsm-tab-active' : ''}`}
                       onClick={() => {
                         setActiveTab(tab.key);
+                        setQuickFilter('');
                         setFocusedRowIndex(0);
+                        requestAnimationFrame(() => searchRef.current?.focus());
                       }}
                     >
                       {tab.label}
@@ -842,14 +886,30 @@ const OutstandingReportModal = ({
                   ref={searchRef}
                   type="text"
                   aria-label="Search list"
+                  data-enter-nav="off"
                   placeholder={`Type to search ${TABS.find((t) => t.key === activeTab)?.label || ''} (name, address, city, code)…`}
                   value={quickFilter}
                   onChange={(e) => { setQuickFilter(e.target.value); setFocusedRowIndex(0); }}
                   onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) {
+                    if (e.key === 'ArrowDown') {
                       e.preventDefault();
                       e.stopPropagation();
-                      tableRef.current?.focus();
+                      if (activeList.length) {
+                        setFocusedRowIndex((prev) => Math.min(prev + 1, activeList.length - 1));
+                        tableRef.current?.focus();
+                      }
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setFocusedRowIndex((prev) => Math.max(prev - 1, 0));
+                    } else if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      listEnter();
+                    } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !quickFilter && !e.ctrlKey && !e.altKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      switchTab(e.key === 'ArrowRight' ? 1 : -1);
                     } else if (e.key === 'Escape' && quickFilter) {
                       e.preventDefault();
                       e.stopPropagation();
@@ -871,6 +931,7 @@ const OutstandingReportModal = ({
                 className="jsm-table-container"
                 tabIndex={0}
                 ref={tableRef}
+                data-enter-nav="off"
                 onKeyDown={handleTableKeyDown}
               >
                 <table className="jsm-table">
@@ -909,9 +970,8 @@ const OutstandingReportModal = ({
                         return (
                           <tr
                             key={key}
-                            className={`jsm-table-row ${isFocused ? 'jsm-row-focused' : ''} ${
-                              isChecked ? 'jsm-row-checked' : ''
-                            }`}
+                            className={`jsm-table-row ${isFocused ? 'jsm-row-focused' : ''} ${isChecked ? 'jsm-row-checked' : ''
+                              }`}
                             onClick={() => {
                               setFocusedRowIndex(idx);
                               toggleRow(key);
@@ -1233,9 +1293,8 @@ const OutstandingReportModal = ({
                   <span className="jsm-tree-label">Tree:</span>
                   <button
                     type="button"
-                    className={`jsm-tree-btn ${
-                      groupBy1 === 'Party' && groupBy2 === 'None' ? 'active' : ''
-                    }`}
+                    className={`jsm-tree-btn ${groupBy1 === 'Party' && groupBy2 === 'None' ? 'active' : ''
+                      }`}
                     onClick={() => {
                       setGroupBy1('Party');
                       setGroupBy2('None');
@@ -1246,11 +1305,10 @@ const OutstandingReportModal = ({
                   </button>
                   <button
                     type="button"
-                    className={`jsm-tree-btn ${
-                      groupBy1 === 'Broker' && groupBy2 === 'Station' && groupBy3 === 'Party'
-                        ? 'active'
-                        : ''
-                    }`}
+                    className={`jsm-tree-btn ${groupBy1 === 'Broker' && groupBy2 === 'Station' && groupBy3 === 'Party'
+                      ? 'active'
+                      : ''
+                      }`}
                     onClick={() => {
                       setGroupBy1('Broker');
                       setGroupBy2('Station');
@@ -1261,9 +1319,8 @@ const OutstandingReportModal = ({
                   </button>
                   <button
                     type="button"
-                    className={`jsm-tree-btn ${
-                      groupBy1 === 'Broker' && groupBy2 === 'None' ? 'active' : ''
-                    }`}
+                    className={`jsm-tree-btn ${groupBy1 === 'Broker' && groupBy2 === 'None' ? 'active' : ''
+                      }`}
                     onClick={() => {
                       setGroupBy1('Broker');
                       setGroupBy2('None');
@@ -1274,9 +1331,8 @@ const OutstandingReportModal = ({
                   </button>
                   <button
                     type="button"
-                    className={`jsm-tree-btn ${
-                      groupBy1 === 'Station' && groupBy2 === 'None' ? 'active' : ''
-                    }`}
+                    className={`jsm-tree-btn ${groupBy1 === 'Station' && groupBy2 === 'None' ? 'active' : ''
+                      }`}
                     onClick={() => {
                       setGroupBy1('Station');
                       setGroupBy2('None');
@@ -1489,7 +1545,9 @@ const OutstandingReportModal = ({
             <div className="jsm-spacer" />
 
             <button
+              ref={okRef}
               type="button"
+              data-enter-save="true"
               className="jsm-btn jsm-btn-primary jsm-footer-action-btn"
               onClick={stage === 'filter' ? generate : () => setStage('filter')}
             >

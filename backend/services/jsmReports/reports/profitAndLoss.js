@@ -14,10 +14,10 @@
  *   PROFIT & LOSS ACCOUNT  — opens with the Gross figure carried down, then every remaining
  *                             (indirect) income/expense ledger, then a NET PROFIT/LOSS line.
  *
- * Expenditure always lists Expense-group ledgers and Income always lists Income-group ledgers —
- * this software's own normal Dr/Cr convention — rather than the ledger's momentary balance side,
- * which is how JSM's own demo data happened to place a couple of lines (abnormal balances in that
- * test company, not a rule to replicate).
+ * As JSM's own report (A_Class_ProfitandLossReport): a ledger with a DEBIT balance is always on
+ * Expenditure and one with a CREDIT balance always on Income, whatever its group. Each side starts
+ * with OPENING STOCK, then the ledgers in JSM's index order (IDX_CD, then A→Z); CLOSING STOCK is
+ * the last line of Trading income.
  *
  * Only A-Current (not provisional) is wired; "Provisional" and "Net Sales %"/"Show %" toggles are
  * cosmetic additions with no captured ground truth yet.

@@ -595,6 +595,16 @@ const AccountMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = n
               e.preventDefault();
               handleNext();
             }
+          } else if ((e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' || e.code === 'Minus') && !e.ctrlKey && !e.altKey && mode === 'View') {
+            if (!e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])')) {
+              e.preventDefault();
+              handlePrev();
+            }
+          } else if ((e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' || e.code === 'Equal') && !e.ctrlKey && !e.altKey && mode === 'View') {
+            if (!e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])')) {
+              e.preventDefault();
+              handleNext();
+            }
           }
         }}
       >

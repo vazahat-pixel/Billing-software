@@ -149,6 +149,10 @@ export default function JsmFormDialog({
     const timer = setTimeout(() => {
       const focusables = getFocusableControls();
       if (!focusables.length) return;
+      // the first stop of the Enter chain — on a screen whose account list is drawn above every box
+      // (Master List) that is the list itself, otherwise the boxes after it would skip it straight to Ok
+      const first = enterChain().fields[0];
+      if (first?.classList?.contains('jsmf-listview')) { first.focus(); return; }
       const firstInput = focusables.find(
         (el) => (el.tagName === 'INPUT' && el.type !== 'radio' && el.type !== 'checkbox') || el.tagName === 'SELECT'
       );
@@ -245,6 +249,19 @@ export default function JsmFormDialog({
           } else if (e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
+            // a name typed: Enter ticks the highlighted match and clears the search for the next name;
+            // nothing matching keeps the cursor here so the search can be corrected
+            if (search) {
+              if (shown.length > 0 && curIndex >= 0 && curIndex < shown.length) {
+                const name = shown[curIndex];
+                const next = new Set(ticked);
+                if (next.has(name)) next.delete(name); else next.add(name);
+                set(c.name, [...next]);
+                setSearch('');
+                setActiveRow(0);
+              }
+              return;
+            }
             const { fields, run } = enterChain();
             const i = fields.indexOf(e.currentTarget);
             if (e.shiftKey) {
@@ -253,6 +270,14 @@ export default function JsmFormDialog({
             }
             if (i > -1 && fields[i + 1]) fields[i + 1].focus();
             else run?.focus();
+          } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.ctrlKey && !e.altKey) {
+            // ← / → move between the list's tabs (Party / Broker / Station …); the new tab's list takes the cursor
+            const tabs = Array.from(e.currentTarget.closest('.jsmf-tabs')?.querySelectorAll('.jsmf-tabstrip > button') || []);
+            if (tabs.length > 1) {
+              e.preventDefault();
+              const i = tabs.findIndex((b) => b.classList.contains('is-active'));
+              tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length].click();
+            }
           } else if (e.key === 'Backspace') {
             setSearch((s) => s.slice(0, -1));
             setActiveRow(0);
@@ -331,7 +356,13 @@ export default function JsmFormDialog({
                 type="button"
                 key={p.name}
                 className={p.name === active ? 'is-active' : ''}
-                onClick={() => { set(`${c.name}.__tab`, p.name); setSearch(''); }}
+                onClick={(e) => {
+                  const tabBox = e.currentTarget.closest('.jsmf-tabs');
+                  set(`${c.name}.__tab`, p.name);
+                  setSearch('');
+                  setActiveRow(0);
+                  requestAnimationFrame(() => tabBox?.querySelector('.jsmf-listview')?.focus());
+                }}
               >
                 {captionOf(p)}
               </button>

@@ -411,6 +411,16 @@ const GenericMasterModal = ({ isOpen, onClose, type, readOnly = false }) => {
               e.preventDefault();
               handleNext();
             }
+          } else if ((e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' || e.code === 'Minus') && !e.ctrlKey && !e.altKey && mode === 'VIEW') {
+            if (!e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])')) {
+              e.preventDefault();
+              handlePrev();
+            }
+          } else if ((e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' || e.code === 'Equal') && !e.ctrlKey && !e.altKey && mode === 'VIEW') {
+            if (!e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])')) {
+              e.preventDefault();
+              handleNext();
+            }
           } else if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (e.altKey && e.key.toLowerCase() === 's')) {
             e.preventDefault();
             if (mode === 'ADD' || mode === 'EDIT') {

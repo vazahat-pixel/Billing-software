@@ -474,6 +474,72 @@ async function main() {
     });
 
     // ────────────────────────────────────────────────────────────────
+    console.log('\n[H] Resilience — one bad entry never stops the rest; a download never wipes local work');
+
+    await test('A refused entry does not hold back other desktop entries, and web entries still arrive', async () => {
+      // > 2 MB: the cloud refuses this request outright (body limit), as any one broken document might
+      const bigId = new BSON.ObjectId();
+      await withDb(localUri, (db) => db.collection('parties').insertOne({
+        _id: bigId, companyId: new BSON.ObjectId(fx.companyId), name: `HUGE ${stamp}`, type: 'Customer', notes: 'x'.repeat(2.5 * 1024 * 1024),
+        createdAt: new Date(), updatedAt: new Date(),
+      }));
+      await new Promise((r) => setTimeout(r, 1500)); // the change stream queues it
+      const after = await local.post('/parties', { token: deskToken, body: { name: `AFTER BAD ${stamp}`, type: 'Customer' } });
+      ok2xx(after, 'desktop party after the bad one');
+      const web = await central.post('/parties', { token: webToken, body: { name: `WEB WHILE BAD ${stamp}`, type: 'Customer' } });
+      ok2xx(web, 'web party');
+      const s1 = await syncNow();
+      if (process.env.MIRROR_DEBUG) {
+        console.log('    [debug] sync:', JSON.stringify(s1));
+        await withDb(localUri, async (db) => console.log('    [debug] queue:', JSON.stringify((await db.collection('sync_dirty').find({}).toArray()).map((r) => [r.coll, r.lastCode, r.lastError && r.lastError.slice(0, 160)])), JSON.stringify((await db.collection('sync_state').find({ key: /mirror:(snapshot|tick|push)/ }).toArray()).map((x) => x.value))));
+      }
+      await withDb(centralUri, async (db) => {
+        assert(await db.collection('parties').findOne({ _id: new BSON.ObjectId(String(data(after)._id)) }), 'desktop entry made after the refused one did not reach the cloud');
+        assert(!(await db.collection('parties').findOne({ _id: bigId })), 'oversized party should have been refused');
+      });
+      await withDb(localUri, async (db) => {
+        assert(await db.collection('parties').findOne({ _id: new BSON.ObjectId(String(data(web)._id)) }), 'web entry did not reach the desktop while an upload was refused');
+        const row = await db.collection('sync_dirty').findOne({ coll: 'parties', id: EJSON.stringify(bigId, { relaxed: false }) });
+        assert(row && row.lastCode, `refused entry should stay queued with its reason: ${JSON.stringify(row && { ...row, id: undefined })}`);
+      });
+      // owner fixes it (here: deletes it) → the queue empties
+      await withDb(localUri, (db) => db.collection('parties').deleteOne({ _id: bigId }));
+      await new Promise((r) => setTimeout(r, 1500));
+      let s = await syncNow();
+      if (s.pending > 0) s = await syncNow();
+      assert(s.pending === 0, `queue not empty after the fix: ${JSON.stringify(s)}`);
+    });
+
+    await test('A re-download keeps entries only this PC has and uploads them (never deletes them)', async () => {
+      // An entry written while nothing was watching (as an import made before the PC finished switching
+      // company): it is in the local database but not queued for upload.
+      const loneId = new BSON.ObjectId();
+      await withDb(localUri, async (db) => {
+        await db.collection('parties').insertOne({
+          _id: loneId, companyId: new BSON.ObjectId(fx.companyId), name: `LOCAL ONLY ${stamp}`, type: 'Customer', createdAt: new Date(), updatedAt: new Date(),
+        });
+        await new Promise((r) => setTimeout(r, 1500));
+        await db.collection('sync_dirty').deleteMany({ coll: 'parties', id: EJSON.stringify(loneId, { relaxed: false }) });
+        // the PC is told to download the company again (what a company switch does)
+        await db.collection('sync_state').updateOne({ key: 'mirror:snapshot' }, { $set: { 'value.state': 'pending' } });
+      });
+      let s = await syncNow();
+      if (process.env.MIRROR_DEBUG) {
+        console.log('    [debug] sync:', JSON.stringify(s));
+        await withDb(localUri, async (db) => console.log('    [debug] queue:', JSON.stringify((await db.collection('sync_dirty').find({}).toArray()).map((r) => [r.coll, r.lastCode, r.lastError && r.lastError.slice(0, 160)])), JSON.stringify((await db.collection('sync_state').find({ key: /mirror:(snapshot|tick|push)/ }).toArray()).map((x) => x.value))));
+      }
+      if (s.pending > 0) s = await syncNow();
+      await withDb(localUri, async (db) => {
+        assert(await db.collection('parties').findOne({ _id: loneId }), 'the download deleted an entry only this PC had');
+      });
+      await withDb(centralUri, async (db) => {
+        assert(await db.collection('parties').findOne({ _id: loneId }), 'the local-only entry was not uploaded after the download');
+      });
+      const diffs = await diffMirror(localUri, centralUri, companyIds);
+      assert(diffs.length === 0, `${diffs.length} differences:\n${diffs.slice(0, 15).join('\n')}`);
+    });
+
+    // ────────────────────────────────────────────────────────────────
     console.log('\n[G] Security');
 
     await test('Another company cannot upload into this company', async () => {

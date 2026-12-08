@@ -537,7 +537,8 @@ class ReportService {
           const cr = l.type === 'Cr' ? Number(l.amount || 0) : 0;
           addRow(partyOfLedger.get(String(l.ledgerId)), {
             docNo: l.docNo || l.entryNo || '', date: l.entryDate, dueDate: null, creditDays: 0,
-            total: round2(dr), paid: round2(cr), outstanding: round2(sign * (dr - cr)),
+            // JSM's Bill Amt on an Unadj row is the amount on this side: debit for sales, credit for purchase
+            total: round2(receivable ? dr : cr), paid: round2(receivable ? cr : dr), outstanding: round2(sign * (dr - cr)),
             remarks: [l.voucherType, l.contraName].filter(Boolean).join(' · '),
           });
         }

@@ -111,6 +111,31 @@ async function changes(companyId, { since } = {}) {
 }
 
 /**
+ * A party's account code / an item's code clashes with another document of the company: the next free
+ * code (parties: highest accd + 1; items: CODE-D1, CODE-D2 …). Null when the clash is something else.
+ */
+async function renumberClash(coll, doc, err) {
+  const msg = String(err?.message || '');
+  const now = new Date();
+  // strict EJSON gives Int32 / Double objects, not JS numbers
+  const accd = Number(doc.accd?.valueOf?.() ?? doc.accd);
+  if (coll === 'parties' && /accd/i.test(msg) && Number.isFinite(accd) && accd > 0) {
+    const top = await db().collection('parties').find({ companyId: doc.companyId, accd: { $type: 'number' } }).sort({ accd: -1 }).limit(1).next();
+    return { ...doc, accd: Math.max(Number(top?.accd) || 1000, accd) + 1, updatedAt: now };
+  }
+  if (coll === 'items' && /itemCode/i.test(msg) && doc.itemCode) {
+    const base = String(doc.itemCode).trim();
+    for (let n = 1; n <= 50; n += 1) {
+      const candidate = `${base}-D${n}`;
+      if (!(await db().collection('items').findOne({ companyId: doc.companyId, itemCode: candidate }, { projection: { _id: 1 } }))) {
+        return { ...doc, itemCode: candidate, updatedAt: now };
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Store what a desktop changed. Each item: { coll, op: 'upsert'|'delete', id, doc }.
  * Per item, never all-or-nothing: one bad document must not stop the rest of a day's work.
  */
@@ -182,8 +207,19 @@ async function applyBatch(companyId, payloadString) {
         reject('OUT_OF_SCOPE', 'document belongs to another company');
         continue;
       }
-      await db().collection(coll).replaceOne({ _id: doc._id }, doc, { upsert: true });
-      results.push({ key, ok: true });
+      try {
+        await db().collection(coll).replaceOne({ _id: doc._id }, doc, { upsert: true });
+        results.push({ key, ok: true });
+      } catch (innerErr) {
+        // A master's running code (party account code, item code) taken on both sides at once: the
+        // desktop's copy gets the next free code here instead of being refused, and a fresh updatedAt
+        // so the desktop takes the cloud copy (with that code) on its next download. Bill numbers are
+        // never changed — those stay refused as DUPLICATE.
+        const fixed = innerErr?.code === 11000 ? await renumberClash(coll, doc, innerErr) : null;
+        if (!fixed) throw innerErr;
+        await db().collection(coll).replaceOne({ _id: doc._id }, fixed, { upsert: true });
+        results.push({ key, ok: true });
+      }
     } catch (err) {
       // E11000 here is a real clash (e.g. the same bill number entered on web meanwhile).
       reject(err?.code === 11000 ? 'DUPLICATE' : 'ERROR', String(err.message || err).slice(0, 500));

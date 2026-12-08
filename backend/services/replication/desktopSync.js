@@ -24,6 +24,22 @@ const STATE = 'sync_state';
 const UPLOAD_BYTES = 900 * 1024; // the cloud accepts 2 MB request bodies
 /** Replaced in place during the download (same _id on both sides) instead of cleared first. */
 const KEEP_DURING_IMPORT = new Set(['users', 'companies', 'plans']);
+/**
+ * Entries a person makes (bills, vouchers, challans, accounts, items …). The download never clears these
+ * first: whatever this PC has that the cloud does not is queued for upload instead of being deleted, and
+ * a local entry that clashes with a cloud one (same bill number) is kept in sync_quarantine.
+ */
+const ENTRY_COLLECTIONS = new Set([
+  'sales', 'purchases', 'paymentvouchers', 'jobs', 'accountingentries', 'ledgerentries', 'debitcreditnotes',
+  'returninvoices', 'orders', 'deliverychallans', 'grns', 'beamentries', 'cuttingentries', 'brokeragevouchers',
+  'billsettlements', 'bankinstruments', 'openingunadjusteds', 'investmententries', 'taxdeductions',
+  'inventories', 'inventorylots', 'stockmovements', 'stockadjustments', 'stocktransfers',
+  'salesquotations', 'purchaseindents', 'supplierquotations', 'einvoices', 'ewaybills', 'visits', 'reminders',
+  'parties', 'items', 'ledgermasters',
+]);
+const QUARANTINE = 'sync_quarantine';
+/** A refused upload is tried again after this long; new entries never wait behind it. */
+const RETRY_FAILED_MS = 2 * 60 * 1000;
 
 const db = () => mongoose.connection.db;
 
@@ -64,9 +80,15 @@ async function assertThisPcCompany(companyId) {
   if (!ids.length || !companyId || ids.includes(String(companyId))) return;
 
   // Check if there are unpushed offline changes for the current company
+  // Only unsaved work of the company this PC mirrors now blocks the switch. Entries already made for
+  // the company being signed in (e.g. an import done before the switch) are kept and uploaded after it.
   let dirtyCount = 0;
   try {
-    dirtyCount = await db().collection(DIRTY).countDocuments();
+    const rows = await db().collection(DIRTY).find({}, { projection: { coll: 1, id: 1 } }).toArray();
+    for (const row of rows) {
+      const doc = await db().collection(row.coll).findOne({ _id: EJSON.parse(row.id, { relaxed: false }) }, { projection: { _id: 1, companyId: 1 } });
+      if (!doc || scope.docInScope(row.coll, doc, ids)) dirtyCount += 1;
+    }
   } catch {
     dirtyCount = 0;
   }
@@ -205,7 +227,17 @@ async function upsertExact(coll, docs) {
           if (v === undefined) { usable = false; break; }
           filter[k] = v;
         }
-        if (usable) await coll.deleteMany({ ...filter, _id: { $ne: d._id } });
+        if (usable) {
+          const clash = { ...filter, _id: { $ne: d._id } };
+          // never lose a local entry: keep it aside (owner can restore it) before the cloud's copy takes its place
+          const losers = await coll.find(clash).toArray();
+          if (losers.length) {
+            await db().collection(QUARANTINE).insertMany(losers.map((doc) => ({
+              coll: coll.collectionName, doc, reason: `same ${keys.join('+')} as cloud document`, cloudId: d._id, at: new Date(),
+            })));
+          }
+          await coll.deleteMany(clash);
+        }
       }
       await coll.replaceOne({ _id: d._id }, d, { upsert: true });
     }
@@ -233,11 +265,12 @@ async function importSnapshotOnce() {
   // The signed-in user and the company row keep their _ids (they are the cloud's), so they are
   // replaced in place instead and the current login stays valid throughout.
   for (const { name } of manifest.collections) {
-    if (KEEP_DURING_IMPORT.has(name)) continue;
+    if (KEEP_DURING_IMPORT.has(name) || ENTRY_COLLECTIONS.has(name)) continue;
     await db().collection(name).deleteMany(scope.scopeFilter(name, manifest.companyIds));
   }
 
   let done = 0;
+  const rescued = []; // [coll, _id] made on this PC and not on the cloud: uploaded, never deleted
   for (const { name } of manifest.collections) {
     const coll = db().collection(name);
     const keep = [];
@@ -258,7 +291,13 @@ async function importSnapshotOnce() {
     }
     // Anything local for this company the cloud does not have — e.g. the settings row made by
     // activation — would sit next to the cloud's copy and be read instead of it.
-    if (name !== 'plans') {
+    if (ENTRY_COLLECTIONS.has(name)) {
+      const notOnCloud = { ...scope.scopeFilter(name, manifest.companyIds), _id: { $nin: keep } };
+      // the default ledgers every sign-in creates (Cash, Sales, GST …) are placeholders, not entries
+      if (name === 'ledgermasters') await coll.deleteMany({ ...notOnCloud, isSystemLedger: true });
+      const extra = await coll.find(notOnCloud, { projection: { _id: 1 } }).toArray();
+      for (const d of extra) rescued.push([name, d._id]);
+    } else if (name !== 'plans') {
       await coll.deleteMany({ ...scope.scopeFilter(name, manifest.companyIds), _id: { $nin: keep } });
     }
   }
@@ -269,8 +308,16 @@ async function importSnapshotOnce() {
     await mongoose.model(name).init().catch(() => {});
   }
 
-  // Nothing written so far is a "local change". Start watching from here.
-  await db().collection(DIRTY).deleteMany({});
+  // What the download wrote is not a "local change": drop the queue rows of documents the cloud copy
+  // replaced. Rows of other companies, and the entries only this PC has, stay queued for upload.
+  const replaced = [];
+  for (const row of await db().collection(DIRTY).find({}, { projection: { coll: 1, id: 1 } }).toArray()) {
+    const doc = await db().collection(row.coll).findOne({ _id: EJSON.parse(row.id, { relaxed: false }) }, { projection: { _id: 1, companyId: 1 } });
+    if (doc && scope.docInScope(row.coll, doc, manifest.companyIds)) replaced.push(row._id);
+  }
+  if (replaced.length) await db().collection(DIRTY).deleteMany({ _id: { $in: replaced } });
+  for (const [name, id] of rescued) await capture.markDirty(name, id);
+  if (rescued.length) console.log(`[desktopSync] download kept ${rescued.length} local entries the cloud did not have; they are queued for upload`);
   await db().collection(STATE).deleteOne({ key: 'mirror:resume' });
   const at = await clusterTimeNow();
   await setState('mirror:pull', { since: manifest.serverTime });
@@ -324,7 +371,15 @@ const isSystemBook = (coll, doc) => coll === 'books' && !!doc && (doc.companyId 
 
 async function pushOnce() {
   await capture.flush();
-  const rows = await db().collection(DIRTY).find({}).sort({ seq: 1 }).limit(PUSH_ROWS).toArray();
+  // New changes first; a refused one is retried every few minutes and never holds the others back.
+  const fresh = await db().collection(DIRTY).find({ lastCode: { $exists: false } }).sort({ seq: 1 }).limit(PUSH_ROWS).toArray();
+  const retry = fresh.length < PUSH_ROWS
+    ? await db().collection(DIRTY).find({
+      lastCode: { $exists: true },
+      $or: [{ lastTriedAt: { $exists: false } }, { lastTriedAt: { $lt: new Date(Date.now() - RETRY_FAILED_MS) } }],
+    }).sort({ seq: 1 }).limit(PUSH_ROWS - fresh.length).toArray()
+    : [];
+  const rows = [...fresh, ...retry];
   if (!rows.length) return { pushed: 0, failed: 0, rows: 0 };
 
   const { companyIds = [] } = await snapshotState();
@@ -334,8 +389,11 @@ async function pushOnce() {
     const doc = await db().collection(row.coll).findOne({ _id: id });
     // Left over from signing in here with another company: it can never be accepted, so it must not
     // keep the real company's sync looking stuck.
+    // Another company's entry on this PC: kept (never deleted) and uploaded when that company is signed in here.
     if (doc && companyIds.length && !scope.docInScope(row.coll, doc, companyIds)) {
-      await db().collection(DIRTY).deleteOne({ _id: row._id, seq: row.seq });
+      await db().collection(DIRTY).updateOne({ _id: row._id, seq: row.seq }, {
+        $set: { lastCode: 'OTHER_COMPANY', lastError: 'made for another company on this PC; uploads when that company is signed in here', lastTriedAt: new Date() },
+      });
       continue;
     }
     if (isSystemBook(row.coll, doc)) {
@@ -365,9 +423,24 @@ async function pushOnce() {
 
   let pushed = 0;
   let failed = 0;
+  // One batch the cloud cannot take (too large, a server error on one document) is split until the bad
+  // document is alone: it is marked refused, everything else still goes up. No connection = stop the round.
+  const send = async (b) => {
+    try {
+      const payload = EJSON.stringify(b.map(({ seq, ...rest }) => rest), { relaxed: false });
+      return await central('/sync/mirror/apply', { method: 'POST', body: { payload } });
+    } catch (err) {
+      if (!err.status || err.status === 401 || err.status === 403 || err.status === 429) throw err;
+      if (b.length > 1) {
+        const mid = Math.ceil(b.length / 2);
+        const [x, y] = [await send(b.slice(0, mid)), await send(b.slice(mid))];
+        return { results: [...(x.results || []), ...(y.results || [])] };
+      }
+      return { results: [{ key: b[0].key, ok: false, code: `HTTP_${err.status}`, message: String(err.message || '').slice(0, 300) }] };
+    }
+  };
   for (const b of batches) {
-    const payload = EJSON.stringify(b.map(({ seq, ...rest }) => rest), { relaxed: false });
-    const out = await central('/sync/mirror/apply', { method: 'POST', body: { payload } });
+    const out = await send(b);
     const bySeq = new Map(b.map((it) => [it.key, it.seq]));
     for (const r of out.results || []) {
       if (r.ok) {
@@ -406,6 +479,10 @@ async function pull() {
   if (bundle?.lock) await setState('mirror:lock', { ...bundle.lock, checkedAt: new Date().toISOString() });
   let applied = 0;
   const conflicts = [];
+  // a web document whose key is still held by a local one that changes later in this same download
+  // (a party renumbered on the cloud arrives after the web party that took its old code): tried again
+  // once at the end of the round before it is reported as a conflict
+  const deferred = [];
 
   // Counters first: a bill from the web must never be here before the counter that covers it, or the
   // next bill on this PC is offered a number that is already taken.
@@ -444,14 +521,24 @@ async function pull() {
           applied += 1;
         } catch (err) {
           if (!isDupError(err)) throw err;
-          // A different document here already holds that key (e.g. the same bill number entered
-          // on the web and on this PC while the lock was OFF). Never overwrite or delete a local
-          // entry — keep both sides as they are and show it so the owner can fix one of them.
-          conflicts.push({ collection: name, id: EJSON.stringify(d._id), message: String(err.message).slice(0, 300) });
+          // A different document here already holds that key (e.g. the same bill number entered on the
+          // web and on this PC while the lock was OFF): tried again at the end of the round, see below.
+          deferred.push({ name, d, err });
         }
       }
       if (page.done || !page.nextAfter) break;
       after = page.nextAfter;
+    }
+  }
+  for (const { name, d, err } of deferred) {
+    capture.ignoreNextChange(name, d._id, d);
+    try {
+      await db().collection(name).replaceOne({ _id: d._id }, d, { upsert: true });
+      applied += 1;
+    } catch (again) {
+      if (!isDupError(again)) throw again;
+      // Never overwrite or delete a local entry — keep both sides as they are and show it so the owner can fix one.
+      conflicts.push({ collection: name, id: EJSON.stringify(d._id), message: String(again.message || err.message).slice(0, 300) });
     }
   }
   // A web entry that could not be stored here stays listed (later rounds would otherwise forget it) until
@@ -546,13 +633,21 @@ async function tickOnce() {
   try {
     const snap = await snapshotState();
     if (snap.state !== 'done') {
+      // anything already queued on this PC for this company goes up before the download replaces documents
+      if (await pendingCount()) await push().catch(() => {});
       await importSnapshot();
     } else if (!capture.getStatus().running) {
       await capture.start();
     }
-    await push();
-    const pulled = await pull();
-    if (!pulled.lockRead) await getLock({ refresh: true });
+    // Upload and download are independent: a refused upload must never stop web entries coming down,
+    // and a failed download must never stop this PC's entries going up.
+    let firstErr = null;
+    try { await push(); } catch (err) { firstErr = err; }
+    try {
+      const pulled = await pull();
+      if (!pulled.lockRead) await getLock({ refresh: true });
+    } catch (err) { firstErr = firstErr || err; }
+    if (firstErr) throw firstErr;
     await setState('mirror:tick', { at: new Date().toISOString(), online: true, lastError: null });
   } catch (err) {
     // Only a failed connection means "no internet"; anything else is shown as itself.

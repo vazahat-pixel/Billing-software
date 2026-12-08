@@ -37,6 +37,7 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
   const cellRefs = useRef({});
   const saveBtnRefs = useRef({});
   const viewBtnRefs = useRef({});
+  const printBtnRefs = useRef({});
   const savedKeep = useRef(new Map());
 
   const currentFy = useMemo(() => {
@@ -242,9 +243,9 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
         [id]: { ...prev[id], _saved: true, _dirty: false },
       }));
       if (onSaved) onSaved(1);
-      requestAnimationFrame(() => {
+      setTimeout(() => {
         viewBtnRefs.current[id]?.focus();
-      });
+      }, 40);
     } catch (err) {
       toast.error(err?.message || 'Save failed');
     } finally {
@@ -575,23 +576,39 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
                           type="button"
                           onClick={openBill}
                           onKeyDown={(e) => {
-                            if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+                            if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+                              e.preventDefault();
+                              printBtnRefs.current[id]?.focus();
+                            } else if (e.key === 'ArrowDown') {
                               e.preventDefault();
                               if (rowIdx < filtered.length - 1) focusCell(rowIdx + 1, 2);
+                            } else if (e.key === 'ArrowLeft') {
+                              e.preventDefault();
+                              if (!isSaved) saveBtnRefs.current[id]?.focus();
                             }
                           }}
                           className="px-2 py-1 bg-slate-600 text-white text-[10px] font-bold rounded hover:bg-slate-700"
-                          title="Open this sale bill (ArrowDown/Tab -> Next LR No)"
+                          title="Open this sale bill (Right/Tab -> Print, Down -> Next LR No)"
                         >
                           View
                         </button>
                       </td>
                       <td className="px-1 py-1 text-center">
                         <button
+                          ref={(el) => { printBtnRefs.current[id] = el; }}
                           type="button"
                           onClick={() => setPrintId(id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+                              e.preventDefault();
+                              if (rowIdx < filtered.length - 1) focusCell(rowIdx + 1, 2);
+                            } else if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) {
+                              e.preventDefault();
+                              viewBtnRefs.current[id]?.focus();
+                            }
+                          }}
                           className="px-2 py-1 bg-emerald-700 text-white text-[10px] font-bold rounded hover:bg-emerald-800"
-                          title="Print this sale bill"
+                          title="Print this sale bill (Right/Down/Tab -> Next LR No)"
                         >
                           Print
                         </button>

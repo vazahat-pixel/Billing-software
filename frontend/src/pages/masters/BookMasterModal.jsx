@@ -91,7 +91,9 @@ const BookMasterModal = ({ isOpen, onClose, readOnly = false }) => {
   const { fetchBooksByModule, createBook, updateBook, deleteBook } = useStore();
 
   const [selectedModule, setSelectedModule] = useState('sales');
+  const codeInputRef = useRef(null);
   const nameInputRef = useRef(null);
+  const newBtnRef = useRef(null);
   const [activeTab, setActiveTab] = useState('Book');
   const [books, setBooks] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -154,9 +156,11 @@ const bookTypeToModule = (bt = '') => {
         const recent = data[data.length - 1];
         setSelectedBookId(recent._id || recent.id);
         setFormData(mapBookToForm(recent));
+        requestAnimationFrame(() => newBtnRef.current?.focus());
       } else {
         setSelectedBookId('');
         setFormData(emptyForm(selectedModule));
+        requestAnimationFrame(() => newBtnRef.current?.focus());
       }
     } catch (err) {
       console.error(err);
@@ -212,6 +216,10 @@ const bookTypeToModule = (bt = '') => {
     setMode('Add');
     setError('');
     setActiveTab('Book');
+    setTimeout(() => {
+      codeInputRef.current?.focus();
+      codeInputRef.current?.select?.();
+    }, 40);
   };
 
   const handleEdit = () => {
@@ -221,6 +229,10 @@ const bookTypeToModule = (bt = '') => {
       return notifyWarning('Cannot edit system default books');
     }
     setMode('Edit');
+    setTimeout(() => {
+      codeInputRef.current?.focus();
+      codeInputRef.current?.select?.();
+    }, 40);
   };
 
   const handleFind = () => {
@@ -346,11 +358,12 @@ const bookTypeToModule = (bt = '') => {
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} bare className="max-w-[920px]">
+    <Modal isOpen={isOpen} onClose={onClose} bare className="max-w-[780px]">
             <div
         className="classic-erp-window flex flex-col h-full max-h-[90vh]"
         data-form-enter-nav="true"
         onKeyDown={(e) => {
+          const inBtn = Boolean(e.target?.closest?.('button'));
           if (e.key === 'F3' || (mode === 'View' && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'f' && !e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])'))) {
             e.preventDefault();
             setFindOpen(true);
@@ -362,16 +375,22 @@ const bookTypeToModule = (bt = '') => {
             } else if (mode === 'View') {
               handleNew();
             }
-          } else if (e.key === 'Enter' && mode === 'View') {
+          } else if (e.key === 'Enter' && mode === 'View' && !inBtn) {
             e.preventDefault();
             handleNew();
-          } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-            if (mode === 'View') {
+          } else if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && mode === 'View' && !inBtn) {
+            e.preventDefault();
+            handlePrev();
+          } else if ((e.key === 'ArrowDown' || e.key === 'ArrowRight') && mode === 'View' && !inBtn) {
+            e.preventDefault();
+            handleNext();
+          } else if ((e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' || e.code === 'Minus') && !e.ctrlKey && !e.altKey && mode === 'View') {
+            if (!e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])')) {
               e.preventDefault();
               handlePrev();
             }
-          } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-            if (mode === 'View') {
+          } else if ((e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' || e.code === 'Equal') && !e.ctrlKey && !e.altKey && mode === 'View') {
+            if (!e.target.closest('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled])')) {
               e.preventDefault();
               handleNext();
             }
@@ -398,39 +417,23 @@ const bookTypeToModule = (bt = '') => {
           ))}
         </div>
 
-        <div className="classic-erp-body bm-body flex-1 overflow-y-auto">
-          {/* Toolbar row (JSM Book Master: Find only, no Module / Select Book dropdowns) */}
-          <div className="bm-toolbar">
-            <div className="bm-field bm-field--find">
-              <span className="bm-label">Find</span>
-              <div className="bm-inline">
-                <input
-                  type="text"
-                  className="classic-erp-input"
-                  placeholder="Id / Name"
-                  data-master-find
-                  value={findCode}
-                  onChange={(e) => setFindCode(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleFind()}
-                />
-                <button type="button" className="classic-erp-btn" onClick={handleFind} disabled={readOnly}>Go</button>
-              </div>
-            </div>
-            {loading && <InlineLoader message="Loading books…" className="bm-loading" />}
-          </div>
-
+        <div className="classic-erp-body bm-body flex-1 overflow-y-auto" style={{ padding: '6px 8px', gap: 6 }}>
           {activeTab === 'Book' ? (
             <>
-              {/* Identity */}
-              <div className="bm-section">
-                <div className="bm-row bm-row--id">
-                  <div className="bm-field">
-                    <span className="bm-label bm-label--req">Book Id</span>
-                    <input type="text" className="classic-erp-input" value={formData.code} onChange={setField('code')} disabled={locked} />
-                  </div>
-                  <div className="bm-field bm-field--grow">
-                    <span className="bm-label bm-label--req">Book Name</span>
-                    <div className="bm-inline">
+              {/* Top 2-column JSM Book Master block */}
+              <div className="bm-section" style={{ padding: '6px 8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 12, alignItems: 'start' }}>
+                  {/* Left Column: Book Id + Accd, Book Name + Ref, Book Type, Group Head, Op. Balance */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '86px 100px 1fr', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label bm-label--req">Book Id</span>
+                      <input ref={codeInputRef} type="text" className="classic-erp-input" value={formData.code} onChange={setField('code')} disabled={locked} />
+                      <span style={{ fontSize: 11, color: '#334155', textAlign: 'right', paddingRight: 4, fontWeight: 600 }}>
+                        Accd: {formData.accd || formData.code || '—'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '86px 1fr 44px', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label bm-label--req">Book Name</span>
                       <input
                         ref={nameInputRef}
                         type="text"
@@ -441,170 +444,156 @@ const bookTypeToModule = (bt = '') => {
                       />
                       <input
                         type="text"
-                        className="classic-erp-input bm-ref-input"
+                        className="classic-erp-input text-center"
                         value={formData.tdsCode || 0}
                         onChange={setField('tdsCode')}
                         disabled={locked}
                         title="Ref / Code"
                       />
                     </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Left params + Right GST */}
-              <div className="bm-split">
-                <div className="bm-section">
-                  <div className="bm-field">
-                    <span className="bm-label">Book Type</span>
-                    <select className="classic-erp-select" value={formData.bookType} onChange={setField('bookType')} disabled={locked}>
-                      <option value="SALES BOOK">SALES BOOK</option>
-                      <option value="PURCHASE BOOK">PURCHASE BOOK</option>
-                      <option value="CASH/BANK BOOK">CASH/BANK BOOK</option>
-                      <option value="CASH BOOK">CASH BOOK</option>
-                      <option value="BANK BOOK">BANK BOOK</option>
-                      <option value="GENERAL LEDGER">GENERAL LEDGER</option>
-                      <option value="JOB WORK BOOK">JOB WORK BOOK</option>
-                    </select>
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Group Head</span>
-                    <select className="classic-erp-select" value={formData.groupHead} onChange={setField('groupHead')} disabled={locked}>
-                      <option value="TRADING INCOME">TRADING INCOME</option>
-                      <option value="TRADING EXPENSE">TRADING EXPENSE</option>
-                      <option value="BANK BALANCE">BANK BALANCE</option>
-                      <option value="CASH BALANCE">CASH BALANCE</option>
-                      <option value="INDIRECT INCOME">INDIRECT INCOME</option>
-                      <option value="INDIRECT EXPENSE">INDIRECT EXPENSE</option>
-                    </select>
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Op. Balance</span>
-                    <div className="bm-inline">
+                    <div style={{ display: 'grid', gridTemplateColumns: '86px 1fr', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label">Book Type</span>
+                      <select className="classic-erp-select" value={formData.bookType} onChange={setField('bookType')} disabled={locked}>
+                        <option value="SALES BOOK">SALES BOOK</option>
+                        <option value="PURCHASE BOOK">PURCHASE BOOK</option>
+                        <option value="CASH/BANK BOOK">CASH/BANK BOOK</option>
+                        <option value="CASH BOOK">CASH BOOK</option>
+                        <option value="BANK BOOK">BANK BOOK</option>
+                        <option value="GENERAL LEDGER">GENERAL LEDGER</option>
+                        <option value="JOB WORK BOOK">JOB WORK BOOK</option>
+                      </select>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '86px 1fr', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label">Group Head</span>
+                      <select className="classic-erp-select" value={formData.groupHead} onChange={setField('groupHead')} disabled={locked}>
+                        <option value="TRADING INCOME">TRADING INCOME</option>
+                        <option value="TRADING EXPENSE">TRADING EXPENSE</option>
+                        <option value="BANK BALANCE">BANK BALANCE</option>
+                        <option value="CASH BALANCE">CASH BALANCE</option>
+                        <option value="INDIRECT INCOME">INDIRECT INCOME</option>
+                        <option value="INDIRECT EXPENSE">INDIRECT EXPENSE</option>
+                      </select>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '86px 115px 60px', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label">Op. Balance</span>
                       <input type="number" className="classic-erp-input text-right" value={formData.opBalance} onChange={setField('opBalance')} disabled={locked} />
-                      <select className="classic-erp-select bm-drcr" value={formData.opBalanceType} onChange={setField('opBalanceType')} disabled={locked}>
+                      <select className="classic-erp-select" value={formData.opBalanceType} onChange={setField('opBalanceType')} disabled={locked}>
                         <option value="DR">DR</option>
                         <option value="CR">CR</option>
                       </select>
                     </div>
                   </div>
-                </div>
 
-                <div className="bm-section bm-gst">
-                  <div className="bm-field">
-                    <span className="bm-label">A/c No.</span>
-                    <input type="text" className="classic-erp-input" value={formData.accountNo} onChange={setField('accountNo')} disabled={locked} />
-                  </div>
-                  {/* JSM: Crystal (print template) and Ref.2–4 beside A/c No. */}
-                  <div className="bm-field">
-                    <span className="bm-label">Crystal</span>
-                    <input type="text" className="classic-erp-input" value={formData.crystal || ''} onChange={setField('crystal')} disabled={locked} />
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Ref.2</span>
-                    <input type="text" className="classic-erp-input" value={formData.ref2 || ''} onChange={setField('ref2')} disabled={locked} />
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Ref.3</span>
-                    <input type="text" className="classic-erp-input" value={formData.ref3 || ''} onChange={setField('ref3')} disabled={locked} />
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Ref.4</span>
-                    <input type="text" className="classic-erp-input" value={formData.ref4 || ''} onChange={setField('ref4')} disabled={locked} />
-                  </div>
-                  <div className="bm-gst-inner">
-                    <div className="bm-field">
-                      <span className="bm-label bm-label--gst">GstinNo</span>
-                      <input type="text" className="classic-erp-input" value={formData.gstinNo} onChange={setField('gstinNo')} disabled={locked} />
+                  {/* Right Column: A/c No. + Boxed GSTIN/State/GstType */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label" style={{ textAlign: 'right' }}>A/c No.</span>
+                      <input type="text" className="classic-erp-input" value={formData.accountNo} onChange={setField('accountNo')} disabled={locked} />
                     </div>
-                    <div className="bm-field">
-                      <span className="bm-label bm-label--gst">StateCode</span>
-                      <div className="bm-inline">
+                    <div style={{ border: '1px solid #94a3b8', padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4, background: '#f8fafc' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', alignItems: 'center', gap: 6 }}>
+                        <span className="bm-label">GstinNo</span>
+                        <input type="text" className="classic-erp-input" value={formData.gstinNo} onChange={setField('gstinNo')} disabled={locked} />
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '72px 52px', alignItems: 'center', gap: 6 }}>
+                        <span className="bm-label">StateCode</span>
                         <input
                           type="text"
                           inputMode="numeric"
                           maxLength={2}
-                          className="classic-erp-input bm-code-input text-center"
+                          className="classic-erp-input text-center"
                           value={formData.stateCode}
                           onChange={setField('stateCode')}
                           disabled={locked}
-                          title="Enter GST state code (e.g. 23 = Madhya Pradesh)"
-                        />
-                        <input
-                          type="text"
-                          className="classic-erp-input"
-                          value={formData.stateName}
-                          readOnly
-                          disabled={locked}
-                          placeholder="State (auto)"
-                          title="Filled from StateCode"
+                          title="Enter GST state code (e.g. 24 = Gujarat)"
                         />
                       </div>
-                    </div>
-                    <div className="bm-field">
-                      <span className="bm-label bm-label--gst">StateName</span>
-                      <input type="text" className="classic-erp-input" value={formData.stateName} readOnly disabled={locked} placeholder="Auto from StateCode" />
-                    </div>
-                    <div className="bm-field">
-                      <span className="bm-label bm-label--gst">GstType</span>
-                      <select className="classic-erp-select" value={formData.gstType} onChange={setField('gstType')} disabled={locked}>
-                        <option value="">—</option>
-                        <option value="REGISTERED">REGISTERED</option>
-                        <option value="UNREGISTERED">UNREGISTERED</option>
-                        <option value="COMPOSITION">COMPOSITION</option>
-                        <option value="SEZ">SEZ</option>
-                      </select>
+                      <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', alignItems: 'center', gap: 6 }}>
+                        <span className="bm-label">StateName</span>
+                        <input type="text" className="classic-erp-input" value={formData.stateName} readOnly disabled={locked} placeholder="Auto from StateCode" />
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', alignItems: 'center', gap: 6 }}>
+                        <span className="bm-label">GstType</span>
+                        <select className="classic-erp-select" value={formData.gstType} onChange={setField('gstType')} disabled={locked}>
+                          <option value="">—</option>
+                          <option value="REGISTERED">REGISTERED</option>
+                          <option value="UNREGISTERED">UNREGISTERED</option>
+                          <option value="COMPOSITION">COMPOSITION</option>
+                          <option value="SEZ">SEZ</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Flags — one neat strip */}
-              <div className="bm-section bm-flags-row">
-                <FlagCell label="R/T" title="Retail / Tax" value={formData.retailTax} onChange={setField('retailTax')} locked={locked} />
-                <FlagCell label="R/F" title="Row / Finish Material" value={formData.rowFinishMaterial} onChange={setField('rowFinishMaterial')} locked={locked} />
-                <FlagCell label="Detail" title="Detail [D]" value={formData.detailJobWork} onChange={setField('detailJobWork')} locked={locked} />
-                <FlagCell label="I/E" title="Including / Excluding Vat" value={formData.incExcVat} onChange={setField('incExcVat')} locked={locked} />
-                <FlagCell label="Stock" title="Effect On Stock Y/N" value={formData.effectOnStock} onChange={setField('effectOnStock')} locked={locked} />
-              </div>
-
-              {/* Address */}
-              <div className="bm-section">
-                <div className="bm-field bm-field--addr">
-                  <span className="bm-label">Address</span>
-                  <div className="bm-addr-stack">
-                    <input type="text" className="classic-erp-input" value={formData.address1} onChange={setField('address1')} disabled={locked} />
-                    <input type="text" className="classic-erp-input" value={formData.address2} onChange={setField('address2')} disabled={locked} />
+              {/* Flags — exact JSM 2-row + right strip */}
+              <div className="bm-section" style={{ padding: '6px 8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.25fr 0.9fr', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span className="bm-label">Retail / Tax [ R/T ]</span>
+                      <input type="text" maxLength={1} className="classic-erp-input text-center" style={{ width: 28 }} value={formData.retailTax} onChange={setField('retailTax')} disabled={locked} />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span className="bm-label">Detail [D]</span>
+                      <input type="text" maxLength={1} className="classic-erp-input text-center" style={{ width: 28 }} value={formData.detailJobWork} onChange={setField('detailJobWork')} disabled={locked} />
+                    </div>
                   </div>
-                </div>
-                <div className="bm-meta-row">
-                  <div className="bm-field">
-                    <span className="bm-label">Dist</span>
-                    <input type="text" className="classic-erp-input" value={formData.dist} onChange={setField('dist')} disabled={locked} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span className="bm-label">Row / Finish Material [ R/F ]</span>
+                      <input type="text" maxLength={1} className="classic-erp-input text-center" style={{ width: 28 }} value={formData.rowFinishMaterial} onChange={setField('rowFinishMaterial')} disabled={locked} />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span className="bm-label">Including / Excluding Vat [ I/E ]</span>
+                      <input type="text" maxLength={1} className="classic-erp-input text-center" style={{ width: 28 }} value={formData.incExcVat} onChange={setField('incExcVat')} disabled={locked} />
+                    </div>
                   </div>
-                  <div className="bm-field">
-                    <span className="bm-label">State</span>
-                    <input type="text" className="classic-erp-input" value={formData.state} onChange={setField('state')} disabled={locked} />
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Head[1]</span>
-                    <input type="text" className="classic-erp-input" value={formData.head1} onChange={setField('head1')} disabled={locked} />
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">Head[2]</span>
-                    <input type="text" className="classic-erp-input" value={formData.head2} onChange={setField('head2')} disabled={locked} />
-                  </div>
-                  <div className="bm-field">
-                    <span className="bm-label">CreateDate</span>
-                    <input type="date" className="classic-erp-input" value={formData.createDate} onChange={setField('createDate')} disabled={locked} />
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+                    <span className="bm-label" style={{ fontWeight: 700 }}>Effect On Stock Y/N</span>
+                    <input type="text" maxLength={1} className="classic-erp-input text-center" style={{ width: 28 }} value={formData.effectOnStock} onChange={setField('effectOnStock')} disabled={locked} />
                   </div>
                 </div>
               </div>
 
-              <div className="bm-section bm-notes">
+              {/* Address + Head[1]/[2] + Dist/State/CreateDate */}
+              <div className="bm-section" style={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 12, alignItems: 'start' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr', gap: 6, alignItems: 'start' }}>
+                    <span className="bm-label" style={{ paddingTop: 4 }}>Address</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <input type="text" className="classic-erp-input" value={formData.address1} onChange={setField('address1')} disabled={locked} />
+                      <input type="text" className="classic-erp-input" value={formData.address2} onChange={setField('address2')} disabled={locked} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label">Head[1]</span>
+                      <input type="text" className="classic-erp-input" value={formData.head1} onChange={setField('head1')} disabled={locked} />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr', alignItems: 'center', gap: 6 }}>
+                      <span className="bm-label">Head[2]</span>
+                      <input type="text" className="classic-erp-input" value={formData.head2} onChange={setField('head2')} disabled={locked} />
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '64px 110px 44px 110px 1fr 78px 115px', alignItems: 'center', gap: 6 }}>
+                  <span className="bm-label">Dist</span>
+                  <input type="text" className="classic-erp-input" value={formData.dist} onChange={setField('dist')} disabled={locked} />
+                  <span className="bm-label" style={{ textAlign: 'right' }}>State</span>
+                  <input type="text" className="classic-erp-input" value={formData.state} onChange={setField('state')} disabled={locked} />
+                  <span />
+                  <span className="bm-label" style={{ textAlign: 'right' }}>CreateDate</span>
+                  <input type="date" className="classic-erp-input" value={formData.createDate} onChange={setField('createDate')} disabled={locked} />
+                </div>
+              </div>
+
+              <div className="bm-section bm-notes" style={{ padding: 4 }}>
                 <textarea
                   data-enter-next="true"
                   className="classic-erp-input"
+                  style={{ minHeight: 72 }}
                   placeholder="Notes / Description"
                   value={formData.notes || ''}
                   onChange={setField('notes')}
@@ -688,16 +677,38 @@ const bookTypeToModule = (bt = '') => {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1">
-            <button className="classic-erp-btn" type="button" onClick={handleNew} disabled={readOnly || mode === 'Add' || mode === 'Edit'}>New</button>
-            <button className="classic-erp-btn" type="button" onClick={handleEdit} disabled={readOnly || mode !== 'View' || !selectedBookId}>Edit</button>
+          <div
+            className="flex items-center gap-1"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+              const btns = Array.from(e.currentTarget.querySelectorAll('button:not([disabled])'));
+              const idx = btns.indexOf(document.activeElement);
+              if (idx < 0 || !btns.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length;
+              btns[next]?.focus();
+            }}
+          >
+            <button
+              ref={newBtnRef}
+              className={`classic-erp-btn ${mode === 'View' ? 'bg-[#0000d0] text-white font-bold' : ''}`}
+              type="button"
+              data-action="new"
+              data-autofocus="true"
+              onClick={handleNew}
+              disabled={readOnly || mode === 'Add' || mode === 'Edit'}
+            >
+              New
+            </button>
+            <button className="classic-erp-btn" type="button" data-action="edit" onClick={handleEdit} disabled={readOnly || mode !== 'View' || !selectedBookId}>Edit</button>
             <button className="classic-erp-btn btn-blue" type="button" data-action="save" data-enter-save="true" onClick={handleSave} disabled={locked || saving || loading}>
               <SaveButtonLabel saving={saving} />
             </button>
-            <button className="classic-erp-btn" type="button" onClick={handleCancel} disabled={locked}>Cancel</button>
-            <button className="classic-erp-btn" type="button" data-master-find="true" onClick={() => setFindOpen(true)} title="Find (F3)">Find</button>
-            <button className="classic-erp-btn btn-red" type="button" onClick={handleDelete} disabled={readOnly || !selectedBookId}>Delete</button>
-            <button className="classic-erp-btn" type="button" onClick={onClose}>Exit</button>
+            <button className="classic-erp-btn" type="button" data-action="cancel" onClick={handleCancel} disabled={locked}>Cancel</button>
+            <button className="classic-erp-btn" type="button" data-action="find" data-master-find="true" onClick={() => setFindOpen(true)} title="Find (F3 / F)">Find</button>
+            <button className="classic-erp-btn btn-red" type="button" data-action="delete" onClick={handleDelete} disabled={readOnly || !selectedBookId}>Delete</button>
+            <button className="classic-erp-btn" type="button" data-action="exit" onClick={onClose}>Exit</button>
           </div>
         </div>
       </div>
@@ -705,7 +716,13 @@ const bookTypeToModule = (bt = '') => {
         open={findOpen}
         title="FIND BOOK"
         rows={books.map((b) => ({ id: b._id || b.id, no: b.code || '', name: b.name, meta: [b.bookType, b.module].filter(Boolean).join(' · ') }))}
-        onPick={(id) => { setFindOpen(false); handleSelectBook({ target: { value: id } }); }}
+        onPick={(id) => {
+          setFindOpen(false);
+          handleSelectBook({ target: { value: id } });
+          requestAnimationFrame(() => {
+            document.querySelector('[data-action="edit"]:not([disabled])')?.focus();
+          });
+        }}
         onClose={() => setFindOpen(false)}
       />
     </Modal>

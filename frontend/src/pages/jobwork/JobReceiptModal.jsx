@@ -280,7 +280,8 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
         if (!list.length && (freshState.jobWorkEntries || []).some(isJobWorkEntry)) {
           const freshList = (freshState.jobWorkEntries || [])
             .filter(isJobWorkEntry)
-            .filter((j) => j.status === 'Received' || j.status === 'Partial' || j.status === 'Issued')
+            // only challans that were actually received: a challan only issued has no receipt to show
+            .filter((j) => j.status === 'Received' || j.status === 'Partial')
             .sort((a, b) => {
               const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
               const numB = parseInt(String(b.billChNo || b.jobCardNo || b.challanNo || '').replace(/\D/g, ''), 10);

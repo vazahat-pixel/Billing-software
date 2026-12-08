@@ -155,6 +155,8 @@ function buildPlan(tables, { companyId }) {
       openingBalance: Math.abs(num(r.OP_BAL)), openingBalanceType: sideDr ? 'Dr' : 'Cr',
       accountType: party ? 'Party' : (a.isBook && /CASH|BANK/i.test(a.info.heads + str(r.AC_NAME)) ? (/BANK/i.test(a.info.heads + str(r.AC_NAME)) ? 'Bank' : 'Cash') : a.info.acct),
       linkedPartyId: party ? party._id : null, isActive: true, allowManualEntry: true, isSystemLedger: false,
+      // JSM's account index and book (P&L / Balance Sheet line order)
+      jsmIdxCd: num(r.IDX_CD), jsmBookCd: num(r.BOOK_CD),
     };
     docs.LedgerMaster.push(ledger); keys.LedgerMaster[`AC:${code}`] = ledger._id; a.ledgerId = ledger._id; a.ledgerName = ledger.name;
   }
@@ -370,6 +372,8 @@ function buildPlan(tables, { companyId }) {
       // JSM's 2B matching takes ORD_NO as the supplier's portal bill number when it is filled
       portalBillNo: str(h.ORD_NO),
       jsmSralNo: num(h.SRAL_NO), bookAbwml: bookAbwml(h.TR_CODE), bookRowFinish: bookRowFinish(h.TR_CODE),
+      // JSM's own Tot.Add / Tot.Less (the registers print both, e.g. Add Amt 2 and Less 552, not a net 550)
+      jsmTAdd: r2(num(h.T_ADD)), jsmTLess: r2(num(h.T_LESS)),
     };
     if (doc.supplierInvoiceNo === undefined) delete doc.supplierInvoiceNo;
     doc.jsmCoShort = years[yearIdx.get(path)]?.short || '';

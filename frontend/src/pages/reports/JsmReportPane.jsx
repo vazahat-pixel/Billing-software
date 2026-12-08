@@ -98,6 +98,9 @@ export default function JsmReportPane({
   const [summaryOnly, setSummaryOnly] = useState(() => String(reportKey || '').toLowerCase().includes('summary'));
   const [status, setStatus] = useState('All');
   const [stage, setStage] = useState('filter');
+  const [focusedRow, setFocusedRow] = useState(0);
+  const searchInputRef = React.useRef(null);
+  const listWrapRef = React.useRef(null);
   const [hidden, setHidden] = useState(() => new Set());
   const [colsOpen, setColsOpen] = useState(false);
   const [selectedRowKey, setSelectedRowKey] = useState(null);
@@ -354,12 +357,12 @@ export default function JsmReportPane({
   if (stage === 'filter') {
     return (
       <Modal isOpen onClose={onExit} bare className="max-w-[960px] w-[960px]" overlayZ={10100}>
-        <div className="jsm-filter" data-enter-nav="off" onKeyDown={(e) => e.stopPropagation()}>
+        <div className="jsm-filter" data-form-enter-nav="true" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onExit?.(); } }}>
           <div className="jsm-filter-title">{reportTitle || 'Report'}</div>
           <div className="jsm-filter-top">
             <label>Month <MonthSelect from={from} to={to} onPick={(f, t) => { setFrom(f); setTo(t); }} /></label>
             <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+            <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); searchInputRef.current?.focus(); } }} /></label>
             <span className="jsm-filter-company">Company Wise</span>
             <select defaultValue="current" disabled title="This login is one company">
               <option value="current">Current</option>
@@ -373,7 +376,7 @@ export default function JsmReportPane({
                 className={tab === t.key ? 'on' : ''}
                 disabled={!t.live}
                 title={t.live ? '' : 'No saved master for this filter'}
-                onClick={() => { setTab(t.key); setQ(''); }}
+                onClick={() => { setTab(t.key); setQ(''); setFocusedRow(0); requestAnimationFrame(() => searchInputRef.current?.focus()); }}
               >
                 {t.label}
               </button>
@@ -390,12 +393,67 @@ export default function JsmReportPane({
             </button>
           </div>
           <input
+            ref={searchInputRef}
             className="jsm-filter-search"
-            placeholder="Type to find in this list…"
+            placeholder="Type to find in this list… (Enter selects, Enter again moves to options)"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setQ(e.target.value); setFocusedRow(0); }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                e.stopPropagation();
+                setFocusedRow((i) => Math.min(i + 1, Math.max(0, visible.length - 1)));
+                listWrapRef.current?.focus();
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                e.stopPropagation();
+                setFocusedRow((i) => Math.max(i - 1, 0));
+              } else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                const target = visible[Math.min(focusedRow, Math.max(0, visible.length - 1))];
+                if (q.trim() && target) {
+                  toggle(partyId(target) || target._id);
+                  setQ('');
+                  setFocusedRow(0);
+                } else {
+                  document.querySelector('.jsm-filter-opts select, .jsm-filter-opts input')?.focus();
+                }
+              } else if (e.key === 'Escape' && q) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQ('');
+              }
+            }}
           />
-          <div className="jsm-filter-list">
+          <div
+            ref={listWrapRef}
+            className="jsm-filter-list"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setFocusedRow((i) => Math.min(i + 1, Math.max(0, visible.length - 1)));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (focusedRow <= 0) searchInputRef.current?.focus();
+                else setFocusedRow((i) => Math.max(i - 1, 0));
+              } else if (e.key === ' ') {
+                e.preventDefault();
+                const target = visible[focusedRow];
+                if (target) toggle(partyId(target) || target._id);
+              } else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                document.querySelector('.jsm-filter-opts select, .jsm-filter-opts input')?.focus();
+              } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+                e.preventDefault();
+                setQ((prev) => prev + e.key);
+                setFocusedRow(0);
+                searchInputRef.current?.focus();
+              }
+            }}
+          >
             <table>
               <thead>
                 <tr>
@@ -408,11 +466,17 @@ export default function JsmReportPane({
                 {visible.length === 0 && (
                   <tr><td colSpan={3} className="jsm-empty">{TABS.find((t) => t.key === tab)?.live ? 'Nothing in this list' : 'This filter is not stored yet'}</td></tr>
                 )}
-                {visible.map((p) => {
+                {visible.map((p, idx) => {
                   const id = partyId(p) || p._id;
                   const on = picked.has(id);
+                  const isFocused = idx === focusedRow;
                   return (
-                    <tr key={id} className={on ? 'on' : ''} onClick={() => toggle(id)}>
+                    <tr
+                      key={id}
+                      className={on ? 'on' : ''}
+                      style={isFocused ? { outline: '1px solid #2563eb', background: on ? '#bbf7d0' : '#dbeafe' } : undefined}
+                      onClick={() => { setFocusedRow(idx); toggle(id); }}
+                    >
                       <td><input type="checkbox" checked={on} onChange={() => toggle(id)} onClick={(e) => e.stopPropagation()} /></td>
                       <td>{p.name}</td>
                       <td>{p.city || p.station || ''}</td>
@@ -445,7 +509,7 @@ export default function JsmReportPane({
             </label>
           </div>
           <div className="jsm-filter-actions">
-            <button type="button" className="jsm-ok" onClick={run} disabled={loading}>{loading ? 'Loading…' : 'Ok'}</button>
+            <button type="button" data-enter-save="true" className="jsm-ok" onClick={run} disabled={loading}>{loading ? 'Loading…' : 'Ok'}</button>
             <button type="button" onClick={onExit}>Exit</button>
             <span>Enter = Ok</span>
           </div>

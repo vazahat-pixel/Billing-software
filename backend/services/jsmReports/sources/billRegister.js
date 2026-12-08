@@ -29,6 +29,17 @@ const PURCHASE_SIGNED = [
 ];
 
 function purchaseAddLess(p) {
+  const own = computedPurchaseAddLess(p);
+  // imported from JSM: its own Tot.Add / Tot.Less split, as long as the bill has not been changed here since
+  // (same net as the bill's own fields — an edited bill goes by its fields)
+  if (p.jsmTAdd != null || p.jsmTLess != null) {
+    const add = Number(p.jsmTAdd || 0); const less = Number(p.jsmTLess || 0);
+    if (Math.abs((add - less) - (own.add - own.less)) < 0.011) return { add: round(add), less: round(less) };
+  }
+  return own;
+}
+
+function computedPurchaseAddLess(p) {
   let add = 0;
   let less = 0;
   for (const e of PURCHASE_SIGNED) {
@@ -213,7 +224,8 @@ async function bookContext(companyId, module, fallback) {
 
 async function loadSalesRegisterRows(companyId) {
   const [docs, ctx] = await Promise.all([
-    Sales.find({ companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true } })
+    // last year's pending bills (imported from T_OS_BILL for the outstanding) are not in JSM's registers
+    Sales.find({ companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, type: { $ne: 'Opening Bill' } })
       .populate('customerId', PARTY_FIELDS).populate('brokerId', 'name').populate(ITEM_POPULATE).lean(),
     bookContext(companyId, 'sales', 'SALES'),
   ]);
@@ -222,7 +234,7 @@ async function loadSalesRegisterRows(companyId) {
 
 async function loadPurchaseRegisterRows(companyId) {
   const [docs, ctx] = await Promise.all([
-    Purchase.find({ companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true } })
+    Purchase.find({ companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, type: { $ne: 'Opening Bill' } })
       .populate('supplierId', PARTY_FIELDS).populate('brokerId', 'name').populate(ITEM_POPULATE).lean(),
     bookContext(companyId, 'purchase', 'PURCHASE'),
   ]);

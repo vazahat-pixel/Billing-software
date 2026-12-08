@@ -72,6 +72,8 @@ async function markDirty(coll, id) {
     { _id: key },
     {
       $set: { coll, id: EJSON.stringify(id, { relaxed: false }), seq: nextSeq(), at: new Date() },
+      // changed again: whatever refused the old version (a clash, a bad field) may be fixed now
+      $unset: { lastCode: '', lastError: '', lastTriedAt: '' },
       $setOnInsert: { attempts: 0 },
     },
     { upsert: true }

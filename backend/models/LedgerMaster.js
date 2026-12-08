@@ -36,6 +36,9 @@ const LedgerMasterSchema = new mongoose.Schema({
   },
   /** The account's own head in JSM's Account Head master (e.g. UNSECURED LOAN); final reports group by it. Set by the JSM import. */
   jsmHead: { type: String, trim: true, default: '' },
+  /** JSM's account index (MST_AC_MAST.IDX_CD) and book type (BOOK_CD): the line order of its P&L / Balance Sheet. Set by the JSM import. */
+  jsmIdxCd: { type: Number, default: undefined },
+  jsmBookCd: { type: Number, default: undefined },
   accountGroupId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'AccountGroup',
