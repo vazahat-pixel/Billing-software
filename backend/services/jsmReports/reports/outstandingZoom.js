@@ -65,7 +65,7 @@ function zoomReport(spec) {
       dueDaysMin: p.dueDays,
     };
     // OutStanding PurchaseAll reads JSM_VW_OS_ALL_BILLBOOK_PURCHASE: every creditor bill book at once
-    let rows = deps.rows || (await Promise.all((spec.kinds || [spec.kind]).map((k) => loadOutstandingRows(companyId, k, filters)))).flat();
+    let rows = deps.rows || (await Promise.all((spec.kinds || [spec.kind]).map((k) => loadOutstandingRows(companyId, k, spec.allPurchase ? { ...filters, allPurchase: true } : filters)))).flat();
     for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
 
     const withMonth = rows.map((r) => ({
@@ -118,7 +118,7 @@ function zoomReport(spec) {
   }
 
   async function options(companyId) {
-    const rows = (await Promise.all((spec.kinds || [spec.kind]).map((k) => loadOutstandingRows(companyId, k, {})))).flat();
+    const rows = (await Promise.all((spec.kinds || [spec.kind]).map((k) => loadOutstandingRows(companyId, k, spec.allPurchase ? { allPurchase: true } : {})))).flat();
     const u = (f) => [...new Set(rows.map((r) => r[f]).filter((v) => String(v ?? '').trim()))]
       .sort((a, b) => String(a).localeCompare(String(b)));
     return Object.fromEntries(Object.entries(LISTS).map(([k, f]) => [k, u(f)]));
@@ -133,5 +133,5 @@ module.exports = {
   process: zoomReport({ kind: 'process', noun: 'Process' }),
   jobwork: zoomReport({ kind: 'jobwork', noun: 'Jobwork' }),
   // JSM: OutStanding PurchaseAll (Rpt_OutstatingAllPurchase_Report) — purchase, process and job work bills together
-  purchaseAll: zoomReport({ kinds: ['purchase', 'process', 'jobwork'], noun: 'Purchase' }),
+  purchaseAll: zoomReport({ kinds: ['purchase', 'process', 'jobwork'], noun: 'Purchase', allPurchase: true }),
 };

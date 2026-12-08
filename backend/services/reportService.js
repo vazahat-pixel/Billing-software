@@ -64,15 +64,16 @@ const lastPaymentDate = async (companyId, docId) => {
  * Together they equal what the posting path writes to the bill's own paidAmount.
  */
 /** GST notes adjusted against bills (JSM T_JV_GST_BILL, kept on the note as billAdjustments): amount per bill. */
-const noteAdjustmentsByBill = async (companyId, billIds) => {
+const noteAdjustmentsByBill = async (companyId, billIds, { everyNote = false } = {}) => {
   const map = {};
   if (!billIds.length) return map;
   const DebitCreditNote = require('../models/DebitCreditNote');
   const rows = await DebitCreditNote.aggregate([
     { $match: { companyId: new mongoose.Types.ObjectId(companyId), isReversed: { $ne: true }, isDeleted: { $ne: true }, status: { $ne: 'Cancelled' }, 'billAdjustments.invoiceId': { $in: billIds } } },
     { $unwind: '$billAdjustments' },
-    // a note JSM's outstanding does not take off (last-year purchase / mill / job bill) stays out here too
-    { $match: { 'billAdjustments.invoiceId': { $in: billIds }, 'billAdjustments.countsInOutstanding': { $ne: false } } },
+    // a note JSM's outstanding does not take off (last-year purchase / mill / job bill) stays out here too —
+    // except on JSM's All-Purchase screen, whose view takes every note off (T_JV_GST_BILL SP_TYPE 1LAST)
+    { $match: { 'billAdjustments.invoiceId': { $in: billIds }, ...(everyNote ? {} : { 'billAdjustments.countsInOutstanding': { $ne: false } }) } },
     { $group: { _id: '$billAdjustments.invoiceId', amount: { $sum: { $ifNull: ['$billAdjustments.amount', 0] } } } },
   ]);
   for (const r of rows) map[String(r._id)] = r.amount;
@@ -455,6 +456,12 @@ class ReportService {
       withLedgerBalance = false,
       /** List on-account (unadjusted) entries under each party, as JSM's "With Unadjust Entry". */
       withUnadjust = false,
+      /**
+       * JSM's OutStanding PurchaseAll (JSM_VW_OS_ALL_BILLBOOK_PURCHASE): every account's purchase / mill / job
+       * bills, expense GST journals (T_JV_GST EXP_INC E) and all last-year bills (T_OS_BILL SPO <> S), with no
+       * creditor-head filter, every GST note taken off, and each bill listed even when its party nets to nil.
+       */
+      allPurchase = false,
     } = filters;
 
     let partyTypes = isReceivable ? ['Customer', 'Both'] : ['Supplier', 'Both'];
@@ -490,6 +497,7 @@ class ReportService {
       // have a sales bill): the usual party types plus anyone with a bill on this side.
       const field = isReceivable ? 'customerId' : 'supplierId';
       const withBills = await (isReceivable ? Sales : Purchase).distinct(field, { companyId, status: { $ne: 'cancelled' }, isDeleted: { $ne: true } });
+      if (allPurchase) withBills.push(...await require('../models/DebitCreditNote').distinct('partyId', { companyId, expInc: 'E', isDeleted: { $ne: true } }));
       delete partyFilter.type;
       partyFilter.$or = [{ type: { $in: partyTypes } }, { _id: { $in: withBills } }];
     }
@@ -502,7 +510,7 @@ class ReportService {
     // COND_JSM_DEBITORS_RPT_QRY = GRAC_CODE 42 OR PRIMARY_CD 42, CREDITORS = 35 / PRIMARY_CD 35). A creditor's
     // sales bill or a salary account's on-account payment is not on them. Only accounts imported from JSM carry
     // their head code (jsmGracCode); accounts made in this software are listed as before.
-    if (!partyIds.length) {
+    if (!partyIds.length && !allPurchase) {
       const head = isJobWork ? { codes: [48, 51, 52, 54, 73, 74], parent: 48 }
         : isProcess ? { codes: [38], parent: 38 }
           : isReceivable ? { codes: [42], parent: 42 } : { codes: [35], parent: 35 };
@@ -677,7 +685,8 @@ class ReportService {
 
       // Last-year mill (J) / job work (W) bills carried in from JSM (T_OS_BILL): JSM's process / job outstanding
       // lists them — balance = bill - paid (last year's REC_AMT / RG_AMT and this year's payments, as imported).
-      const osBills = await Purchase.find({ companyId, osType: isJobWork ? 'W' : 'J', status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, supplierId: { $in: selectedPartyIds } }).lean();
+      // (All-Purchase reads every last-year bill on the purchase side, so it does not take them here as well)
+      const osBills = allPurchase ? [] : await Purchase.find({ companyId, osType: isJobWork ? 'W' : 'J', status: { $ne: 'cancelled' }, isDeleted: { $ne: true }, supplierId: { $in: selectedPartyIds } }).lean();
       for (const d of osBills) {
         const bucket = byParty.get(String(d.supplierId));
         if (!bucket) continue;
@@ -711,7 +720,7 @@ class ReportService {
       const lines = [];
       for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
         if (!invoices.length) continue;
-        if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id))) continue;
+        if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id)) && !allPurchase) continue;
         lines.push({
           partyId: party._id,
           partyName: party.name,
@@ -771,20 +780,26 @@ class ReportService {
     }
     Object.assign(docFilter, dateQuery);
     // JSM's purchase outstanding lists purchase bills only: a last-year mill (J) / job (W) / other (V) bill is not one
-    if (!isReceivable) docFilter.osType = { $nin: ['J', 'W', 'V'] };
+    // (JSM's All-Purchase screen lists them all)
+    if (!isReceivable && !allPurchase) docFilter.osType = { $nin: ['J', 'W', 'V'] };
 
     const documents = isReceivable
       ? await Sales.find(docFilter).lean()
       : await Purchase.find(docFilter).lean();
-    if (!documents.length) return [];
+    // All-Purchase: the expense GST journals (JSM 1JVGST, EXP_INC E) are bills on that screen
+    const expenseNotes = allPurchase
+      ? await require('../models/DebitCreditNote').find({ companyId, expInc: 'E', partyId: { $in: selectedPartyIds }, isReversed: { $ne: true }, isDeleted: { $ne: true }, status: { $ne: 'Cancelled' }, ...dateQuery }).lean()
+      : [];
+    if (!documents.length && !expenseNotes.length) return [];
 
     // Two more batched reads and the whole report has its facts — no per-bill round-trips.
     const billIds = documents.map((d) => d._id);
     const invoiceNos = [...new Set(documents.map((d) => d.invoiceNo || d.billNo).filter(Boolean))];
-    const [settlements, returns, noteAdj] = await Promise.all([
+    const [settlements, returns, noteAdj, noteSettlements] = await Promise.all([
       settlementsByBill(companyId, billIds),
       returnsByBill(companyId, isReceivable ? 'Sales' : 'Purchase', selectedPartyIds, invoiceNos),
-      noteAdjustmentsByBill(companyId, billIds),
+      noteAdjustmentsByBill(companyId, billIds, { everyNote: allPurchase }),
+      expenseNotes.length ? settlementsByBill(companyId, expenseNotes.map((n) => n._id)) : {},
     ]);
 
     const byParty = new Map();
@@ -813,7 +828,9 @@ class ReportService {
 
       // JSM's Pending is its PEND flag: a bill still open either way (an overpaid one too), unless JSM closed it
       // by hand (a last-year bill carries JSM's own PEND, T_OS_BILL)
-      const pendingBill = doc.jsmPend ? doc.jsmPend === 'P' : Math.abs(outstanding) > 0.01;
+      // (JSM's All-Purchase screen also leaves out a bill whose balance is nil: BALANCE <> 0)
+      const pendingBill = (doc.jsmPend ? doc.jsmPend === 'P' : Math.abs(outstanding) > 0.01)
+        && (!allPurchase || Math.abs(outstanding) > 0.01);
       if (status === 'Pending' && !pendingBill) continue;
       // Settled by any means — cash, adjustment or return.
       if (status === 'Paid' && pendingBill) continue;
@@ -854,7 +871,8 @@ class ReportService {
         billId: doc._id,
         billType: isReceivable ? 'SalesInvoice' : 'PurchaseBill',
         // the number JSM shows: a purchase by the supplier's bill no., a last-year bill by its own JSM number
-        docNo: doc.jsmBillNo || (!isReceivable && doc.supplierInvoiceNo) || docNo,
+        // (All-Purchase prints a last-year bill's own number even when JSM left it blank)
+        docNo: allPurchase && doc.osType ? (doc.jsmBillNo || '') : (doc.jsmBillNo || (!isReceivable && doc.supplierInvoiceNo) || docNo),
         date: doc.date,
         dueDate: doc.dueDate || (doc.creditDays ? new Date(new Date(doc.date).getTime() + doc.creditDays * 86400000) : null),
         creditDays: doc.creditDays || 0,
@@ -879,6 +897,38 @@ class ReportService {
         haste: doc.haste || '',
         bookId: doc.bookId || '',
         remarks: doc.remarks || '',
+      });
+    }
+
+    // All-Purchase: an expense GST journal's balance = NET_AMOUNT - TDS_AMT - what vouchers adjusted against it
+    for (const n of expenseNotes) {
+      const bucket = byParty.get(String(n.partyId));
+      if (!bucket) continue;
+      const total = round2(n.netAmount || 0);
+      const tds = round2(n.tdsAmount || 0);
+      const s = noteSettlements[String(n._id)] || { paid: 0, addLess: 0, lastPaidDate: null, voucherCount: 0 };
+      const paid = round2(s.paid);
+      const addLess = round2(s.addLess + tds);
+      const outstanding = round2(total - paid - addLess);
+      const pendingBill = Math.abs(outstanding) > 0.01;
+      if (status === 'Pending' && !pendingBill) continue;
+      if (status === 'Paid' && pendingBill) continue;
+      const ageInDays = Math.floor((asOnDate - new Date(n.date)) / 86400000);
+      if (dueDaysMin != null && ageInDays < Number(dueDaysMin)) continue;
+      bucket.partyTotal = round2(bucket.partyTotal + outstanding);
+      bucket.totals.billAmt = round2(bucket.totals.billAmt + total);
+      bucket.totals.paid = round2(bucket.totals.paid + paid);
+      bucket.totals.addLess = round2(bucket.totals.addLess + addLess);
+      if (ageInDays <= 30) bucket.aging.bucket30 = round2(bucket.aging.bucket30 + outstanding);
+      else if (ageInDays <= 60) bucket.aging.bucket60 = round2(bucket.aging.bucket60 + outstanding);
+      else if (ageInDays <= 90) bucket.aging.bucket90 = round2(bucket.aging.bucket90 + outstanding);
+      else bucket.aging.bucket90Plus = round2(bucket.aging.bucket90Plus + outstanding);
+      bucket.invoices.push({
+        billId: n._id, billType: 'Journal', docNo: n.billNo || '', date: n.date, dueDate: null, creditDays: 0,
+        total, paid, paidDate: s.lastPaidDate || null, firstPaidDate: s.firstPaidDate || null, paymentCount: s.voucherCount,
+        goodsRtn: 0, addLess, noteAdjusted: 0, rg: 0, outstanding, ageDays: ageInDays, billPaidAmount: paid,
+        broker: null, station: bucket.party?.station || bucket.party?.city || '', transport: '', haste: '',
+        bookId: n.jsmDrAccount || 'JV GST', remarks: n.narration || '',
       });
     }
 
@@ -907,7 +957,7 @@ class ReportService {
     for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
       if (!invoices.length) continue;
       // a party with an unadjusted (on-account) line is listed as JSM does, even when it nets to nil / advance
-      if (status === 'Pending' && Math.abs(partyTotal) <= 0.01 && !unadjParties.has(String(party._id))) continue;
+      if (status === 'Pending' && Math.abs(partyTotal) <= 0.01 && !unadjParties.has(String(party._id)) && !allPurchase) continue;
       const led = ledgerByParty ? ledgerByParty[String(party._id)] : null;
       lines.push({
         ...(led ? {
