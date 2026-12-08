@@ -479,7 +479,9 @@ function buildPlan(tables, { companyId }) {
         // JSM_VW_STOCK_DETAIL: received item (GP_CODE, else ITEM_CODE), REC / FOLD / SHORT / SND / PLAIN qty, GP / IT / PLAIN pcs, the bill's SGC (2 = goods back from the mill) and book
         itemId: finishItem?._id, itemCode: num(l.ITEM_CODE), gpCode: num(l.GP_CODE), recQty: rec, foldQty: num(l.FOLD_QTY), sndQty: num(l.SND_QTY), shortOnly: num(l.SHORT_QTY),
         plainQty: num(l.PLAIN_QTY), plainPcs: num(l.PLAIN_PCS), shortPcs: num(l.SHORT_PCS), gpPcs: num(l.GP_PCS), itPcs: num(l.IT_PCS), recKgs: num(l.REC_KGS), gpTp: num(l.GP_TP), consQty: num(l.CONS_QTY), consPcs: num(l.CONS_PCS), shTg: num(l.SH_TG),
-        sgc: str(h.SGC), lineSgc: str(l.SGC), procType: str(l.PROC_TYPE), bookAbwml: bookAbwml(h.TR_CODE) });
+        sgc: str(h.SGC), lineSgc: str(l.SGC), procType: str(l.PROC_TYPE), bookAbwml: bookAbwml(h.TR_CODE),
+        // JSM's cutting screens join the mill line by its serial no. and lot no. and read its CUT_PEND flag
+        srNo: num(l.SR_NO), lotNo: str(l.LOTNO), cutPend: str(l.CUT_PEND).toUpperCase() });
       j.doc.updatedAt = at;
       events.push({ at, order: 3, run: () => {
         const lot = addLot({ item: finishItem, source: 'job_receive', no: `${j.doc.jobCardNo}-R${str(l.ENT_NO)}-${num(l.SR_NO)}`, pcs, mts: rec, rate: num(l.IT_RATE), at, jobId: j.doc._id });
@@ -500,7 +502,9 @@ function buildPlan(tables, { companyId }) {
     const pcs = num(d.IT_PCS); const mts = num(d.IT_QTY);
     events.push({ at, order: 3, run: () => {
       const lot = addLot({ item: it, source: 'cutting', no: `CUT-${str(h.NCBILL_NO) || num(h.ENT_NO)}-${num(d.SR_NO)}`, pcs, mts, rate: 0, at });
-      lot.jsmCut = { billNo: str(h.NCBILL_NO), partyId: acc.get(str(h.AC_CODE))?.partyId || null };
+      lot.jsmCut = { billNo: str(h.NCBILL_NO), partyId: acc.get(str(h.AC_CODE))?.partyId || null,
+        // the cutting entry's own header (I_CUT_MAIN), which JSM's cutting screens join to the mill line
+        entNo: num(h.ENT_NO), srNo: num(h.SR_NO), lotNo: str(h.LOT_NO), toPcs: num(h.TO_PCS), toQty: num(h.TO_QTY), date: date(h.ENT_DATE) };
       move(lot, 'RECEIVE', pcs, mts, lot._id, at, `Cutting ${str(h.NCBILL_NO)}`, mts, pcs);
     } });
   }

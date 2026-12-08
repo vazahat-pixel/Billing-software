@@ -89,7 +89,6 @@ export const OUTSTANDING_ZOOMS = [zoom('Sales'), zoom('Purchase'), zoom('Process
  */
 export const outstandingPurchaseAll = {
   form: 'Rpt_OutstatingAllPurchase_Report',
-  apiForm: 'Rpt_Outstating_Report_Purchase',
   lists: { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books', ListView6: 'hastes' },
   defaults: () => ({
     Cbo_OrderBy1: 'Party',

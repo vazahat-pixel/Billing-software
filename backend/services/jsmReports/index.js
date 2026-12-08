@@ -44,6 +44,7 @@ const REPORTS = {
   Rpt_Outstating_Report_Purchase: require('./reports/outstandingZoom').purchase,
   Rpt_Outstating_Report_Process: require('./reports/outstandingZoom').process,
   Rpt_Outstating_Report_Jobwork: require('./reports/outstandingZoom').jobwork,
+  Rpt_OutstatingAllPurchase_Report: require('./reports/outstandingZoom').purchaseAll,
 
   A_Textiles_Outstanding_MonthWise_Sales: require('./reports/monthOutstanding').sales,
   A_Textiles_Outstanding_MonthWise_Purchase: require('./reports/monthOutstanding').purchase,

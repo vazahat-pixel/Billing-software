@@ -53,7 +53,8 @@ async function run(companyId, p = {}, deps = {}) {
   const summary = Boolean(p.summary);
   const onlyUnadjust = Boolean(p.onlyUnadjust);
 
-  let rows = deps.rows || await loadMillIssueRows(companyId);
+  // JSM lists this year's I_MILL_CH only: an earlier year's challan is not one of them
+  let rows = deps.rows || (await loadMillIssueRows(companyId)).filter((r) => !r._carried);
   if (onlyUnadjust) rows = deps.unadjustedOnly ? deps.unadjustedOnly(rows) : await unadjustedOnly(companyId, rows);
   rows = inDateRange(rows, 'CHLN_DATE', p.from, p.to);
   rows = inList(rows, 'MILL', p.mills);

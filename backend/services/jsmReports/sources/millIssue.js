@@ -44,6 +44,8 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
       CO_PATH: coShort,
       CO_SHORT: coShort,
       ENT_NO: String(j._id),
+      // a placeholder for an earlier year's challan (made so this year's receipt has one to land on)
+      _carried: Boolean(j.jsmCarried),
       CO_ENT_NO: `${j._id}${coShort}`,
       BOOK: bookName,
       REGISTER: bookName,

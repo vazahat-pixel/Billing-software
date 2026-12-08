@@ -140,6 +140,8 @@ async function loadMillReceiptLineRows(companyId, bookModule = 'millRec') {
         PLAIN_PCS: Number(r.plainPcs || 0), PLAIN_QTY: round(Number(r.plainQty || 0)), SHORT_PCS: Number(r.shortPcs || 0),
         CONS_PCS: Number(r.consPcs || 0), CONS_QTY: round(Number(r.consQty || 0)),
         IT_RATE: Number(r.rate || 0), IT_AMOUNT: round(Number(r.amount || 0)),
+        // JSM's own line keys, read by the cutting screens (I_MILL_IT.SR_NO / LOTNO / CUT_PEND)
+        SR_NO: r.srNo ?? null, LOTNO: r.lotNo ?? '', CUT_PEND: r.cutPend ?? null, _workerId: String(j.workerId || ''),
         // the bill's header, on every line (JSM's view joins it in)
         TAXABLE_AMT: round(Number(b.taxable || 0)), SGST_AMT: round(Number(b.sgst || 0)), CGST_AMT: round(Number(b.cgst || 0)), IGST_AMT: round(Number(b.igst || 0)),
         NET_TOT: round(Number(b.netAmount || 0)), TDS_AMT: round(Number(b.tdsAmount || 0)), FNL_AMT: round(Number(b.netAmount || 0) - Number(b.tdsAmount || 0)),

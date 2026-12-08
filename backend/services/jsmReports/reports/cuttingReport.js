@@ -102,7 +102,53 @@ async function loadCuttingStockRows(companyId) {
     }
   }
 
+  // A company imported from JSM: JSM's cutting screens are built on the mill receipt lines (I_MILL_IT) with
+  // their own CUT_PEND flag, and the cutting entries (I_CUT_MAIN) joined to the line they were cut from.
+  const jsm = await loadJsmCuttingRows(companyId, lots);
+  if (jsm) return { stockRows: jsm, entryRows };
   return { stockRows, entryRows };
+}
+
+/**
+ * JSM: Rpt_Cutting_Report / Rpt_Stk_Cutting_At_Shop read I_MILL_IT (received finish, CUT_PEND) and sum
+ * I_CUT_MAIN.TO_QTY by mill, bill no., serial no. and lot no. Every row here is one mill receipt line.
+ * (JSM's Stock-at-Shop query joins the cutting entry on lot no. and mill only, so one entry with a blank lot
+ * repeats on every blank-lot line of that mill; the owner chose the line the entry was cut from, 2026-12-08.)
+ */
+async function loadJsmCuttingRows(companyId, lots) {
+  const { loadMillReceiptLineRows } = require('../sources/millReceipt');
+  const lines = (await loadMillReceiptLineRows(companyId)).filter((r) => r.CUT_PEND != null);
+  if (!lines.length) return null;
+  const heads = new Map();
+  for (const l of lots) if (l.source === 'cutting' && l.jsmCut?.entNo != null) heads.set(l.jsmCut.entNo, l.jsmCut);
+  const keyOf = (party, bill, sr, lot) => `${party}|${String(bill ?? '').trim()}|${Number(sr || 0)}|${String(lot ?? '').trim()}`;
+  const cut = new Map();
+  for (const h of heads.values()) {
+    const k = keyOf(String(h.partyId || ''), h.billNo, h.srNo, h.lotNo);
+    const c = cut.get(k) || { pcs: 0, qty: 0 };
+    c.pcs += Number(h.toPcs || 0); c.qty = round(c.qty + Number(h.toQty || 0));
+    cut.set(k, c);
+  }
+  return lines.map((r) => {
+    const c = cut.get(keyOf(r._workerId, r.NCBILL_NO, r.SR_NO, r.LOTNO)) || { pcs: 0, qty: 0 };
+    const recQty = round(r.REC_QTY || 0);
+    return {
+      ENT_NO: r.ENT_NO,
+      BILL_DATE: r.BILL_DATE,
+      AC_NAME: r.PARTY || '',
+      MILL_NAME: r.PARTY || '',
+      LOTNO: r.LOTNO || '',
+      ITEM_NAME: r.FINISHITEM || '',
+      NCBILL_NO: r.NCBILL_NO || '',
+      GP_PCS: Number(r.GP_PCS || 0),
+      REC_QTY: recQty,
+      TO_PCS: c.pcs,
+      TO_QTY: c.qty,
+      USED_QTY: c.qty,
+      BAL_QTY: round(recQty - c.qty),
+      CUT_PEND: r.CUT_PEND,
+    };
+  });
 }
 
 const cuttingReport = {

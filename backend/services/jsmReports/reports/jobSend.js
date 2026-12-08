@@ -5,7 +5,8 @@ const { detailReport } = require('../detailReport');
 const { loadMillIssueRows } = require('../sources/millIssue');
 
 module.exports = detailReport({
-  load: (companyId) => loadMillIssueRows(companyId, 'jobIssue'),
+  // JSM lists this year's I_JOB_ISSUE only: an earlier year's challan is not one of them
+  load: async (companyId) => (await loadMillIssueRows(companyId, 'jobIssue')).filter((r) => !r._carried),
   dateField: 'CHLN_DATE',
   filters: { parties: 'PARTY', brokers: 'BROKER', items: 'ITEM', books: 'BOOK' },
   groupBy1: ['Register', 'Party', 'Broker', 'Item', 'Book'],
