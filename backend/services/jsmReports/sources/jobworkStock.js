@@ -15,7 +15,10 @@
 const { loadProcessStockRows } = require('./processStock');
 
 async function loadJobworkStockRows(companyId, { recTo = '' } = {}) {
-  const rows = await loadProcessStockRows(companyId, { kind: 'Job', recTo });
+  const rows = (await loadProcessStockRows(companyId, { kind: 'Job', recTo }))
+    // JSM job receipts that name no issue challan (SND_ENTNO 0) are kept by the import under a challan "0" with
+    // nothing issued, for their bills; JSM's stock view lists issue challans only, so that one is not a stock row
+    .filter((r) => !(String(r.NCCHLN_NO).trim() === '0' && !Number(r.ISS_QTY) && !Number(r.ISS_PCS)));
 
   return rows.map((r) => ({
     // challan identity
