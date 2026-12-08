@@ -34,11 +34,31 @@ async function runGstr1(companyId, p = {}, deps = {}) {
   }, (f) => ({
     GSTIN_NO: f.GSTIN_NO, BILL_DATE: f.BILL_DATE, SGST_P: f.SGST_P, CGST_P: f.CGST_P, IGST_P: f.IGST_P,
   }));
+  // NETTOT is the bill's own net total (JSM: B.NET_TOT), counted once per bill — JSM's query repeats it on every
+  // item line, which the owner chose not to copy (2026-12-08). A bill split over two GST rates keeps each rate's
+  // taxable + tax on its row and the bill's remaining add/less/round off on its last row, so the rows add up to
+  // the bill. SUBTOT is JSM's own formula: NETTOT less SGST, CGST and IGST.
+  const billNet = new Map(sales.map((b) => [`${b.PARTY || ''}\u0000${b.NCBILL_NO || ''}`, Number(b.NET_TOT || 0)]));
+  const byBill = new Map();
+  for (const r of grouped) {
+    const k = `${r.PARTY}\u0000${r.NCBILL_NO}`;
+    if (!byBill.has(k)) byBill.set(k, []);
+    byBill.get(k).push(r);
+  }
+  for (const [k, parts] of byBill) {
+    const net = billNet.get(k);
+    if (net == null) continue;
+    let used = 0;
+    parts.forEach((r, i) => {
+      r.NETTOT = i === parts.length - 1 ? net - used : round(r.NETTOT);
+      used += r.NETTOT;
+    });
+  }
   const rows = orderRows(grouped.map((r) => ({
     GSTIN_NO: r.GSTIN_NO, NCBILL_NO: r.NCBILL_NO, BILL_DATE: r.BILL_DATE, PARTY: r.PARTY,
     NETTOT: round(r.NETTOT), SGST_P: round(r.SGST_P), SGST_A: round(r.SGST_A),
     CGST_P: round(r.CGST_P), CGST_A: round(r.CGST_A), IGST_P: round(r.IGST_P), IGST_A: round(r.IGST_A),
-    SUBTOT: round(r.SUBTOT),
+    SUBTOT: round(r.NETTOT - r.SGST_A - r.CGST_A - r.IGST_A),
   })), ['BILL_DATE', 'NCBILL_NO']);
   return {
     rows,
