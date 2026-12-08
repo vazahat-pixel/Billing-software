@@ -1164,6 +1164,8 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
                           value={header.challanNo}
                           data-erp-start="challan"
                           data-enter-order="1"
+                          data-enter-required={mode === 'View' ? undefined : 'true'}
+                          data-enter-required-message="Challan No is required"
                           onChange={(e) => setHeader({ ...header, challanNo: e.target.value })}
                           readOnly={mode === 'View'}
                           title={mode === 'View' ? "Press Enter for New Entry · Press + / - to browse challans" : "Challan No — Enter goes to Date · + / - browse challans"}

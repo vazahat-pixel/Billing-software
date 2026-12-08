@@ -1516,6 +1516,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                  <input
                                     id="mill-rec-billgp"
                                     data-enter-order="5"
+                                    data-enter-required="true"
+                                    data-enter-required-message="Please enter Bill/GP No."
                                     type="text"
                                     className={`classic-erp-input mill-rec-in flex-1 min-w-0 ${duplicateBillInfo ? '!bg-red-50 !border-red-600 !text-red-900 font-bold ring-1 ring-red-500' : 'bg-white'}`}
                                     value={billGpNo}

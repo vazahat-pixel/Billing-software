@@ -36,7 +36,9 @@ function assertNotProduction(uri) {
 
 async function startMemoryDb() {
   const { MongoMemoryServer } = require('mongodb-memory-server');
-  mongod = await MongoMemoryServer.create();
+  // a busy machine can need longer than the 10 s default to start mongod (MONGOMS_LAUNCH_TIMEOUT, ms)
+  const launchTimeout = Number(process.env.MONGOMS_LAUNCH_TIMEOUT) || undefined;
+  mongod = await MongoMemoryServer.create(launchTimeout ? { instance: { launchTimeout } } : undefined);
   const uri = mongod.getUri('erp_test');
 
   assertNotProduction(uri);

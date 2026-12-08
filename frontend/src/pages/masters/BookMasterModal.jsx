@@ -101,6 +101,9 @@ const BookMasterModal = ({ isOpen, onClose, readOnly = false }) => {
   const [selectedBookId, setSelectedBookId] = useState('');
   const [findOpen, setFindOpen] = useState(false); // F3 list
   const [mode, setMode] = useState('View');
+  // read by loadBooks when its requests come back: a New / Edit started meanwhile must keep its form
+  const modeRef = useRef('View');
+  useEffect(() => { modeRef.current = mode; }, [mode]);
   const [error, setError] = useState('');
   const [formData, setFormData] = useState(emptyForm('sales'));
   const [findCode, setFindCode] = useState('');
@@ -147,6 +150,8 @@ const bookTypeToModule = (bt = '') => {
       });
       const data = [...byId.values()].sort((a, b) => (Number(a.code) || 0) - (Number(b.code) || 0));
       setBooks(data);
+      // the list arrived after the operator pressed New / Edit: keep what is being typed, only the list changes
+      if (!startNew && modeRef.current !== 'View') return;
       if (startNew) {
         // JSM: a New book opens empty with the cursor in Book Name
         setSelectedBookId('');
@@ -275,6 +280,9 @@ const bookTypeToModule = (bt = '') => {
         await updateBook(selectedBookId, payload);
         notifySuccess('Book updated successfully!');
       } else {
+        // a new book is never sent with the id of the book that was on screen before New
+        delete payload._id;
+        delete payload.id;
         const created = await createBook(payload);
         setSelectedBookId(created._id || created.id);
         notifySuccess('Book saved successfully!');

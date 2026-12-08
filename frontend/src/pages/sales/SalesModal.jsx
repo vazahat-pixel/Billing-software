@@ -665,7 +665,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
 
     if (isFromPurchase) {
       peekBillNo('sales').then((nextNo) => {
-        setHeader((h) => ({ ...h, billNo: nextNo || '1' }));
+        // never over a number the operator has already typed while this was on its way
+        setHeader((h) => (String(h.billNo || '').trim() ? h : { ...h, billNo: nextNo || '1' }));
       });
     }
 
@@ -1704,6 +1705,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
                     type="text"
                     className="classic-erp-input"
                     value={header.billNo}
+                    data-enter-required="true"
+                    data-enter-required-message="Bill No is required"
                     onChange={e => setHeader({ ...header, billNo: e.target.value })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !locked && !String(header.billNo || '').trim()) {

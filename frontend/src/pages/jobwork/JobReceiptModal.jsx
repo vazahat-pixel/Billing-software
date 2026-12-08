@@ -871,6 +871,8 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           className="classic-erp-input"
                           value={header.billChNo}
                           data-erp-start="challan"
+                          data-enter-required="true"
+                          data-enter-required-message="Bill/Challan No is required"
                           onChange={(e) => setHeader({ ...header, billChNo: e.target.value })}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && !e.shiftKey && !locked && !String(header.billChNo || '').trim()) {

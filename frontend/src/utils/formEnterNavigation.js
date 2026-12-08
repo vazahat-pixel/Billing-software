@@ -415,6 +415,21 @@ export function handleFormEnterKeyDown(e) {
     return;
   }
 
+  // A box that must be filled (Bill No *, Challan No *): Enter on it while it is empty stays there, as in
+  // JSM — typing fast must never carry the cursor past an empty bill number.
+  const req = e.target;
+  if (req?.dataset?.enterRequired === 'true' && !String(req.value ?? '').trim()) {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      req.setCustomValidity(req.dataset.enterRequiredMessage || 'This box is required');
+      req.reportValidity();
+      const clear = () => { req.setCustomValidity(''); req.removeEventListener('input', clear); };
+      req.addEventListener('input', clear);
+    } catch { /* not a form control that can show it */ }
+    return;
+  }
+
   if (!shouldHandleFormNavigation(e)) return;
 
   // A dropdown in a report / filter window: the first Enter shows its list, as in JSM; picking moves on.

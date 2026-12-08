@@ -1118,6 +1118,8 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                       className="classic-erp-input font-bold"
                       value={form.challanNo}
                       data-erp-start="challan"
+                      data-enter-required="true"
+                      data-enter-required-message="Challan No is required"
                       onChange={(e) => setField('challanNo', e.target.value)}
                       disabled={locked}
                       onKeyDown={(e) => {

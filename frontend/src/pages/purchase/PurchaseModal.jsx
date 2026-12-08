@@ -1828,6 +1828,8 @@ const PurchaseModal = ({
                         className="classic-erp-input"
                         value={header.billNo}
                         placeholder="Supp Bill No…"
+                        data-enter-required="true"
+                        data-enter-required-message="Bill No is required"
                         onChange={e => setHeader({ ...header, billNo: e.target.value })}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !e.shiftKey) {
