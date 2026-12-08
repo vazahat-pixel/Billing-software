@@ -50,7 +50,7 @@ test('defaults match what the owner\'s JSM had ticked', () => {
   assert.equal(d.cbo_status, '1-Pending');
 });
 
-test('toParams sends the date/paid-date range, status, category and checkbox state', () => {
+test('toParams sends the bill-date range (no paid-date filter: JSM receipt-date boxes are hidden and unused), status, category and checkbox state', () => {
   const p = osSales.toParams({
     txt_bill_dt_from: '01/04/2026', txt_bill_dt_to: '03/11/2026',
     txt_rec_dt_from: '01/04/2026', txt_rec_dt_to: '03/11/2026',
@@ -58,7 +58,7 @@ test('toParams sends the date/paid-date range, status, category and checkbox sta
     CheckBox_Ledger: true, CheckBox_WithRg: true, txt_Due_Days: '30',
   });
   assert.equal(p.from, '2026-04-01');
-  assert.equal(p.paidFrom, '2026-04-01');
+  assert.equal(p.paidFrom, undefined);
   assert.equal(p.status, '3-All');
   assert.equal(p.category, '3-Broker');
   assert.equal(p.withLedgerBalance, true);

@@ -133,7 +133,11 @@ function outstandingReport(spec) {
     const cat = CATEGORIES[category];
     const period = `BILLDATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`;
 
-    let rows = deps.rows || await loadOutstandingRows(companyId, spec.kind, toFilters(p));
+    // "With Unadjust Entry" (ticked when the screen opens): JSM adds Q_TYPE 3 to the condition
+    const filters = { ...toFilters(p), withUnadjust: p.withUnadjust !== false };
+    // JSM: with "Include Lastyear O/s." ticked the date condition is only A.BILL_DATE <= To date
+    if (filters.includeLastYear) delete filters.billDateFrom;
+    let rows = deps.rows || await loadOutstandingRows(companyId, spec.kind, filters);
     for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
 
     const withX = rows.map((r) => ({ ...r, XGROUP: cat.key ? (r[cat.key] || '') : '' }));

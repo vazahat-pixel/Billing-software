@@ -35,11 +35,11 @@ function outstandingConfig(form, categories) {
       to: toIsoDate(s.txt_bill_dt_to),
       fromText: s.txt_bill_dt_from,
       toText: s.txt_bill_dt_to,
-      paidFrom: toIsoDate(s.txt_rec_dt_from),
-      paidTo: toIsoDate(s.txt_rec_dt_to),
+      // JSM keeps its Receipt Date boxes hidden and never reads them (Fill_String_For_Condition): no paid-date filter
       status: s.cbo_status,
       category: s.cbo_category,
       includeLastYear: Boolean(s.CheckBox_LastYear),
+      withUnadjust: Boolean(s.CheckBox_Unadjust),
       withLedgerBalance: Boolean(s.CheckBox_Ledger),
       onlyDirectBillClose: Boolean(s.CheckBox_OnlyDirectBillClose),
       onlyPartReceived: Boolean(s.CheckBox_OnlyPart),

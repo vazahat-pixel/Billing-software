@@ -618,7 +618,7 @@ function buildPlan(tables, { companyId }) {
       // (mill J / job work W bills: NET_TOT - REC_AMT only, JSM's process / job views do not take RG_AMT)
       openingPaid: r2(num(h.REC_AMT) + (['J', 'W'].includes(str(h.SPO).toUpperCase()) ? 0 : num(h.RG_AMT))),
       // S sale, P purchase, J mill (process) bill, W job work bill, V other — JSM's outstanding views split them so
-      osType: str(h.SPO).toUpperCase(), jsmBillNo: str(h.NCBILL_NO),
+      osType: str(h.SPO).toUpperCase(), jsmBillNo: str(h.NCBILL_NO), jsmPend: str(h.PEND).toUpperCase(),
       jsmRgAmt: r2(num(h.RG_AMT)), jsmRgTaxable: r2(num(h.RG_TAXABLE_AMT)), jsmCoShort: years[yearIdx.get(path)]?.short || '' };
     if (isSale) {
       docs.Sales.push({ ...base, customerId: a.partyId, invoiceNo: uniqueNo(str(h.NCBILL_NO) || `OS-${num(h.ENT_NO)}`, saleNos, ['LASTYEAR', path]) });
@@ -798,6 +798,7 @@ function buildPlan(tables, { companyId }) {
     // 1JB = mill (process) bill (I_MILL_GP), 1WK = job work bill (I_JOB_RECEIPT)
     '1JB': billJob.get(`Mill|${e.path}|${e.ent}`), '1WK': billJob.get(`Job|${e.path}|${e.ent}`) }[e.sp] || null);
   let entrySeq = 0;
+  const jvBook = new Map(rowsOf('T_JV_BOOK').map((h) => [`${str(h.CO_PATH)}|${num(h.ENT_NO)}`, h]));
   const expectedBal = new Map(); // ledger code -> signed (Dr +)
   for (const e of [...entries.values()].sort((a, b) => (a.date - b.date) || (yearIdx.get(a.path) - yearIdx.get(b.path)) || (a.ent - b.ent))) {
     const lines = [];
@@ -810,6 +811,9 @@ function buildPlan(tables, { companyId }) {
       // TR_CODE is the account on the other side of this row: JSM's ledger shows its name (bank or discount ...)
       const contraName = str(t.TR_CODE) && str(t.TR_CODE) !== code ? accName(t.TR_CODE) : '';
       const extra = contraName ? { contraName } : {};
+      // JSM's bank reconciliation date sits on each posted row (Tran_BankDetail: CLEAR_DATE IS NOT NULL = cleared)
+      const cleared = date(t.CLEAR_DATE);
+      if (cleared) extra.clearDate = cleared;
       // JSM ACC_PAY='A' and still open: posted on account (Outstanding lists it as "Unadj")
       if (str(t.ACC_PAY).toUpperCase() === 'A' && ['', 'P'].includes(str(t.OPEN_CLOSE).toUpperCase())) { extra.onAccount = true; extra.docNo = str(t.NCBILL_NO) || String(num(t.ENT_NO)); }
       // JSM shows such a row in its own column with a minus (Round Off: Dr -0.85): keep that column for the ledger to print
@@ -826,7 +830,10 @@ function buildPlan(tables, { companyId }) {
     entrySeq += 1;
     const [vt, rt] = e.sp === '1CB' ? (docs.PaymentVoucher.find((p) => String(p._id) === String(refOf(e)))?.voucherType === 'Payment' ? ['Payment', 'Payment'] : ['Receipt', 'Receipt']) : typeOf(e.sp);
     const at = e.date || new Date(); const id = oid(); const ref = refOf(e);
-    docs.AccountingEntry.push({ _id: id, companyId, entryNo: `JSM-${e.path}-${e.sp}-${e.ent}`, entryDate: at, voucherType: vt, refType: rt, refId: ref, lines, totalDebit, totalCredit, status: 'Posted', isReversed: false, narration: `${e.sp} ${e.ent} (migrated)`, createdAt: at, updatedAt: at });
+    // JSM's Voucher Book (VW_T_JV_BOOK) prints the journal's own header row: its account, side and stored amount
+    const jvHead = e.sp === '1JV' ? jvBook.get(`${e.path}|${e.ent}`) : null;
+    const jsmJvBook = jvHead ? { jsmJvBook: { account: accName(jvHead.TR_CODE), rp: str(jvHead.R_P).toUpperCase(), amount: r2(num(jvHead.AMOUNT)), sralNo: str(jvHead.SRAL_NO) || String(e.ent) } } : {};
+    docs.AccountingEntry.push({ _id: id, companyId, entryNo: `JSM-${e.path}-${e.sp}-${e.ent}`, entryDate: at, voucherType: vt, refType: rt, refId: ref, lines, totalDebit, totalCredit, status: 'Posted', isReversed: false, narration: `${e.sp} ${e.ent} (migrated)`, ...jsmJvBook, createdAt: at, updatedAt: at });
     keys.AccountingEntry[`${e.path}:${e.sp}:${e.ent}`] = id;
     if (ref) { const target = [docs.Sales, docs.Purchase, docs.PaymentVoucher, docs.DebitCreditNote, docs.ReturnInvoice].flatMap((l) => l).find((d) => String(d._id) === String(ref)); if (target) target.accountingEntryId = id; }
   }

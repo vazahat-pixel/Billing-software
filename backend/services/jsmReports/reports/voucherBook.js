@@ -43,9 +43,14 @@ async function journalLines(companyId, from, to) {
   const range = between(from, to);
   if (range) match.entryDate = range;
 
-  const entries = await AccountingEntry.find(match).select('entryNo entryDate lines').lean();
+  const entries = await AccountingEntry.find(match).select('entryNo entryDate lines jsmJvBook').lean();
   const out = [];
   for (const e of entries) {
+    // An imported JSM journal prints as JSM's own header row (T_JV_BOOK): one row, its account, side and stored amount
+    if (e.jsmJvBook) {
+      out.push({ ENT_DATE: e.entryDate, SRAL_NO: e.jsmJvBook.sralNo, J_NAME: e.jsmJvBook.account || '', R_P: e.jsmJvBook.rp, AMOUNT: round(Number(e.jsmJvBook.amount || 0)) });
+      continue;
+    }
     for (const l of e.lines || []) {
       out.push({
         ENT_DATE: e.entryDate,

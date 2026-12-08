@@ -76,8 +76,18 @@ class LedgerEngineService {
     pipeline.push({
       $group: {
         _id: '$lines.ledgerId',
-        totalDr: { $sum: { $cond: [{ $eq: ['$lines.type', 'Dr'] }, '$lines.amount', 0] } },
-        totalCr: { $sum: { $cond: [{ $eq: ['$lines.type', 'Cr'] }, '$lines.amount', 0] } },
+        // A JSM row kept in its own column with a minus (Round Off: Dr -0.85, jsmColumn) counts there as a negative,
+        // as JSM's totals do; the balance (Dr - Cr) is the same either way
+        totalDr: { $sum: { $cond: [
+          { $eq: [{ $ifNull: ['$lines.jsmColumn', '$lines.type'] }, 'Dr'] },
+          { $cond: [{ $eq: ['$lines.type', 'Dr'] }, '$lines.amount', { $multiply: ['$lines.amount', -1] }] },
+          0,
+        ] } },
+        totalCr: { $sum: { $cond: [
+          { $eq: [{ $ifNull: ['$lines.jsmColumn', '$lines.type'] }, 'Cr'] },
+          { $cond: [{ $eq: ['$lines.type', 'Cr'] }, '$lines.amount', { $multiply: ['$lines.amount', -1] }] },
+          0,
+        ] } },
       },
     });
 

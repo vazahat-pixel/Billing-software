@@ -687,8 +687,10 @@ class ReportService {
         const total = round2(d.netAmount || 0);
         const paid = round2(d.paidAmount || 0);
         const outstanding = round2(total - paid);
-        if (status === 'Pending' && outstanding <= 0.01) continue;
-        if (status === 'Paid' && outstanding > 0.01) continue;
+        // JSM's own PEND on a last-year bill (T_OS_BILL): a bill it closed by hand is not pending
+        const pendingBill = d.jsmPend ? d.jsmPend === 'P' : outstanding > 0.01;
+        if (status === 'Pending' && !pendingBill) continue;
+        if (status === 'Paid' && pendingBill) continue;
         const ageInDays = Math.max(0, Math.floor((asOnDate - new Date(billDate || Date.now())) / 86400000));
         if (dueDaysMin != null && ageInDays < Number(dueDaysMin)) continue;
         bucket.partyTotal = round2(bucket.partyTotal + outstanding);
@@ -809,9 +811,12 @@ class ReportService {
       const addLess = round2(s.addLess + Number(noteAdj[String(doc._id)] || 0));
       const outstanding = round2(total - paid - addLess - goodsRtn);
 
-      if (status === 'Pending' && outstanding <= 0.01) continue;
+      // JSM's Pending is its PEND flag: a bill still open either way (an overpaid one too), unless JSM closed it
+      // by hand (a last-year bill carries JSM's own PEND, T_OS_BILL)
+      const pendingBill = doc.jsmPend ? doc.jsmPend === 'P' : Math.abs(outstanding) > 0.01;
+      if (status === 'Pending' && !pendingBill) continue;
       // Settled by any means — cash, adjustment or return.
-      if (status === 'Paid' && outstanding > 0.01) continue;
+      if (status === 'Paid' && pendingBill) continue;
 
       const settledSoFar = round2(paid + addLess + goodsRtn);
       if (onlyFullBill && settledSoFar > 0.01) continue;
@@ -902,7 +907,7 @@ class ReportService {
     for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
       if (!invoices.length) continue;
       // a party with an unadjusted (on-account) line is listed as JSM does, even when it nets to nil / advance
-      if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id))) continue;
+      if (status === 'Pending' && Math.abs(partyTotal) <= 0.01 && !unadjParties.has(String(party._id))) continue;
       const led = ledgerByParty ? ledgerByParty[String(party._id)] : null;
       lines.push({
         ...(led ? {

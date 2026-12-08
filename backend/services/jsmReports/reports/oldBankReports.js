@@ -21,12 +21,14 @@ async function loadLedgerStats(companyId, deps = {}) {
 
   const totals = new Map();
   for (const e of entries) {
-    const cleared = Boolean(e.clearDate || e.isReconciled);
+    const entryCleared = Boolean(e.clearDate || e.isReconciled);
     for (const l of e.lines || []) {
       const id = String(l.ledgerId || '');
       if (!id) continue;
       if (!totals.has(id)) totals.set(id, { dr: 0, cr: 0, clrDr: 0, clrCr: 0 });
       const t = totals.get(id);
+      // JSM clears each posted row on its own (T_TRANDATA.CLEAR_DATE)
+      const cleared = entryCleared || Boolean(l.clearDate);
       const amt = Number(l.amount || 0);
       const d = l.type === 'Dr' ? amt : Number(l.debit || 0);
       const c = l.type === 'Cr' ? amt : Number(l.credit || 0);
