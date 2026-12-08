@@ -90,7 +90,7 @@ class GstReturnService {
       rows.push({ source: jobWork ? 'JobWork' : 'Mill', taxableAmount: Number(j.processCharges || 0), cgst, sgst, igst, cess: 0, itcEligibility: 'Input services', reverseCharge: 'No' });
     }
     for (const n of expenses) {
-      rows.push({ source: 'Expense', taxableAmount: Number(n.taxableAmount || 0), cgst: Number(n.cgst || 0), sgst: Number(n.sgst || 0), igst: Number(n.igst || 0), cess: Number(n.cess || 0), itcEligibility: 'Input services', reverseCharge: 'No' });
+      rows.push({ source: 'Expense', jsmType: n.jsmType, taxableAmount: Number(n.taxableAmount || 0), cgst: Number(n.cgst || 0), sgst: Number(n.sgst || 0), igst: Number(n.igst || 0), cess: Number(n.cess || 0), itcEligibility: 'Input services', reverseCharge: 'No' });
     }
     return rows;
   }
@@ -849,6 +849,9 @@ class GstReturnService {
     const OTHER_BOOK = { Mill: 'MILL', JobWork: 'WORK', Expense: 'EXPENSE' };
     for (const x of otherInward) {
       if (ineligible(x)) continue;
+      // JSM's PURCHASE (ALL) reads JSM_VW_GST_PURCHASE_ALL with TY_CODE IN (501,502): an expense entry imported
+      // with an unregistered / composition / exempt type is not on it
+      if (x.jsmType && kindOf(x, null).kind !== 'reg') continue;
       grouped(purBooks, OTHER_BOOK[x.source] || String(x.source || 'OTHER').toUpperCase(), x);
     }
     const purchaseRows = byBook(purBooks);
