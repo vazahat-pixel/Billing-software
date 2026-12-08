@@ -420,6 +420,12 @@ class GstReturnService {
       const noteVal = round2(n.netAmount || n.amount);
       const noteTaxable = round2(n.taxableAmount || n.amount);
       const noteType = n.noteType === 'Credit' ? 'C' : 'D';
+      // JSM numbers an imported GST note on its GSTR-1 as VOU_NO + 'CN' / 'DN' (JSM_VW_GST_DEBIT_CREDIT_NOTE_SALES_GSTPER_WISE)
+      // (the import may have kept two books' same number apart as "6/CS"; JSM prints the number itself)
+      const jsmVouNo = String(n.noteNo ?? '').trim().match(/^(\d+)(\/.*)?$/)?.[1];
+      const noteNo = (n.jsmCrAccount != null || n.jsmDrAccount != null) && jsmVouNo
+        ? `${jsmVouNo}${noteType === 'C' ? 'CN' : 'DN'}`
+        : n.noteNo;
       const taxRate = n.gstRate ?? (noteTaxable ? round2((((n.cgst || 0) + (n.sgst || 0) + (n.igst || 0)) / noteTaxable) * 100) : 0);
 
       // A note imported from JSM is also in JSM's HSN tables (JSM_VW_GST_HSN_SUMMARY: TYPE DN, book SL-CN), as a
@@ -451,7 +457,7 @@ class GstReturnService {
       if (ctin && ctin.length === 15) {
         pushCdnr(ctin, partyName, {
           ntty: noteType,
-          nt_num: n.noteNo,
+          nt_num: noteNo,
           nt_dt: noteDate,
           val: noteVal,
           txval: noteTaxable,
@@ -469,7 +475,7 @@ class GstReturnService {
         cdnrRows.push({
           gstin: ctin,
           partyName,
-          noteNo: n.noteNo,
+          noteNo,
           noteDate,
           noteType,
           pos: posFullName,
@@ -485,7 +491,7 @@ class GstReturnService {
       } else {
         cdnuRows.push({
           type: noteVal > b2clThreshold(n.date) ? 'B2CL' : 'B2CS',
-          noteNo: n.noteNo,
+          noteNo,
           noteDate,
           noteType,
           pos: posFullName,
