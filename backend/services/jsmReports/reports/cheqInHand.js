@@ -37,8 +37,15 @@ async function cheqRows(companyId, p) {
     .populate('bankLedgerId', 'name')
     .lean();
 
+  // JSM_VW_CHEQ_IN_HAND: a receipt cheque whose drawee bank is in the bank master (INNER JOIN MST_DRAW_BANK)
+  // and that no payment of the SAME book has paid out under the same cheque number (LEFT JOIN … IS NULL)
+  const bookOf = (v) => String(v.bankLedgerId?._id || v.bankLedgerId || v.bookName || '');
+  const paidOut = new Set((await PaymentVoucher.find({
+    companyId, status: 'Posted', voucherType: 'Payment', chequeNo: { $in: [...new Set(vouchers.map((v) => v.chequeNo))] },
+  }).select('bankLedgerId bookName chequeNo').lean()).map((v) => `${bookOf(v)}|${String(v.chequeNo).trim()}`));
+
   return vouchers
-    .filter((v) => !v.clearDate)
+    .filter((v) => !v.clearDate && String(v.partyBank || '').trim() && !paidOut.has(`${bookOf(v)}|${String(v.chequeNo).trim()}`))
     .map((v) => ({
       ENT_NO: String(v._id),
       BOOK: v.bookName || v.bankLedgerId?.name || '',
