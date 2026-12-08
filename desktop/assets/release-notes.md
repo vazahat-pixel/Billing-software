@@ -1,3 +1,8 @@
+- v1.0.25:
+  - Every report checked against the client's own JSM data, screen by screen: sale, purchase, mill, job work, ledger, cash / bank, outstanding and GST reports print JSM's figures.
+  - Outstanding All-Purchase now lists the same bills as JSM: purchase, mill and job bills, expense GST journals and all last-year bills of every account, GST notes taken off.
+  - Round Off, JV book, bank reconciliation (per-line clear date), receipt register, brokerage, cutting and issue registers match JSM.
+  - GSTR-1 (JS_GSTR1_RPT) counts each bill's net total once.
 - v1.0.24:
   - Brokreg Statment (Sales / Purchase, Bill Date / Rec. Date wise) now works exactly as JSM: commission at the party's own Brk. Commission % (else the screen's %), Cr Note, goods return and discount taken off, Dys from bill to last receipt, Status Clear / Pending / All, New Year Bill and Include Lastyear O/s., With Dalali Unpaid Amt, GstAmt Less, T.D.S. and Tds Limit. The Sales statement was checked bill by bill against the client's JSM printouts.
   - Summary prints one line per party under its broker, as JSM.
