@@ -102,7 +102,11 @@ function buildPlan(tables, { companyId }) {
     const gstin = str(r.NW_GST_NO || r.GST_NO).toUpperCase();
     const p = {
       _id: oid(), companyId, name: unique(str(r.AC_NAME) || `ACCOUNT ${code}`, partyNames), type: kind === 'Broker' ? 'Broker' : kind,
-      group: str(a.info.heads).toUpperCase().slice(0, 80), accd: num(code), gstin: /^[0-9A-Z]{15}$/.test(gstin) ? gstin : '',
+      group: str(a.info.heads).toUpperCase().slice(0, 80),
+      // JSM's account group and its parent: JSM's Outstanding screens list only GRAC_CODE 42 (or a sub-group of 42)
+      // as debtors, 35 as creditors, 38 process, 48/51/52/54/73/74 job work (JsmWinControl JS_Validation)
+      jsmGracCode: num(r.GRAC_CODE), jsmPrimaryCd: num(grp.get(str(r.GRAC_CODE))?.PRIMARY_CD),
+      accd: num(code), gstin: /^[0-9A-Z]{15}$/.test(gstin) ? gstin : '',
       pan: str(r.PAN_NO).toUpperCase(), mobile: str(r.MOBILE), email: str(r.EMAIL), address: str(r.ADD_1), address2: str(r.ADD_2), address3: str(r.ADD_3),
       city: str(r.DIST) || '', state: str(r.STATE), stateCode: num(r.STATE_CODE) ? String(num(r.STATE_CODE)).padStart(2, '0') : '',
       phoneO: str(r.PHONE_O), phoneR: str(r.PHONE_R), contactPerson: str(r.CONTACT_PERSON), alias: str(r.AC_ALIAS),

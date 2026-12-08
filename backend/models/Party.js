@@ -14,6 +14,9 @@ const PartySchema = new mongoose.Schema({
   // A/c. Head chosen in Account Master (e.g. EXPENCES, BANK ACCOUNTS). Empty for older parties —
   // the app then shows the head that matches the type.
   group: { type: String, trim: true, uppercase: true, default: '' },
+  /** JSM account group code and its parent group (MST_ACG_MAST) — decides which Outstanding lists the account. Set by the JSM import. */
+  jsmGracCode: { type: Number, default: undefined },
+  jsmPrimaryCd: { type: Number, default: undefined },
   gstin: {
     type: String,
     uppercase: true,

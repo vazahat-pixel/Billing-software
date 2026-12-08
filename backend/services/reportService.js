@@ -473,7 +473,14 @@ class ReportService {
         // suppliers of last-year mill / job bills carried in from JSM
         ...(await Purchase.distinct('supplierId', { companyId, osType: isJobWork ? 'W' : 'J', isDeleted: { $ne: true } })).map(String),
       ])];
-      const wanted = partyIds.length ? workers.filter((w) => partyIds.map(String).includes(w)) : workers;
+      // JSM also lists every account of the process / job work head that has only on-account entries
+      // (COND_JSM_PROCESS_RPT_QRY = GRAC_CODE 38 OR PRIMARY_CD 38; JOBWORK = 48/51/52/54/73/74 OR PRIMARY_CD 48)
+      const jsmHeads = isJobWork ? { codes: [48, 51, 52, 54, 73, 74], parent: 48 } : { codes: [38], parent: 38 };
+      const ofHead = (await Party.distinct('_id', {
+        companyId: masterCompanyId, $or: [{ jsmGracCode: { $in: jsmHeads.codes } }, { jsmPrimaryCd: jsmHeads.parent }],
+      })).map(String);
+      const all = [...new Set([...workers, ...ofHead])];
+      const wanted = partyIds.length ? all.filter((w) => partyIds.map(String).includes(w)) : all;
       partyFilter._id = { $in: wanted };
     } else if (partyIds.length) {
       // the parties picked on the form, whatever their type
@@ -490,7 +497,18 @@ class ReportService {
     if (msmeTypes.length) partyFilter.msmeType = { $in: msmeTypes };
     if (mainGroups.length) partyFilter.mainGroupId = { $in: mainGroups };
 
-    const parties = await Party.find(partyFilter).lean();
+    let parties = await Party.find(partyFilter).lean();
+    // JSM's Debtors / Creditors Outstanding list only accounts of their own head (JsmWinControl JS_Validation:
+    // COND_JSM_DEBITORS_RPT_QRY = GRAC_CODE 42 OR PRIMARY_CD 42, CREDITORS = 35 / PRIMARY_CD 35). A creditor's
+    // sales bill or a salary account's on-account payment is not on them. Only accounts imported from JSM carry
+    // their head code (jsmGracCode); accounts made in this software are listed as before.
+    if (!partyIds.length) {
+      const head = isJobWork ? { codes: [48, 51, 52, 54, 73, 74], parent: 48 }
+        : isProcess ? { codes: [38], parent: 38 }
+          : isReceivable ? { codes: [42], parent: 42 } : { codes: [35], parent: 35 };
+      parties = parties.filter((p) => p.jsmGracCode == null
+        || head.codes.includes(Number(p.jsmGracCode)) || Number(p.jsmPrimaryCd) === head.parent);
+    }
     if (!parties.length) return [];
     const asOnDate = asOn ? new Date(asOn) : new Date();
     const selectedPartyIds = parties.map((p) => p._id);
