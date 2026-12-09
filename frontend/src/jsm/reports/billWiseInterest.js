@@ -22,9 +22,11 @@ const FALLBACKS = {
   RPT_BILLWISE_DETAIL: INT_COLS,
 };
 
-function zoomConfig(form, blueprintForm, defaultDays) {
+// JSM shares one form between the three screens and sets its title from the menu that opened it
+function zoomConfig(form, blueprintForm, defaultDays, title) {
   return {
     form,
+    title,
     blueprintForm,
     apiForm: form,
     lists: { ListView0: 'parties' },
@@ -32,7 +34,7 @@ function zoomConfig(form, blueprintForm, defaultDays) {
       txt_dt_from: fyFrom,
       txt_dt_to: fyTo,
       txt_till_dt: today,
-      txt_rate: '12.00',
+      txt_rate: '0.00', // JSM's own default on every interest form
       txt_grsdy: '0',
       txt_DayofYear: String(defaultDays),
       Cbo_OnAmt: 'TaxableAmt',
@@ -68,7 +70,7 @@ export const BILL_WISE_INTEREST_REPORTS = [
       txt_dt_from: fyFrom,
       txt_dt_to: fyTo,
       txt_till_dt: today,
-      txt_rate: '12.00',
+      txt_rate: '0.00', // JSM's own default on every interest form
       txt_1: '0',
       cbo_status: 'Pending',
       CheckBox_WithLastYear: true,
@@ -91,8 +93,8 @@ export const BILL_WISE_INTEREST_REPORTS = [
     }),
     fallbackColumns: FALLBACKS,
   },
-  zoomConfig('New_Rpt_Sales_Intrest_ZoomIn_New_Sales', 'New_Rpt_Sales_Intrest_ZoomIn_New', 365),
-  zoomConfig('New_Rpt_Sales_Intrest_ZoomIn_New_Purchase', 'New_Rpt_Sales_Intrest_ZoomIn_New', 365),
-  zoomConfig('New_Rpt_Sales_Intrest_ZoomIn', 'New_Rpt_Sales_Intrest_ZoomIn', 360),
+  zoomConfig('New_Rpt_Sales_Intrest_ZoomIn_New_Sales', 'New_Rpt_Sales_Intrest_ZoomIn_New', 365, 'Sales Bill Wise Interest'),
+  zoomConfig('New_Rpt_Sales_Intrest_ZoomIn_New_Purchase', 'New_Rpt_Sales_Intrest_ZoomIn_New', 365, 'Purchase Bill Wise Interest'),
+  zoomConfig('New_Rpt_Sales_Intrest_ZoomIn', 'New_Rpt_Sales_Intrest_ZoomIn', 360, 'Process Bill Wise Interest'),
 ];
 

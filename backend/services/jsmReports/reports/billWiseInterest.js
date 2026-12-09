@@ -17,7 +17,7 @@
  */
 const { loadOutstandingRows } = require('../sources/outstanding');
 const { loadSalesRegisterRows, loadPurchaseRegisterRows } = require('../sources/billRegister');
-const { loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadMillReceiptLineRows } = require('../sources/millReceipt');
 const { orderRows, inList, inDateRange, round } = require('../jcEngine');
 
 function diffDays(fromDate, toDate) {
@@ -48,6 +48,17 @@ async function paidInterestByBill(companyId) {
   return byKey;
 }
 
+/** The last-year ('Opening Bill') documents among the given bill ids, by id. */
+async function openingBillsById(kind, companyId, ids) {
+  const modelName = { sales: 'Sales', purchase: 'Purchase' }[kind];
+  const want = [...new Set((ids || []).filter(Boolean).map(String))];
+  if (!modelName || !want.length) return new Map();
+  const Model = require(`../../../models/${modelName}`);
+  // whole documents: openingPaid is stored by the JSM import but is not a schema path
+  const docs = await Model.find({ companyId, _id: { $in: want }, type: 'Opening Bill' }).lean();
+  return new Map(docs.map((d) => [String(d._id), d]));
+}
+
 function buildInterestReport(spec) {
   async function run(companyId, p = {}, deps = {}) {
     const rate = Number(p.rate ?? 0) || 0;
@@ -64,30 +75,44 @@ function buildInterestReport(spec) {
         loadOutstandingRows(companyId, spec.kind, {
           asOn: tillDate,
           status: osStatus,
-          includeLastYear: p.withLastYear !== false,
+          // JSM's process screen lists no last-year mill bills, even with the box ticked
+          includeLastYear: spec.lastYearBills === false ? false : p.withLastYear !== false,
+          // JSM lists every bill flagged pending, even when the party's bills net to nil
+          keepNilParties: true,
+          // and every account with a bill, whatever its head (a creditor's sales bill too)
+          allHeads: true,
         }),
         spec.loadRegister(companyId),
         paidInterestByBill(companyId),
       ]);
       const taxOf = new Map();
+      const tdsOf = new Map();
       for (const r of regRows) {
-        taxOf.set(`${String(r.NCBILL_NO || '').trim()}|${String(r.PARTY || '').trim()}`, Number(r.TAXABLE_AMT ?? r.NET_TOT ?? 0));
+        const k = `${String(r.NCBILL_NO || '').trim()}|${String(r.PARTY || '').trim()}`;
+        taxOf.set(k, Number(r.TAXABLE_AMT ?? r.NET_TOT ?? 0));
+        if (spec.recLessTds) tdsOf.set(k, Number(r.TDS_AMT || 0));
       }
+      // Last year's bills (type 'Opening Bill') are not in the register: JSM reads their own
+      // TAXABLE_AMT, and its R_AMT is this year's receipts only (not what was received in earlier years).
+      const opening = await openingBillsById(spec.kind, companyId, osRows.map((o) => o._billId));
       bills = osRows.map((o) => {
         const key = `${String(o.NCBILL_NO || '').trim()}|${String(o.PARTY || '').trim()}`;
-        const tax = taxOf.get(key) ?? Number(o.TAXABLE_AMT ?? o.NET_TOT ?? 0);
+        const ob = opening.get(String(o._billId));
+        const tax = taxOf.get(key) ?? (ob ? Number(ob.taxableAmount ?? 0) : Number(o.TAXABLE_AMT ?? o.NET_TOT ?? 0));
         const pv = intMap.get(String(o.NCBILL_NO || '').trim()) || {};
         return {
           ...o,
           TAXABLE_AMT: tax,
-          R_AMT: Number(o.ADJUST || 0),
+          // JSM's REC.AMT is the payment only; the mill bill's TDS is not a receipt
+          R_AMT: round(Number(o.ADJUST || 0) - (ob ? Number(ob.openingPaid || 0) : 0) - (tdsOf.get(key) || 0)),
           R_DATE: o.PAID_DATE || pv.recDate || null,
           PAID_INT: Number(o.PAID_INT ?? pv.paidInt ?? 0),
         };
       });
     }
 
-    if (p.from || p.to) bills = inDateRange(bills, 'BILL_DATE', p.from, p.to);
+    // JSM: with "With LastYear Bill" ticked the date condition is only BILL_DATE <= To date
+    if (p.from || p.to) bills = inDateRange(bills, 'BILL_DATE', (p.withLastYear !== false && spec.lastYearBills !== false) ? null : p.from, p.to);
     bills = inList(bills, 'PARTY', p.parties);
     if (p.onlyUnPaidBill) bills = bills.filter((r) => Number(r.R_AMT ?? r.ADJUST ?? 0) === 0);
 
@@ -183,7 +208,10 @@ module.exports = {
     partyField: 'PartyName',
     defaultYearDays: 360,
     title: 'PartyName Wise Process Intrest Report',
-    loadRegister: (c) => loadMillReceiptRows(c),
+    // the line register carries the mill's own bill no. and the bill's taxable / TDS (the header one is per challan)
+    loadRegister: (c) => loadMillReceiptLineRows(c),
+    lastYearBills: false,
+    recLessTds: true,
   }),
 };
 

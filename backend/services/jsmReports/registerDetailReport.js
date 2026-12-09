@@ -97,15 +97,23 @@ function registerDetailReport(spec) {
     if (!summary) {
       const out = [];
       for (const b of bills) {
-        for (const l of (b._lines || [])) out.push({ ...b, ...l, _lines: undefined });
+        for (const l of (b._lines || [])) {
+          const row = { ...b, ...l, _lines: undefined };
+          // JSM's bill-list layout reads BILL_NO / ITEM (the register rows carry NCBILL_NO / ITEM_NAME)
+          row.BILL_NO = row.BILL_NO || row.NCBILL_NO || row.SRAL_NO || '';
+          row.ITEM = row.ITEM || row.ITEM_NAME || '';
+          // JSM: the lines sit under the first Group By ("REGISTER - GREY PURCHASE" ... "REGISTER-TOTAL")
+          row.ZGROUP1 = by1.field ? (row[by1.field] ?? '') : '';
+          out.push(row);
+        }
       }
       return {
-        rows: orderRows(out, ['BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
+        rows: orderRows(out, ['ZGROUP1', 'BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
         grid: {
           layout: spec.views.bills,
           variant: 1,
-          groupColumns: [],
-          groupDisplays: [],
+          groupColumns: by1.field ? ['ZGROUP1'] : [],
+          groupDisplays: by1.field ? [by1.name] : [],
           primaryDetailColumn: 'CO_ENT_NO',
           captions: {},
           title,

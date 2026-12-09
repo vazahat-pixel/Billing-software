@@ -13,6 +13,9 @@ import { toIsoDate } from '../winforms.js';
  */
 const COMMON = {
   renderer: undefined,
+  // JSM shows the Printout / Summary / Group By panel and the NET TOT box on these screens; the
+  // capture left them hidden (Panel3, Panel_Net_tot), so MERN drew an empty band.
+  overrides: () => ({ Panel3: { visible: true }, Panel_Net_tot: { visible: true } }),
   defaults: ({ fyFrom, fyTo }) => ({
     txt_dt_from: fyFrom,
     txt_dt_to: fyTo,
@@ -27,10 +30,11 @@ const COMMON = {
     to: toIsoDate(s.txt_dt_to),
     fromText: s.txt_dt_from,
     toText: s.txt_dt_to,
-    orderBy1: s.Cbo_OrderBy1,
-    orderBy2: s.Cbo_OrderBy2,
+    // Sales screens call the two combos Cbo_OrderBy1/2, the Purchase one Cbo_GroupBy1/2.
+    orderBy1: s.Cbo_OrderBy1 || s.Cbo_GroupBy1,
+    orderBy2: s.Cbo_OrderBy2 || s.Cbo_GroupBy2,
     summaryReports: s.CheckBox_Summary !== false,
-    sort: s.rdo_asc_sales_prt ? 'asc' : (s.rdo_desc_sales_prt ? 'desc' : null),
+    sort: (s.rdo_asc_sales_prt || s.rdo_asc_pur_prt) ? 'asc' : ((s.rdo_desc_sales_prt || s.rdo_desc_pur_prt) ? 'desc' : null),
     printout: s.cbo_printout,
     parties: s.DataGridView1 || s.ListView0 || [],
     brokers: s.ListView1 || [],
@@ -58,7 +62,8 @@ const COMMON = {
 // Tab pages are Party, Broker, Station, MainGroup, Book, ... in that order; the Sales screen's Party tab
 // is a DataGridView (DataGridView1) where the Purchase one has a ListView (ListView0).
 export const salesRegisterSummary = { ...COMMON, form: 'Rpt_SalesRegisterSummary_Report', lists: { DataGridView1: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' } };
-export const purchaseRegisterSummary = { ...COMMON, form: 'Rpt_PurchaseRegisterSummary_Report', lists: { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' } };
+// JSM opens the Purchase screen with Summary Reports unticked (bill list) and GroupBy 2 None.
+export const purchaseRegisterSummary = { ...COMMON, defaults: (ctx) => ({ ...COMMON.defaults(ctx), Cbo_OrderBy2: 'None', Cbo_GroupBy1: 'Register', Cbo_GroupBy2: 'None', Cbo_OrderBy: 'Date', cbo_printout: '1-Continue', CheckBox_Summary: false, CheckBox_Total: false }), form: 'Rpt_PurchaseRegisterSummary_Report', lists: { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' } };
 
 export const REGISTER_SUMMARIES = [salesRegisterSummary, purchaseRegisterSummary];
 
@@ -84,8 +89,9 @@ const DETAIL_COMMON = {
     cbo_select: 'None',
     rdo_None: true,
     Chk_Month: false,
-    CheckBox_Summary: true,
-    CheckBox_Total: true,
+    // JSM opens both ItemDetail screens with Summary Reports and Grand Total unticked
+    CheckBox_Summary: false,
+    CheckBox_Total: false,
   }),
   toParams: (s) => ({
     from: toIsoDate(s.txt_dt_from),
@@ -129,7 +135,7 @@ const RETURN_FORMS = [
   ['A_Gstr1_PurchaseRtn_Report', COMMON],
   ['Rpt_SalesRtnRegisterSummary_Report', COMMON],
   ['OldRpt_SalesRTNRegisterSummary_Report', COMMON],
-  ['Rpt_PurchaseRtnRegisterSummary_Report', COMMON],
+  ['Rpt_PurchaseRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults],
   ['Rpt_SalesRtnRegisterDetail_Report', DETAIL_COMMON],
   ['OldRpt_SalesRTNRegisterDetail_Report', DETAIL_COMMON],
   ['Rpt_PurchaseRtnRegisterDetail_Report', DETAIL_COMMON],
@@ -138,11 +144,12 @@ const RETURN_FORMS = [
 // ones (A_Gstr1_*) list Party, State, Type, Book, GstRate.
 const RTN_SUMMARY_LISTS = { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' };
 const GSTIN_RTN_LISTS = { ListView0: 'parties', ListView3: 'books' };
-for (const [form, shape] of RETURN_FORMS) {
+for (const [form, shape, defaults] of RETURN_FORMS) {
   if (shape !== COMMON) { REGISTER_SUMMARIES.push({ ...shape, form }); continue; }
   const gstin = form.startsWith('A_Gstr1_');
   REGISTER_SUMMARIES.push({
     ...shape,
+    ...(defaults ? { defaults } : {}),
     form,
     lists: gstin ? GSTIN_RTN_LISTS : RTN_SUMMARY_LISTS,
     toParams: (st) => ({

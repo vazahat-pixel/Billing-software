@@ -462,6 +462,10 @@ class ReportService {
        * creditor-head filter, every GST note taken off, and each bill listed even when its party nets to nil.
        */
       allPurchase = false,
+      /** JSM's interest screens list every pending bill, even of a party whose bills net to nil. */
+      keepNilParties = false,
+      /** JSM's interest screens take every account that has a bill, not only those of the Debtors / Creditors head. */
+      allHeads = false,
     } = filters;
 
     let partyTypes = isReceivable ? ['Customer', 'Both'] : ['Supplier', 'Both'];
@@ -510,7 +514,7 @@ class ReportService {
     // COND_JSM_DEBITORS_RPT_QRY = GRAC_CODE 42 OR PRIMARY_CD 42, CREDITORS = 35 / PRIMARY_CD 35). A creditor's
     // sales bill or a salary account's on-account payment is not on them. Only accounts imported from JSM carry
     // their head code (jsmGracCode); accounts made in this software are listed as before.
-    if (!partyIds.length && !allPurchase) {
+    if (!partyIds.length && !allPurchase && !allHeads) {
       const head = isJobWork ? { codes: [48, 51, 52, 54, 73, 74], parent: 48 }
         : isProcess ? { codes: [38], parent: 38 }
           : isReceivable ? { codes: [42], parent: 42 } : { codes: [35], parent: 35 };
@@ -720,7 +724,7 @@ class ReportService {
       const lines = [];
       for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
         if (!invoices.length) continue;
-        if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id)) && !allPurchase) continue;
+        if (status === 'Pending' && partyTotal <= 0.01 && !unadjParties.has(String(party._id)) && !allPurchase && !keepNilParties) continue;
         lines.push({
           partyId: party._id,
           partyName: party.name,
@@ -957,7 +961,7 @@ class ReportService {
     for (const { party, invoices, partyTotal, totals, aging } of byParty.values()) {
       if (!invoices.length) continue;
       // a party with an unadjusted (on-account) line is listed as JSM does, even when it nets to nil / advance
-      if (status === 'Pending' && Math.abs(partyTotal) <= 0.01 && !unadjParties.has(String(party._id)) && !allPurchase) continue;
+      if (status === 'Pending' && Math.abs(partyTotal) <= 0.01 && !unadjParties.has(String(party._id)) && !allPurchase && !keepNilParties) continue;
       const led = ledgerByParty ? ledgerByParty[String(party._id)] : null;
       lines.push({
         ...(led ? {

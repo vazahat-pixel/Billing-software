@@ -32,16 +32,17 @@ export default {
       parties: s.lst_vw2 || [],
     };
   },
+  // bill columns print once per bill; the item columns (mode 'D') on every line and in the totals
   fallbackColumns: {
     JSM_VW_SALES_HASTE_REPORT: [
       { field: 'NCBILL_NO', caption: 'BILL.NO', kind: 'C', len: 8 },
       { field: 'BILL_DATE', caption: 'BILL.DATE', kind: 'D', len: 10 },
       { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 22 },
       { field: 'HASTE', caption: 'HASTE', kind: 'C', len: 8 },
-      { field: 'ITEM_NAME', caption: 'ITEM', kind: 'C', len: 18 },
-      { field: 'IT_PCS', caption: 'PCS', kind: 'N', dec: 0, total: true, len: 6 },
-      { field: 'IT_RATE', caption: 'RATE', kind: 'N', dec: 2, len: 8 },
-      { field: 'IT_AMOUNT', caption: 'AMOUNT', kind: 'N', dec: 2, total: true, len: 10 },
+      { field: 'ITEM_NAME', caption: 'ITEM', kind: 'C', len: 18, mode: 'D' },
+      { field: 'IT_PCS', caption: 'PCS', kind: 'N', dec: 0, total: true, len: 6, mode: 'D' },
+      { field: 'IT_RATE', caption: 'RATE', kind: 'N', dec: 2, len: 8, mode: 'D' },
+      { field: 'IT_AMOUNT', caption: 'AMOUNT', kind: 'N', dec: 2, total: true, len: 10, mode: 'D' },
     ],
   },
 };

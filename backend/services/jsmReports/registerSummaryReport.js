@@ -110,7 +110,8 @@ function registerSummaryReport(spec) {
       for (const f of SUM) g[f] = round(g[f]);
       // The summary layout prints the totals under its own column names.
       g.TPCS = g.TO_PCS;
-      g.TQTY = g.TO_QTY;
+      // JSM's register-wise layout prints the net (folded) qty TO_QTY1 under T.QTY; the other groupings print TO_QTY
+      g.TQTY = by1.name === 'Register' ? g.TO_QTY1 : g.TO_QTY;
       g.BILLAMT = g.NET_TOT;
       g.GROUP1 = g.ZGROUP1;
       g.GROUP2 = g.ZGROUP2 ?? '';

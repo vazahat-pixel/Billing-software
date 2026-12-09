@@ -101,7 +101,9 @@ function mapBill(doc, o) {
 
   const party = doc[o.partyPath] || null;
   const items = Array.isArray(doc.items) ? doc.items : [];
-  const book = o.bookName.get(String(doc.bookId)) || o.fallbackBook;
+  // a bill made here holds its Book's id; one imported from JSM holds the JSM book's own name (GREY PURCHASE ...)
+  const rawBook = String(doc.bookId || '').trim();
+  const book = o.bookName.get(rawBook) || (rawBook && !/^[0-9a-f]{24}$/i.test(rawBook) ? rawBook : '') || o.fallbackBook;
   // The bill's own tax split says whether it was taxed inter-state; nothing is re-decided here.
   const interState = Number(doc.igst || 0) > 0;
 

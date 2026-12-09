@@ -41,7 +41,7 @@ async function loadBills(companyId, p, deps) {
     Book.find({ companyId }).select('name').lean(),
   ]);
   const bookName = new Map(books.map((b) => [String(b._id), b.name]));
-  return bills.map((b) => ({ ...b, __company: co || {}, __book: bookName.get(String(b.bookId)) || '' }));
+  return bills.map((b) => ({ ...b, __company: co || {}, __book: bookName.get(String(b.bookId)) || (b.bookId && !/^[0-9a-f]{24}$/i.test(String(b.bookId)) ? String(b.bookId) : '') }));
 }
 
 function rowsOf(bill) {
