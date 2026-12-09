@@ -57,25 +57,6 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
   const gridRef = useRef(null);
   useEffect(() => {
     const t = setTimeout(() => winRef.current?.focus(), 50);
-    const onKeyRef = useRef(null);
-  onKeyRef.current = onKey;
-  useEffect(() => {
-    const handler = (e) => {
-      const win = winRef.current;
-      if (!win || win.contains(e.target)) return;
-      const tag = (e.target?.tagName || '').toUpperCase();
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
-      const myDialog = win.closest('[role="dialog"], .erp-windowed-modal');
-      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
-      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
-      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
-        onKeyRef.current?.(e);
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
   return () => clearTimeout(t);
   }, []);
   const onKey = (e) => {
