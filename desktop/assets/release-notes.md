@@ -1,3 +1,8 @@
+- v1.0.27:
+  - Bill Wise Interest (Sales, Purchase, Process) now lists the same bills and amounts as JSM, including last-year pending bills; interest rate starts at 0.00.
+  - Purchase registers show each purchase book separately (Grey Purchase, Packing Purchase, Purchase Account), as JSM.
+  - Sales Summary quantity, Item Detail rate total and Haste / Transport (every item line) match JSM.
+  - Sales and Purchase Summary screens open with JSM's own defaults and options panel.
 - v1.0.26:
   - Fixed: every report (sales, purchase, mill, job work, ledger ...) opened as a blank window in 1.0.25.
 - v1.0.25:

@@ -1,6 +1,6 @@
 {
   "name": "textile-erp-desktop",
-  "version": "1.0.26",
+  "version": "1.0.27",
   "private": true,
   "description": "Textile ERP Desktop - Client Application",
   "main": "main.js",
