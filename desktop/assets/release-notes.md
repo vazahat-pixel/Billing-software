@@ -1,3 +1,5 @@
+- v1.0.26:
+  - Fixed: every report (sales, purchase, mill, job work, ledger ...) opened as a blank window in 1.0.25.
 - v1.0.25:
   - Every report checked against the client's own JSM data, screen by screen: sale, purchase, mill, job work, ledger, cash / bank, outstanding and GST reports print JSM's figures.
   - Outstanding All-Purchase now lists the same bills as JSM: purchase, mill and job bills, expense GST journals and all last-year bills of every account, GST notes taken off.
