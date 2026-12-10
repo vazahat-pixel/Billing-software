@@ -25,6 +25,7 @@ const SubscriptionBillingPage = () => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [cycle, setCycle] = useState('monthly');
+  const [selectedCat, setSelectedCat] = useState('ALL');
 
   const refresh = async () => {
     setLoading(true);
@@ -105,7 +106,6 @@ const SubscriptionBillingPage = () => {
   const sub = data?.subscription;
   const plans = data?.plans || [];
   const ent = data?.entitlement || {};
-  const [selectedCat, setSelectedCat] = useState('ALL');
   const categories = [...new Map(
     plans
       .filter((p) => p.categoryId && typeof p.categoryId === 'object' && p.categoryId.name)
