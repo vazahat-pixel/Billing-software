@@ -21,18 +21,19 @@ function Btn({ b, onClick }) {
   );
 }
 
-export default function JsmGridReport({ result, layouts, fallbackColumns, companyName, onClose, onOpenRow, onExcel }) {
+export default function JsmGridReport({ result, layouts, fallbackColumns, companyName, companyAddress, onClose, onOpenRow, onExcel }) {
   const { rows = [], grid = {} } = result || {};
   const allColumns = useMemo(
     () => layoutColumns(layouts, grid.layout, grid.variant, {
       captions: grid.captions, fallback: fallbackColumns?.[grid.layout],
-    }),
+    }).concat((grid.appendColumns || []).map((c, i) => ({ total: false, dec: 0, len: 10, mode: 'S', order: 100 + i, ...c }))),
     [layouts, grid, fallbackColumns]
   );
   const [hidden, setHidden] = useState(() => new Set());
   const [setOpen, setSetOpen] = useState(false);
   const [selected, setSelected] = useState(-1);
-  const columns = allColumns.filter((c) => !hidden.has(c.field));
+  // a report can drop a column its own options leave empty (Sales Summary's GROUP2 with GroupBy 2 = None)
+  const columns = allColumns.filter((c) => !hidden.has(c.field) && !(grid.omitColumns || []).includes(c.field));
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
   const shownRows = useMemo(() => {
@@ -122,8 +123,10 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
   return (
     <div className="jsmg-window" tabIndex={0} onKeyDown={onKey} ref={winRef}>
       <div className="jsmg-print-head">
-        <div className="jsmg-print-company">{companyName}</div>
-        <div>{grid.title}</div>
+        {/* JSM's printed heading: company, its address, "REPORT : <title>", then the period line */}
+        <div className="jsmg-print-company">{String(companyName || '').toUpperCase()}</div>
+        {companyAddress ? <div>{companyAddress}</div> : null}
+        {grid.title ? <div>{/^report\s*:/i.test(grid.title) ? grid.title : `REPORT : ${grid.title}`}</div> : null}
         <div>{grid.period}</div>
       </div>
       {grid.notice && (

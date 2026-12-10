@@ -34,7 +34,7 @@ export function hasJsmReport(formName) {
 }
 
 /** A JSM report: its parameter screen, then JSM's "Report Control" grid. */
-export default function JsmReport({ formName, isOpen, onClose, companyName = '', onOpenRow, onOpenLedger }) {
+export default function JsmReport({ formName, isOpen, onClose, companyName = '', companyAddress = '', onOpenRow, onOpenLedger }) {
   const config = JSM_REPORTS[formName];
   // Two menu entries can share one JSM form (a register's Summary and Detail): the config then
   // names which blueprint screen to draw and which backend report to ask.
@@ -239,6 +239,7 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
                 state={state}
                 onChange={setState}
                 lists={shownLists}
+                listInfo={Object.fromEntries(Object.entries(config.lists || {}).filter(([, key]) => key === 'parties').map(([lv]) => [lv, rawOptions?.partyInfo || {}]))}
                 onButton={onButton}
                 busy={busy}
                 overrides={formOverrides}
@@ -276,6 +277,7 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
                   layouts={blueprint?.layouts}
                   fallbackColumns={config.fallbackColumns}
                   companyName={companyName}
+                  companyAddress={companyAddress}
                   onClose={() => setResult(null)}
                   onOpenRow={onOpenRow}
                   onExcel={config.onExcel ? (res) => { config.onExcel(res, state, companyName); return true; } : undefined}

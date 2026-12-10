@@ -26,6 +26,9 @@ const ORDER_FIELDS = {
   Transport: 'TRANSPORT',
   Month: 'MONTH',
   MONTH: 'MONTH',
+  SalesMan: 'SALESMAN',
+  Area: 'AREA',
+  Msme_Type: 'MSME_TYPE',
   DateWise: 'BILL_DATE',
   // The GSTIN Return screens offer these three instead of Broker/Haste/Transport.
   State_Code_Nm: 'STATE',
@@ -38,11 +41,15 @@ const ORDER_FIELDS = {
  * Choices JSM offers that this software does not record. Asking for one is refused rather than
  * answered with a different grouping under the chosen heading.
  */
-const UNRECORDED = ['SalesMan', 'Area', 'Company', 'Msme_Type'];
+const UNRECORDED = ['Company'];
 
 const SUM = ['TO_PCS', 'TO_QTY', 'TO_QTY1', 'SUB_TOT', 'TAXABLE_AMT', 'NET_TOT', 'T_ADD', 'T_LESS',
   'SGST_AMT', 'CGST_AMT', 'IGST_AMT', 'TCS_AMT'];
-const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', stations: 'STATION' };
+// One per JSM tab page: Party, Broker, Station, MainGroup, Book, Haste, Transport, SalesMan, Area, MSME Type.
+const LISTS = {
+  parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', stations: 'STATION', mainGroups: 'MAINGROUP',
+  hastes: 'HASTE', transports: 'TRANSPORT', salesMen: 'SALESMAN', areas: 'AREA', msmeTypes: 'MSME_TYPE',
+};
 
 function fieldOf(choice, which) {
   const name = String(choice ?? '').trim() || (which === 1 ? 'Register' : 'None');
@@ -115,6 +122,8 @@ function registerSummaryReport(spec) {
       g.BILLAMT = g.NET_TOT;
       g.GROUP1 = g.ZGROUP1;
       g.GROUP2 = g.ZGROUP2 ?? '';
+      // JSM draws the one-level summary under a blank group: "REGISTER - ." … "REGISTER-TOTAL"
+      g.ZHEAD = '.';
     }
 
     return {
@@ -122,9 +131,11 @@ function registerSummaryReport(spec) {
       grid: {
         layout: spec.views.summary,
         variant: 1,
-        groupColumns: [],
-        groupDisplays: [],
+        groupColumns: by2.field ? [] : ['ZHEAD'],
+        groupDisplays: by2.field ? [] : [by1.name],
         captions: { GROUP1: by1.name, GROUP2: by2.name === 'None' ? '' : by2.name },
+        // JSM draws no second group column when GroupBy 2 is None
+        omitColumns: by2.field ? [] : ['GROUP2'],
         title,
         period,
         pageWise,

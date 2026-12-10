@@ -82,9 +82,16 @@ for (const [key, form] of SCREENS) {
 
     it('an Order By this software does not record is refused, not guessed', async () => {
       await assert.rejects(
-        () => jsmReports.get(form).run('jsm', { ...P, orderBy1: 'SalesMan' }, { rows: data.rows }),
-        /does not record SalesMan/
+        () => jsmReports.get(form).run('jsm', { ...P, orderBy1: 'Company' }, { rows: data.rows }),
+        /does not record Company/
       );
+    });
+
+    it('SalesMan groups on the party master\'s salesman and keeps the grand total', async () => {
+      const all = await jsmReports.get(form).run('jsm', { ...P, orderBy1: 'Register', orderBy2: 'None' }, { rows: data.rows });
+      const bySm = await jsmReports.get(form).run('jsm', { ...P, orderBy1: 'SalesMan', orderBy2: 'None' }, { rows: data.rows });
+      const tot = (rs) => r2(rs.reduce((t, r) => t + Number(r.NET_TOT || 0), 0));
+      assert.equal(tot(bySm.rows), tot(all.rows));
     });
   });
 }
@@ -132,11 +139,18 @@ for (const [key, form, billsFrom] of DETAIL_SCREENS) {
       });
     }
 
-    it('a Group By this software does not record is refused, not guessed', async () => {
+    it('an unknown Group By is refused, not guessed', async () => {
       await assert.rejects(
-        () => jsmReports.get(form).run('jsm', { ...P, groupBy1: 'Area' }, { rows }),
-        /does not record Area/
+        () => jsmReports.get(form).run('jsm', { ...P, groupBy1: 'Nonsense' }, { rows }),
+        /Unknown Group By/
       );
+    });
+
+    it('Area groups on the party master\'s area and keeps the grand total', async () => {
+      const all = await jsmReports.get(form).run('jsm', { ...P, groupBy1: 'Register', groupBy2: 'None', summaryReports: true }, { rows });
+      const byArea = await jsmReports.get(form).run('jsm', { ...P, groupBy1: 'Area', groupBy2: 'None', summaryReports: true }, { rows });
+      const tot = (rs) => r2(rs.reduce((t, r) => t + Number(r.TOT_AMOUNT || 0), 0));
+      assert.equal(tot(byArea.rows), tot(all.rows));
     });
   });
 }

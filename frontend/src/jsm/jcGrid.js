@@ -7,7 +7,7 @@
 // JSM's grid shows up to 17 columns (2B Matching: Gst.No … Jsm.Cgst, PuType); every other layout has 16 or fewer.
 export const MAX_COLUMNS = 17;
 // JSM prints these as the average of the rows (its views use AVG(IT_RATE) AS AVG_RATE), not a sum
-const AVERAGED = new Set(['RATE', 'IT_RATE', 'SHTG']);
+const AVERAGED = new Set(['RATE', 'IT_RATE', 'SHTG', 'TDS_PER']);
 
 /** Columns of `layoutName` shown in `variant`, in JSM order (max 16). */
 export function layoutColumns(layouts, layoutName, variant, opts = {}) {

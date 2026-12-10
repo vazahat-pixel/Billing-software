@@ -48,7 +48,7 @@ function boxStyle(c, extra = {}) {
 }
 
 export default function JsmFormDialog({
-  form, state, onChange, lists = {}, onButton, overrides = {}, busy = false, grids = {},
+  form, state, onChange, lists = {}, listInfo = {}, onButton, overrides = {}, busy = false, grids = {},
 }) {
   const [search, setSearch] = useState('');
   const [focusList, setFocusList] = useState(null);
@@ -209,8 +209,11 @@ export default function JsmFormDialog({
   const renderListView = (c) => {
     const rows = lists[c.name] || [];
     const ticked = new Set(state[c.name] || []);
-    const cols = columnsOf[c.name]?.length ? columnsOf[c.name] : [{ text: 'Name' }];
-    const widths = cols.map((h, i) => (i === 0 ? (cols.length === 1 ? 420 : 300) : i === 1 ? 120 : 60));
+    // JSM's party lists print the account's address and city beside its name
+    const info = listInfo[c.name] && Object.keys(listInfo[c.name]).length ? listInfo[c.name] : null;
+    const baseCols = columnsOf[c.name]?.length ? columnsOf[c.name] : [{ text: 'Name' }];
+    const cols = info ? [baseCols[0].text ? baseCols[0] : { text: 'Name' }, { text: 'ADDRESS' }, { text: 'CITY' }] : baseCols;
+    const widths = info ? [260, 260, 110] : cols.map((h, i) => (i === 0 ? (cols.length === 1 ? 420 : 300) : i === 1 ? 120 : 60));
     const q = focusList === c.name ? search.toUpperCase() : '';
     const shown = q ? rows.filter((r) => String(r).toUpperCase().includes(q)) : rows;
     const curIndex = Math.min(Math.max(0, activeRow), Math.max(0, shown.length - 1));
@@ -334,7 +337,7 @@ export default function JsmFormDialog({
                       {name === '' ? ' ' : name}
                     </label>
                   </td>
-                  {cols.slice(1).map((_, k) => <td key={k} />)}
+                  {cols.slice(1).map((_, k) => <td key={k}>{info?.[name]?.[k] || ''}</td>)}
                 </tr>
               );
             })}

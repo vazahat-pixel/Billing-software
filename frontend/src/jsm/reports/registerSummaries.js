@@ -1,5 +1,16 @@
 import { toIsoDate } from '../winforms.js';
 
+/** The tick-lists each tab page holds, read back into the report's filter params by the same names. */
+const SUMMARY_TABS = {
+  ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView3: 'mainGroups', ListView4: 'books',
+  ListView5: 'hastes', ListView6: 'transports', ListView7: 'salesMen', ListView8: 'areas', ListView9: 'msmeTypes',
+};
+const DETAIL_TABS = {
+  ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView3: 'mainGroups', ListView4: 'books',
+  ListView5: 'hastes', ListView6: 'transports', ListView8: 'items', ListView10: 'salesMen', ListView11: 'areas',
+};
+const ticked = (lists, s) => Object.fromEntries(Object.entries(lists).map(([ctl, key]) => [key, s[ctl] || []]));
+
 /**
  * JSM: Reports › Sales › Sales Bill › Sales Summary (Rpt_SalesRegisterSummary_Report) and
  * Reports › Purchase › Purchase Bill › Purchase Summary (Rpt_PurchaseRegisterSummary_Report).
@@ -20,7 +31,8 @@ const COMMON = {
     txt_dt_from: fyFrom,
     txt_dt_to: fyTo,
     Cbo_OrderBy1: 'Register',
-    Cbo_OrderBy2: 'Month',
+    // JSM opens Sales Summary with GroupBy 2 = None (one line per register, no month split).
+    Cbo_OrderBy2: 'None',
     CheckBox_Summary: true,
     CheckBox_Total: true,
     rdo_None: true,
@@ -36,34 +48,33 @@ const COMMON = {
     summaryReports: s.CheckBox_Summary !== false,
     sort: (s.rdo_asc_sales_prt || s.rdo_asc_pur_prt) ? 'asc' : ((s.rdo_desc_sales_prt || s.rdo_desc_pur_prt) ? 'desc' : null),
     printout: s.cbo_printout,
+    ...ticked(SUMMARY_TABS, s),
     parties: s.DataGridView1 || s.ListView0 || [],
-    brokers: s.ListView1 || [],
-    stations: s.ListView2 || [],
-    books: s.ListView4 || [],
   }),
   fallbackColumns: {
     JSM_VW_REGISTER_SALES_SUMMARY_SUMMARYREPORT: [
+      // JSM's grouped Sales Summary: Register, PCS, QTY, GROSS.AMT, ADD, LESS, TAXABLE.AMT, SGST, CGST, IGST, NET.AMT
       { field: 'GROUP1', caption: 'GRP1', kind: 'C', len: 22 },
       { field: 'GROUP2', caption: 'GRP2', kind: 'C', len: 22 },
-      { field: 'TPCS', caption: 'T.PCS', kind: 'N', dec: 2, total: true, len: 10 },
-      { field: 'TQTY', caption: 'T.QTY', kind: 'N', dec: 2, total: true, len: 12 },
-      { field: 'TAXABLE_AMT', caption: 'TAXABLE AMT', kind: 'N', dec: 2, total: true, len: 14 },
+      { field: 'TPCS', caption: 'PCS', kind: 'N', dec: 0, total: true, len: 10 },
+      { field: 'TQTY', caption: 'QTY', kind: 'N', dec: 2, total: true, len: 12 },
+      { field: 'SUB_TOT', caption: 'GROSS.AMT', kind: 'N', dec: 2, total: true, len: 14 },
+      { field: 'T_ADD', caption: 'ADD', kind: 'N', dec: 2, total: true, len: 12 },
+      { field: 'T_LESS', caption: 'LESS', kind: 'N', dec: 2, total: true, len: 12 },
+      { field: 'TAXABLE_AMT', caption: 'TAXABLE.AMT', kind: 'N', dec: 2, total: true, len: 14 },
       { field: 'SGST_AMT', caption: 'SGST', kind: 'N', dec: 2, total: true, len: 12 },
       { field: 'CGST_AMT', caption: 'CGST', kind: 'N', dec: 2, total: true, len: 12 },
       { field: 'IGST_AMT', caption: 'IGST', kind: 'N', dec: 2, total: true, len: 12 },
-      { field: 'TCS_AMT', caption: 'TCS', kind: 'N', dec: 2, total: true, len: 12 },
-      { field: 'T_ADD', caption: 'T.ADD', kind: 'N', dec: 2, total: true, len: 12 },
-      { field: 'T_LESS', caption: 'T.LESS', kind: 'N', dec: 2, total: true, len: 12 },
-      { field: 'BILLAMT', caption: 'NET.AMOUNT', kind: 'N', dec: 2, total: true, len: 14 },
+      { field: 'BILLAMT', caption: 'NET.AMT', kind: 'N', dec: 2, total: true, len: 14 },
     ],
   },
 };
 
 // Tab pages are Party, Broker, Station, MainGroup, Book, ... in that order; the Sales screen's Party tab
 // is a DataGridView (DataGridView1) where the Purchase one has a ListView (ListView0).
-export const salesRegisterSummary = { ...COMMON, form: 'Rpt_SalesRegisterSummary_Report', lists: { DataGridView1: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' } };
+export const salesRegisterSummary = { ...COMMON, form: 'Rpt_SalesRegisterSummary_Report', lists: (({ ListView0, ...rest }) => ({ DataGridView1: 'parties', ...rest }))(SUMMARY_TABS) };
 // JSM opens the Purchase screen with Summary Reports unticked (bill list) and GroupBy 2 None.
-export const purchaseRegisterSummary = { ...COMMON, defaults: (ctx) => ({ ...COMMON.defaults(ctx), Cbo_OrderBy2: 'None', Cbo_GroupBy1: 'Register', Cbo_GroupBy2: 'None', Cbo_OrderBy: 'Date', cbo_printout: '1-Continue', CheckBox_Summary: false, CheckBox_Total: false }), form: 'Rpt_PurchaseRegisterSummary_Report', lists: { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' } };
+export const purchaseRegisterSummary = { ...COMMON, defaults: (ctx) => ({ ...COMMON.defaults(ctx), Cbo_OrderBy2: 'None', Cbo_GroupBy1: 'Register', Cbo_GroupBy2: 'None', Cbo_OrderBy: 'Date', cbo_printout: '1-Continue', CheckBox_Summary: false, CheckBox_Total: false }), form: 'Rpt_PurchaseRegisterSummary_Report', lists: SUMMARY_TABS };
 
 export const REGISTER_SUMMARIES = [salesRegisterSummary, purchaseRegisterSummary];
 
@@ -78,7 +89,7 @@ export const REGISTER_SUMMARIES = [salesRegisterSummary, purchaseRegisterSummary
  * the four totals.
  */
 const DETAIL_COMMON = {
-  lists: { ListView0: 'parties', ListView1: 'brokers', ListView4: 'books', ListView8: 'items' },
+  lists: DETAIL_TABS,
   defaults: ({ fyFrom, fyTo }) => ({
     txt_dt_from: fyFrom,
     txt_dt_to: fyTo,
@@ -106,12 +117,25 @@ const DETAIL_COMMON = {
     sort: s.rdo_asc ? 'asc' : (s.rdo_dsc ? 'desc' : null),
     summaryReports: s.CheckBox_Summary !== false,
     printout: s.cbo_printout,
-    parties: s.ListView0 || [],
-    brokers: s.ListView1 || [],
-    books: s.ListView4 || [],
-    items: s.ListView8 || [],
+    ...ticked(DETAIL_TABS, s),
   }),
   fallbackColumns: {
+    // JSM's return-detail bill list (no captured column set): SRALNO, BILLNO, BILL.DT, PARTY, ITEM.NAME, PCS,
+    // QTY, RATE, AMOUNT, IT_TAXABLE, IT_FINAL, NET.AMOUNT
+    JSM_VW_REGISTER_SALES_RTN_DETAIL_REPORT: [
+      { field: 'SRAL_NO', caption: 'SRALNO', kind: 'C', len: 6 },
+      { field: 'BILL_NO', caption: 'BILLNO', kind: 'C', len: 10 },
+      { field: 'BILL_DATE', caption: 'BILL.DT', kind: 'D', len: 10 },
+      { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 20 },
+      { field: 'ITEM', caption: 'ITEM.NAME', kind: 'C', mode: 'D', len: 20 },
+      { field: 'IT_PCS', caption: 'PCS', kind: 'N', mode: 'D', dec: 0, total: true, len: 5 },
+      { field: 'IT_QTY', caption: 'QTY', kind: 'N', mode: 'D', dec: 2, total: true, len: 9 },
+      { field: 'IT_RATE', caption: 'RATE', kind: 'N', mode: 'D', dec: 2, total: true, len: 7 },
+      { field: 'IT_AMOUNT', caption: 'AMOUNT', kind: 'N', mode: 'D', dec: 2, total: true, len: 11 },
+      { field: 'IT_TAXABLE', caption: 'IT_TAXABLE', kind: 'N', mode: 'D', dec: 2, total: true, len: 11 },
+      { field: 'IT_FINAL', caption: 'IT_FINAL', kind: 'N', mode: 'D', dec: 2, total: true, len: 11 },
+      { field: 'NET_TOT', caption: 'NET.AMOUNT', kind: 'N', dec: 2, total: true, len: 12 },
+    ],
     JSM_VW_SALES_DETAIL_SUM_REPORT: [
       { field: 'ZGROUP', caption: 'GROUP', kind: 'C', len: 24 },
       { field: 'ZGROUP2', caption: 'GROUP2', kind: 'C', len: 24 },
@@ -143,7 +167,7 @@ const RETURN_FORMS = [
 ];
 // Their tick-lists: the register-style screens list Party, Broker, Station, MainGroup, Book...; the GSTIN-style
 // ones (A_Gstr1_*) list Party, State, Type, Book, GstRate.
-const RTN_SUMMARY_LISTS = { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView4: 'books' };
+const RTN_SUMMARY_LISTS = SUMMARY_TABS;
 const GSTIN_RTN_LISTS = { ListView0: 'parties', ListView3: 'books' };
 for (const [form, shape, defaults] of RETURN_FORMS) {
   if (shape !== COMMON) { REGISTER_SUMMARIES.push({ ...shape, form }); continue; }
@@ -155,10 +179,10 @@ for (const [form, shape, defaults] of RETURN_FORMS) {
     lists: gstin ? GSTIN_RTN_LISTS : RTN_SUMMARY_LISTS,
     toParams: (st) => ({
       ...shape.toParams(st),
-      parties: st.ListView0 || [],
-      brokers: gstin ? [] : (st.ListView1 || []),
-      stations: gstin ? [] : (st.ListView2 || []),
-      books: (gstin ? st.ListView3 : st.ListView4) || [],
+      // The GSTIN screens' ListView1/2 are State/Type, so none of the register tabs is read there.
+      ...(gstin
+        ? { ...Object.fromEntries(Object.values(SUMMARY_TABS).map((k) => [k, []])), parties: st.ListView0 || [], books: st.ListView3 || [] }
+        : ticked(SUMMARY_TABS, st)),
     }),
   });
 }

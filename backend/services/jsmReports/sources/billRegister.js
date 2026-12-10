@@ -130,6 +130,12 @@ function mapBill(doc, o) {
     TYPE: party?.type || '',
     GST_RATE: round(Number(doc.totalGstPer ?? doc.gstPer ?? 0)),
     TRANSPORT: doc.transport || '',
+    // JSM's T_SALES.HASTE (kept by the import as Sales.haste); purchases and returns record none.
+    HASTE: doc.haste || '',
+    // The party master's SalesMan / Area / MSME type, which JSM's summary screens list and group by.
+    SALESMAN: party?.salesMan || '',
+    AREA: party?.areaName || '',
+    MSME_TYPE: party?.msmeType && party.msmeType !== 'None' ? party.msmeType : '',
     // JSM's delivery place; sales keep it as `station`, purchases record none.
     DELIVERY: doc.station || '',
     MONTH: date ? MONTHS[date.getUTCMonth()] : '',
@@ -149,6 +155,10 @@ function mapBill(doc, o) {
     // summary screens that print TO_QTY1 print that.
     TO_QTY1: round(items.reduce((s, it) => s + Number(it.mts || 0), 0)),
     TAXABLE_AMT: round(Number(doc.taxableAmount || 0)),
+    // JSM's T_PURCHASE.TDS_AMT / TDS_PER (Purchase ItemDetail prints them after NET.AMOUNT). This software
+    // keeps the amount; the rate is the one it was worked out at (amount ÷ taxable), as the bill form does.
+    TDS_AMT: round(Number(doc.tdsAmount || 0)),
+    TDS_PER: doc.tdsPer != null ? round(Number(doc.tdsPer)) : (Number(doc.taxableAmount) && Number(doc.tdsAmount) ? round((Number(doc.tdsAmount) / Number(doc.taxableAmount)) * 100) : 0),
     GST_AMT: round(Number(doc.gstAmount || 0)),
     // The three heads JSM's register summary prints separately, and its TCS column.
     SGST_AMT: round(Number(doc.sgst || 0)),
@@ -181,6 +191,8 @@ function mapBill(doc, o) {
       IT_TAXABLE: round(Number(it.gstrTaxable != null ? it.gstrTaxable : (it.amount || 0))),
       IT_GST_PER: round(Number(it.gstPer || 0)),
       IT_GST_AMT: round(Number(it.gstAmt || 0)),
+      // JSM's IT_FINAL: the line's taxable plus its GST (T_SL_ITEM 9196.00 + 5% = 9655.80)
+      IT_FINAL: round(Number(it.gstrTaxable != null ? it.gstrTaxable : (it.amount || 0)) + Number(it.gstAmt || 0)),
       IT_IGST_P: interState ? round(Number(it.gstPer || 0)) : 0,
       IT_IGST_A: interState ? round(Number(it.gstAmt || 0)) : 0,
       IT_SGST_P: interState ? 0 : round(Number(it.gstPer || 0) / 2),
@@ -209,7 +221,7 @@ const Company = require('../../../models/Company');
 require('../../../models/Party');
 require('../../../models/Item');
 
-const PARTY_FIELDS = 'name group city state type gstin';
+const PARTY_FIELDS = 'name group city state type gstin salesMan areaName msmeType';
 const ITEM_POPULATE = { path: 'items.itemId', select: 'name group category hsnCode unit categoryLabel jsmOpening' };
 
 async function bookContext(companyId, module, fallback) {

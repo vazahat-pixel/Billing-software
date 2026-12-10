@@ -35,6 +35,21 @@ async function fillEmptyLists(companyId, reportId, data) {
   return data;
 }
 
+/**
+ * JSM's party tick-lists show each account's address and city beside its name. The names stay the
+ * list's values (and the filter's); this only adds what to print next to them.
+ */
+async function addPartyInfo(companyId, data) {
+  if (!data || !Array.isArray(data.parties) || !data.parties.length || data.partyInfo) return data;
+  const names = data.parties.map((n) => String(n ?? '').trim()).filter(Boolean);
+  const rows = await Party.find({ companyId, isDeleted: { $ne: true }, name: { $in: names } })
+    .select('name address city').lean();
+  const info = {};
+  for (const p of rows) info[p.name] = [String(p.address || '').replace(/\s+/g, ' ').trim(), String(p.city || '').trim()];
+  data.partyInfo = info;
+  return data;
+}
+
 
 function send(res, err) {
   res.status(err.status || 500).json({ success: false, message: err.message });
@@ -61,7 +76,7 @@ exports.options = async (req, res) => {
   try {
     const report = jsmReports.get(req.params.reportId);
     const raw = report.options ? await report.options(req.companyId) : {};
-    const data = await fillEmptyLists(req.companyId, req.params.reportId, raw);
+    const data = await addPartyInfo(req.companyId, await fillEmptyLists(req.companyId, req.params.reportId, raw));
     res.json({ success: true, data });
   } catch (err) {
     send(res, err);

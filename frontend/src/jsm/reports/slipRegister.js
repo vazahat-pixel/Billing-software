@@ -52,7 +52,8 @@ export const SLIP_REGISTERS = [
       txt_from: '',
       txt_to: '',
       Rdbtn_B1: true,
-      Rdbtn_D3: true,
+      // JSM opens Slip Register at "4- Pending"
+      Rdbtn_D1: true,
       RDBTN_C1: true,
     }),
     toParams: (s) => ({

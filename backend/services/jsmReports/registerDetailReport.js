@@ -31,14 +31,20 @@ const GROUP_FIELDS = {
   DateWise: 'BILL_DATE',
   Rate: 'IT_RATE',
   ItemDesc: 'IT_DISC1',
+  SalesMan: 'SALESMAN',
+  Area: 'AREA',
   None: null,
 };
 
 /** Choices JSM offers that this software does not record. */
-const UNRECORDED = ['SalesMan', 'Area'];
+const UNRECORDED = [];
 
 const SUM = ['TOT_PCS', 'TOT_QTY', 'TOT_QTY1', 'TOT_AMOUNT'];
-const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', items: 'ITEM_NAME' };
+// One per JSM tab page (items are filtered per line below).
+const LISTS = {
+  parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', items: 'ITEM_NAME', stations: 'STATION', mainGroups: 'MAINGROUP',
+  hastes: 'HASTE', transports: 'TRANSPORT', salesMen: 'SALESMAN', areas: 'AREA',
+};
 
 function fieldOf(choice, fallback) {
   const name = String(choice ?? '').trim() || fallback;
@@ -116,6 +122,8 @@ function registerDetailReport(spec) {
           groupDisplays: by1.field ? [by1.name] : [],
           primaryDetailColumn: 'CO_ENT_NO',
           captions: {},
+          // columns JSM prints on this screen beyond the shared layout (Purchase: Tds%, TdsAmt)
+          appendColumns: spec.appendColumns || [],
           title,
           period,
           pageWise,

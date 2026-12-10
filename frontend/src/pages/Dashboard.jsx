@@ -3017,6 +3017,7 @@ const Dashboard = () => {
                   isOpen={Boolean(jsmReportForm)}
                   onClose={() => setJsmReportForm(null)}
                   companyName={user?.companyName || user?.company?.name || companySettings?.legalName || companyMeta?.name || ''}
+                  companyAddress={[companySettings?.address, companySettings?.address2, companySettings?.city].map((s) => String(s || '').trim()).filter(Boolean).join(', ')}
                   onOpenRow={onOpenJsmReportRow}
                   onOpenLedger={onOpenReportLedger}
                />
