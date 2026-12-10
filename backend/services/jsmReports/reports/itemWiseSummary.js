@@ -56,7 +56,7 @@ const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', items: '
 /** The levels above are named as JSM names them; this is where its name differs from ours. */
 const FIELD = { BOOK: 'REGISTER' };
 const valueOf = (row, level) => (level ? (row[FIELD[level] || level] || '') : '');
-const SUM = ['IT_PCS', 'IT_QTY', 'IT_AMOUNT'];
+const SUM = ['IT_PCS', 'IT_QTY', 'IT_QTY1', 'IT_AMOUNT'];
 
 function categoryOf(raw, categories) {
   const n = Number(String(raw ?? '').trim().split('-')[0]);
@@ -68,11 +68,11 @@ function categoryOf(raw, categories) {
  *   CASE UNIT_NAME WHEN 'PCS' THEN IT_AMOUNT / (CASE IT_PCS WHEN 0 THEN 1 ELSE IT_PCS END)
  *                              ELSE IT_AMOUNT / (CASE IT_QTY1 WHEN 0 THEN 1 ELSE IT_QTY1 END) END
  * — the unit decides which quantity divides, and a zero divisor becomes 1, so the row shows the
- * amount rather than a zero. IT_QTY1 is JSM's second quantity column; this software records the
- * one quantity, so IT_QTY stands in for it.
+ * amount rather than a zero. IT_QTY1 is JSM's folded quantity (the line's mts here); IT_QTY, the
+ * quantity as typed, is what the QTY column prints. Older rows without IT_QTY1 fall back to IT_QTY.
  */
 function avgRate(g) {
-  const divisor = String(g.UNIT_NAME || '').trim().toUpperCase() === 'PCS' ? g.IT_PCS : g.IT_QTY;
+  const divisor = String(g.UNIT_NAME || '').trim().toUpperCase() === 'PCS' ? g.IT_PCS : (g.IT_QTY1 || g.IT_QTY);
   return round(g.IT_AMOUNT / (divisor || 1));
 }
 
@@ -109,6 +109,7 @@ function itemWiseSummaryReport({ side, view, categories, noun }) {
           UNIT_NAME: l.UNIT_NAME || '',
           IT_PCS: l.IT_PCS,
           IT_QTY: l.IT_QTY,
+          IT_QTY1: l.IT_QTY1 ?? l.IT_QTY,
           IT_AMOUNT: l.IT_AMOUNT,
         });
       }

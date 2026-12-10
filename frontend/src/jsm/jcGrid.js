@@ -63,9 +63,13 @@ export function formatDate(value) {
   return `${dd}-${mm}-${d.getUTCFullYear()}`;
 }
 
+// JSM prints piece counts as whole numbers (432068, not 432068.00).
+const isPcs = (col) => /PCS/i.test(String(col.field || ''));
+const decOf = (col, value) => (isPcs(col) && Number.isInteger(Number(value)) ? 0 : col.dec);
+
 function cellText(col, value) {
   if (value === null || value === undefined) return '';
-  if (col.kind === 'N') return formatNumber(value, col.dec);
+  if (col.kind === 'N') return formatNumber(value, decOf(col, value));
   if (col.kind === 'D') return formatDate(value);
   return String(value);
 }
@@ -75,7 +79,8 @@ function cellText(col, value) {
  */
 export function buildGridLines(rows, columns, grid) {
   const groups = (grid.groupColumns || []).slice(0, 3);
-  const displays = grid.groupDisplays || [];
+  // JSM captions its group lines in capitals (PARTYNAME - X / PARTYNAME-TOTAL).
+  const displays = (grid.groupDisplays || []).map((d) => String(d ?? '').toUpperCase());
   const primary = grid.primaryDetailColumn || 'XNOTHING';
   const n = columns.length;
   const lines = [];
@@ -88,7 +93,7 @@ export function buildGridLines(rows, columns, grid) {
     columns.forEach((c, i) => {
       if (c.kind !== 'N' || !c.total || (i === 0)) return;
       const v = AVERAGED.has(String(c.field).toUpperCase()) && rowsCount ? arr[i] / rowsCount : arr[i];
-      cells[i] = formatNumber(v, c.dec);
+      cells[i] = formatNumber(v, decOf(c, v));
     });
     lines.push({ type, level, cells, style });
   };
@@ -184,6 +189,10 @@ export function buildGridLines(rows, columns, grid) {
     if (groups[1]) totalLine(`${displays[1] || ''}-TOTAL`, acc[2], 0, { background: 'peachpuff', fontWeight: 700 }, 2);
     totalLine(`${displays[0] || ''}-TOTAL`, acc[1], counts[0], { color: 'green' }, 1);
     totalLine('GRAND TOTAL', acc[0], counts[1], { fontWeight: 700 }, 0, 'grand');
+  } else {
+    // JSM still draws the group total and GRAND TOTAL lines (all zero) on an empty report.
+    if (groups[0] !== undefined) totalLine(`${displays[0] || ''}-TOTAL`, acc[1], 0, { color: 'green' }, 1);
+    totalLine('GRAND TOTAL', acc[0], 0, { fontWeight: 700 }, 0, 'grand');
   }
   return lines;
 }

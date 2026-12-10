@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ErpWindowedModal from '../components/erp/ErpWindowedModal';
 import JsmFormDialog from './JsmFormDialog';
-import JsmMonthPicker from './JsmMonthPicker';
 import JsmGridReport from './JsmGridReport';
 import JsmGridReportsTwoColumn from './JsmGridReportsTwoColumn';
 import { JSM_REPORTS } from './reports';
@@ -20,10 +19,13 @@ function financialYear(now = new Date()) {
   const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
   // `today` is for the screens JSM opens on the current date rather than on the year's range
   // (its "AsOn Date" and "Current Date" boxes).
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   return {
     fyFrom: toDisplayDate(`${y}-04-01`),
-    fyTo: toDisplayDate(`${y + 1}-03-31`),
-    today: toDisplayDate(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`),
+    // JSM opens its report screens "From 01/04 To today", not To the year's last day.
+    fyTo: toDisplayDate(todayIso),
+    fyEnd: toDisplayDate(`${y + 1}-03-31`),
+    today: toDisplayDate(todayIso),
   };
 }
 
@@ -228,7 +230,6 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
           <div className="jsm-window">
             <div className="jsm-titlebar">
               <span>{config.title || form?.runtimeTitle || form?.title}</span>
-              {form && <JsmMonthPicker form={form} state={state} onChange={setState} />}
               <WindowControls />
             </div>
             {error && <div className="jsm-error">{error}</div>}

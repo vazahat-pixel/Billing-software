@@ -151,6 +151,9 @@ export default function JsmFormDialog({
       if (!focusables.length) return;
       // the first stop of the Enter chain — on a screen whose account list is drawn above every box
       // (Master List) that is the list itself, otherwise the boxes after it would skip it straight to Ok
+      // JSM opens every dated screen with the cursor in the From date, whatever the box order.
+      const fromDate = focusables.find((el) => el.dataset?.date && !el.disabled && /(from|frm|fdate|fdt|_fr$|_f$|dt_?fr|start)/i.test(el.dataset.ctl || ''));
+      if (fromDate) { fromDate.focus(); try { fromDate.select(); } catch { /* ignore */ } return; }
       const first = enterChain().fields[0];
       if (first?.classList?.contains('jsmf-listview')) { first.focus(); return; }
       const firstInput = focusables.find(
@@ -164,7 +167,9 @@ export default function JsmFormDialog({
   // Alt+<letter> presses the button whose caption has that accelerator; Esc = Exit, like JSM.
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); onButton?.('btn_exit'); return; }
+      // An Esc the report grid already handled (it closed itself and brought this screen back) is not
+      // also an Exit here: JSM returns to the screen, it does not close it.
+      if (e.key === 'Escape') { if (e.defaultPrevented) return; e.preventDefault(); onButton?.('btn_exit'); return; }
       if (!e.altKey) return;
       const btn = controls.find((c) => BUTTON_TYPES.test(c.type) && isVisible(c) && accel(c.text).key === e.key.toLowerCase());
       if (btn) { e.preventDefault(); onButton?.(btn.name); }
@@ -396,6 +401,8 @@ export default function JsmFormDialog({
         <textarea
           key={c.name}
           className="jsmf-input"
+          data-ctl={c.name}
+          data-date={isDate ? '1' : undefined}
           style={boxStyle(c)}
           value={state[c.name] ?? ''}
           disabled={disabled}
