@@ -105,6 +105,15 @@ const SubscriptionBillingPage = () => {
   const sub = data?.subscription;
   const plans = data?.plans || [];
   const ent = data?.entitlement || {};
+  const [selectedCat, setSelectedCat] = useState('ALL');
+  const categories = [...new Map(
+    plans
+      .filter((p) => p.categoryId && typeof p.categoryId === 'object' && p.categoryId.name)
+      .map((p) => [String(p.categoryId._id), p.categoryId])
+  ).values()];
+  const shownPlans = selectedCat === 'ALL'
+    ? plans
+    : plans.filter((p) => String(p.categoryId?._id || p.categoryId || '') === String(selectedCat));
 
   return (
     <div className="min-h-screen bg-slate-950 text-white p-6">
@@ -148,9 +157,36 @@ const SubscriptionBillingPage = () => {
           </div>
         </div>
 
+        {categories.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedCat('ALL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold ${selectedCat === 'ALL' ? 'bg-violet-600 text-white' : 'bg-white/[0.04] text-slate-400 hover:text-white'}`}
+            >
+              All Categories
+            </button>
+            {categories.map((cat) => (
+              <button
+                key={cat._id}
+                type="button"
+                onClick={() => setSelectedCat(cat._id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${String(selectedCat) === String(cat._id) ? 'bg-violet-600 text-white' : 'bg-white/[0.04] text-slate-400 hover:text-white'}`}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="grid md:grid-cols-3 gap-4">
-          {plans.map((plan) => (
+          {shownPlans.map((plan) => (
             <div key={plan._id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 flex flex-col">
+              {plan.categoryId?.name && (
+                <span className="self-start px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/15 text-violet-300 border border-violet-500/30 mb-2">
+                  {plan.categoryId.name}
+                </span>
+              )}
               <h3 className="font-black text-lg">{plan.name}</h3>
               <p className="text-xs text-slate-500 mt-1 min-h-[32px]">{plan.description || ' '}</p>
               <p className="mt-3">

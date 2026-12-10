@@ -1,6 +1,7 @@
 const User = require('../models/User');
 const Company = require('../models/Company');
 const Plan = require('../models/Plan');
+const PlanCategory = require('../models/PlanCategory');
 const Subscription = require('../models/Subscription');
 const License = require('../models/License');
 const Usage = require('../models/Usage');
@@ -524,10 +525,51 @@ async function ensureDefaultPlans() {
     ]);
 }
 
+exports.getAllPlanCategories = async (req, res) => {
+    try {
+        const categories = await PlanCategory.find({}).sort({ sortOrder: 1, name: 1 }).lean();
+        res.status(200).json(categories);
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+exports.createPlanCategory = async (req, res) => {
+    try {
+        const category = await PlanCategory.create(req.body);
+        res.status(201).json(category);
+    } catch (err) {
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.updatePlanCategory = async (req, res) => {
+    try {
+        const category = await PlanCategory.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+        if (!category) return res.status(404).json({ message: 'Plan category not found' });
+        res.status(200).json(category);
+    } catch (err) {
+        res.status(400).json({ message: err.message });
+    }
+};
+
+exports.deletePlanCategory = async (req, res) => {
+    try {
+        const { id } = req.params;
+        await Plan.updateMany({ categoryId: id }, { $set: { categoryId: null } });
+        await PlanCategory.findByIdAndDelete(id);
+        res.status(200).json({ message: 'Plan category deleted' });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
 exports.getAllPlans = async (req, res) => {
     try {
         await ensureDefaultPlans();
-        const plans = await Plan.find({ isActive: { $ne: false } }).sort({ sortOrder: 1, priceMonthly: 1 });
+        const plans = await Plan.find({ isActive: { $ne: false } })
+            .populate('categoryId', 'name slug sortOrder isActive')
+            .sort({ sortOrder: 1, priceMonthly: 1 });
         res.status(200).json(plans);
     } catch (err) {
         res.status(500).json({ message: err.message });
@@ -536,7 +578,10 @@ exports.getAllPlans = async (req, res) => {
 
 exports.createPlan = async (req, res) => {
     try {
-        const plan = await Plan.create(req.body);
+        const payload = { ...req.body };
+        if (payload.categoryId === '' || payload.categoryId === undefined) payload.categoryId = null;
+        const plan = await Plan.create(payload);
+        await plan.populate('categoryId', 'name slug sortOrder isActive');
         res.status(201).json(plan);
     } catch (err) {
         res.status(400).json({ message: err.message });
@@ -546,7 +591,10 @@ exports.createPlan = async (req, res) => {
 exports.updatePlan = async (req, res) => {
     try {
         const { id } = req.params;
-        const plan = await Plan.findByIdAndUpdate(id, req.body, { new: true });
+        const payload = { ...req.body };
+        if (payload.categoryId === '' || payload.categoryId === undefined) payload.categoryId = null;
+        const plan = await Plan.findByIdAndUpdate(id, payload, { new: true })
+            .populate('categoryId', 'name slug sortOrder isActive');
         res.status(200).json(plan);
     } catch (err) {
         res.status(500).json({ message: err.message });

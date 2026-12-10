@@ -4,6 +4,7 @@
  */
 const crypto = require('crypto');
 const Plan = require('../models/Plan');
+const PlanCategory = require('../models/PlanCategory');
 const Company = require('../models/Company');
 const Subscription = require('../models/Subscription');
 const License = require('../models/License');
@@ -32,8 +33,16 @@ function getRazorpay() {
 
 async function listPublicPlans() {
   return Plan.find({ isActive: true, isPublic: true })
+    .populate('categoryId', 'name slug description sortOrder isActive')
     .sort({ sortOrder: 1, priceMonthly: 1 })
-    .select('name slug description priceMonthly priceYearly features limits trialDays sortOrder')
+    .select('name slug description categoryId priceMonthly priceYearly features limits trialDays sortOrder')
+    .lean();
+}
+
+async function listPublicPlanCategories() {
+  return PlanCategory.find({ isActive: { $ne: false } })
+    .sort({ sortOrder: 1, name: 1 })
+    .select('name slug description sortOrder')
     .lean();
 }
 
@@ -279,6 +288,7 @@ async function adminMarkPaid(orderId, adminUserId) {
 module.exports = {
   isRazorpayConfigured,
   listPublicPlans,
+  listPublicPlanCategories,
   getTenantBilling,
   createCheckoutOrder,
   confirmPayment,

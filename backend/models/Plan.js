@@ -25,6 +25,7 @@ const planSchema = new mongoose.Schema({
     maxlength: 80,
   },
   description: { type: String, default: '', maxlength: 500 },
+  categoryId: { type: mongoose.Schema.Types.ObjectId, ref: 'PlanCategory', default: null, index: true },
   priceMonthly: { type: Number, required: true, min: 0 },
   priceYearly: { type: Number, required: true, min: 0 },
   trialDays: { type: Number, default: 14, min: 0, max: 365 },

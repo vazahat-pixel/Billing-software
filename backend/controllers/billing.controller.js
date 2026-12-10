@@ -4,8 +4,11 @@ const { ok, created } = require('../utils/apiResponse');
 
 /** Public — no auth */
 exports.listPublicPlans = asyncHandler(async (req, res) => {
-  const plans = await billingService.listPublicPlans();
-  return ok(res, { plans, paymentReady: billingService.isRazorpayConfigured() });
+  const [plans, categories] = await Promise.all([
+    billingService.listPublicPlans(),
+    billingService.listPublicPlanCategories(),
+  ]);
+  return ok(res, { plans, categories, paymentReady: billingService.isRazorpayConfigured() });
 });
 
 /** Tenant — auth + subscription middleware */

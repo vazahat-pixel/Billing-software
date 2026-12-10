@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, Check, Shield, Package, Database, Users as UsersIcon, Trash2, Plus, Zap, X, ToggleLeft, ToggleRight, ChevronDown, ChevronUp, FileText, ShoppingCart, Wrench, Calculator, BarChart2, Receipt, Settings, Wifi, Smartphone } from 'lucide-react';
+import { CreditCard, Check, Shield, Package, Database, Users as UsersIcon, Trash2, Plus, Zap, X, ToggleLeft, ToggleRight, ChevronDown, ChevronUp, FileText, ShoppingCart, Wrench, Calculator, BarChart2, Receipt, Settings, Wifi, Smartphone, FolderKanban, Edit3 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import useAdminStore from '../../store/useAdminStore';
 import { erpConfirm } from '../../utils/confirm';
@@ -46,10 +46,13 @@ const Toggle = ({ checked, onChange }) => (
 );
 
 /* ── Plan Card ── */
-const PlanCard = ({ plan, onEdit, onDelete }) => {
+const PlanCard = ({ plan, categories = [], onEdit, onDelete }) => {
     const activeModules = Object.entries(plan.features?.modules || {}).filter(([_, v]) => v).map(([k]) => k);
     const hasOffline = plan.features?.offlineMode || plan.features?.modules?.offline;
     const hasMobile = !!plan.features?.mobileView;
+    const catObj = typeof plan.categoryId === 'object' && plan.categoryId !== null
+        ? plan.categoryId
+        : categories.find((c) => String(c._id) === String(plan.categoryId));
 
     return (
         <motion.div
@@ -64,6 +67,11 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
             {/* Header */}
             <div className="plan-card__head">
                 <div>
+                    {catObj?.name && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 mb-1.5">
+                            <FolderKanban size={10} /> {catObj.name}
+                        </span>
+                    )}
                     <h3 className="plan-card__name">{plan.name}</h3>
                     <div className="flex items-baseline gap-1 mt-1">
                         <span className="plan-card__price">₹{plan.priceMonthly}</span>
@@ -125,9 +133,27 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
 };
 
 /* ── Plan Builder Modal ── */
-const PlanBuilderModal = ({ plan, onClose, onSave }) => {
-    const [form, setForm] = useState(plan);
+const PlanBuilderModal = ({ plan, categories = [], onCreateCategory, onClose, onSave }) => {
+    const initialCatId = typeof plan?.categoryId === 'object' && plan?.categoryId !== null
+        ? plan.categoryId._id
+        : (plan?.categoryId || '');
+    const [form, setForm] = useState({ ...plan, categoryId: initialCatId });
     const [expandedModule, setExpandedModule] = useState(null);
+    const [quickCatName, setQuickCatName] = useState('');
+    const [addingCat, setAddingCat] = useState(false);
+
+    const handleQuickCreateCategory = async () => {
+        const name = quickCatName.trim();
+        if (!name || !onCreateCategory) return;
+        try {
+            const created = await onCreateCategory({ name, sortOrder: categories.length * 10 + 10, isActive: true });
+            if (created?._id) setForm((prev) => ({ ...prev, categoryId: created._id }));
+            setQuickCatName('');
+            setAddingCat(false);
+        } catch (err) {
+            notifyError(err, 'Failed to create category');
+        }
+    };
 
     const toggleFeature = (key) => {
         setForm(prev => ({
@@ -205,6 +231,46 @@ const PlanBuilderModal = ({ plan, onClose, onSave }) => {
                                     placeholder="e.g. Enterprise Plus"
                                     required
                                 />
+                            </div>
+                            <div>
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="dark-input__label !mb-0">Plan Category (Market / Segment)</label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setAddingCat((v) => !v)}
+                                        className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
+                                    >
+                                        {addingCat ? 'Cancel' : '+ New Category'}
+                                    </button>
+                                </div>
+                                {addingCat ? (
+                                    <div className="flex gap-2">
+                                        <input
+                                            className="dark-input"
+                                            value={quickCatName}
+                                            onChange={(e) => setQuickCatName(e.target.value)}
+                                            placeholder="e.g. Textile Market"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={handleQuickCreateCategory}
+                                            className="admin-primary-btn shrink-0"
+                                        >
+                                            Add
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <select
+                                        className="dark-input"
+                                        value={form.categoryId || ''}
+                                        onChange={(e) => setForm({ ...form, categoryId: e.target.value || null })}
+                                    >
+                                        <option value="">-- Uncategorized --</option>
+                                        {categories.map((cat) => (
+                                            <option key={cat._id} value={cat._id}>{cat.name}</option>
+                                        ))}
+                                    </select>
+                                )}
                             </div>
                             <div>
                                 <label className="dark-input__label">Description</label>
@@ -373,16 +439,181 @@ const PlanBuilderModal = ({ plan, onClose, onSave }) => {
     );
 };
 
+/* ── Category Manager Modal ── */
+const CategoryManagerModal = ({ categories, onSave, onDelete, onClose }) => {
+    const [editing, setEditing] = useState({ name: '', description: '', sortOrder: 100, isActive: true });
+    const [saving, setSaving] = useState(false);
+
+    const submit = async (e) => {
+        e.preventDefault();
+        if (!editing.name?.trim()) return;
+        setSaving(true);
+        try {
+            await onSave({
+                ...editing,
+                name: editing.name.trim(),
+                sortOrder: Number(editing.sortOrder) || 100,
+            });
+            setEditing({ name: '', description: '', sortOrder: 100, isActive: true });
+        } catch (err) {
+            notifyError(err, 'Failed to save category');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/80 backdrop-blur-2xl z-50 flex items-center justify-center p-4"
+        >
+            <motion.div
+                initial={{ scale: 0.92, y: 20 }}
+                animate={{ scale: 1, y: 0 }}
+                exit={{ scale: 0.92, y: 20 }}
+                className="plan-builder max-w-2xl w-full"
+            >
+                <div className="plan-builder__header">
+                    <div>
+                        <h3 className="text-base font-black text-white">Plan Categories</h3>
+                        <p className="text-xs text-slate-500 mt-0.5">Create categories like Textile Market, Garment Retail, Wholesale and map plans to them</p>
+                    </div>
+                    <button onClick={onClose} className="dark-modal__close">
+                        <X size={16} />
+                    </button>
+                </div>
+
+                <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+                    <form onSubmit={submit} className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div className="sm:col-span-2">
+                                <label className="dark-input__label">Category Name</label>
+                                <input
+                                    className="dark-input"
+                                    value={editing.name}
+                                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                                    placeholder="e.g. Textile Market"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="dark-input__label">Sort Order</label>
+                                <input
+                                    type="number"
+                                    className="dark-input"
+                                    value={editing.sortOrder}
+                                    onChange={(e) => setEditing({ ...editing, sortOrder: Number(e.target.value) })}
+                                />
+                            </div>
+                        </div>
+                        <div>
+                            <label className="dark-input__label">Description (optional)</label>
+                            <input
+                                className="dark-input"
+                                value={editing.description || ''}
+                                onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+                                placeholder="Short description for this segment"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between pt-1">
+                            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={editing.isActive !== false}
+                                    onChange={(e) => setEditing({ ...editing, isActive: e.target.checked })}
+                                />
+                                Active (visible in public plans)
+                            </label>
+                            <div className="flex gap-2">
+                                {editing._id && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditing({ name: '', description: '', sortOrder: 100, isActive: true })}
+                                        className="plan-cancel-btn"
+                                    >
+                                        Cancel Edit
+                                    </button>
+                                )}
+                                <button type="submit" disabled={saving} className="admin-primary-btn">
+                                    <Plus size={14} /> {editing._id ? 'Update Category' : 'Create Category'}
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+
+                    <div className="space-y-2">
+                        {categories.map((cat) => (
+                            <div key={cat._id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.05]">
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-sm font-bold text-white truncate">{cat.name}</span>
+                                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${cat.isActive !== false ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-700 text-slate-400'}`}>
+                                            {cat.isActive !== false ? 'Active' : 'Hidden'}
+                                        </span>
+                                    </div>
+                                    {cat.description && <p className="text-xs text-slate-500 truncate mt-0.5">{cat.description}</p>}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditing(cat)}
+                                        className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-slate-300"
+                                        title="Edit category"
+                                    >
+                                        <Edit3 size={13} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            if (await erpConfirm({ title: 'Delete Category', message: `Delete category "${cat.name}"? Mapped plans will become Uncategorized.`, confirmLabel: 'Delete', danger: true })) {
+                                                await onDelete(cat._id);
+                                            }
+                                        }}
+                                        className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400"
+                                        title="Delete category"
+                                    >
+                                        <Trash2 size={13} />
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                        {categories.length === 0 && (
+                            <p className="text-center text-xs text-slate-500 py-6">No categories yet. Create one like "Textile Market" above.</p>
+                        )}
+                    </div>
+                </div>
+            </motion.div>
+        </motion.div>
+    );
+};
+
 /* ── Main Page ── */
 const Plans = () => {
-    const { plans, fetchPlans, savePlan, deletePlan } = useAdminStore();
+    const {
+        plans,
+        planCategories,
+        fetchPlans,
+        fetchPlanCategories,
+        savePlan,
+        deletePlan,
+        savePlanCategory,
+        deletePlanCategory,
+    } = useAdminStore();
     const [editingPlan, setEditingPlan] = useState(null);
+    const [catModalOpen, setCatModalOpen] = useState(false);
+    const [activeCategory, setActiveCategory] = useState('ALL');
 
-    useEffect(() => { fetchPlans(); }, [fetchPlans]);
+    useEffect(() => {
+        fetchPlans();
+        fetchPlanCategories();
+    }, [fetchPlans, fetchPlanCategories]);
 
     const initialPlan = {
         name: 'New Plan',
         description: '',
+        categoryId: activeCategory !== 'ALL' && activeCategory !== 'UNCATEGORIZED' ? activeCategory : null,
         trialDays: 14,
         isPublic: true,
         sortOrder: 100,
@@ -401,6 +632,13 @@ const Plans = () => {
         isActive: true
     };
 
+    const filteredPlans = plans.filter((p) => {
+        if (activeCategory === 'ALL') return true;
+        const cid = typeof p.categoryId === 'object' ? p.categoryId?._id : p.categoryId;
+        if (activeCategory === 'UNCATEGORIZED') return !cid;
+        return String(cid) === String(activeCategory);
+    });
+
     const handleSave = async (planData) => {
         await savePlan(planData);
         setEditingPlan(null);
@@ -415,40 +653,82 @@ const Plans = () => {
     return (
         <div className="space-y-5">
             {/* Header */}
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center justify-between">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h2 className="text-lg font-black text-white">Subscription Plans</h2>
-                    <p className="text-xs text-slate-500 mt-0.5">Define module access & pricing for each plan</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Create categories (e.g. Textile Market), map plans, and configure module access &amp; pricing</p>
                 </div>
-                <motion.button
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setEditingPlan(initialPlan)}
-                    className="admin-primary-btn"
-                >
-                    <Plus size={15} /> New Plan
-                </motion.button>
+                <div className="flex items-center gap-2">
+                    <motion.button
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => setCatModalOpen(true)}
+                        className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-bold text-slate-200 flex items-center gap-1.5"
+                    >
+                        <FolderKanban size={14} /> Manage Categories ({planCategories.length})
+                    </motion.button>
+                    <motion.button
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => setEditingPlan(initialPlan)}
+                        className="admin-primary-btn"
+                    >
+                        <Plus size={15} /> New Plan
+                    </motion.button>
+                </div>
             </motion.div>
+
+            {/* Category Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    onClick={() => setActiveCategory('ALL')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${activeCategory === 'ALL' ? 'bg-indigo-600 text-white' : 'bg-white/[0.04] text-slate-400 hover:text-white'}`}
+                >
+                    All ({plans.length})
+                </button>
+                {planCategories.map((cat) => {
+                    const cnt = plans.filter((p) => String(typeof p.categoryId === 'object' ? p.categoryId?._id : p.categoryId) === String(cat._id)).length;
+                    return (
+                        <button
+                            key={cat._id}
+                            type="button"
+                            onClick={() => setActiveCategory(cat._id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${String(activeCategory) === String(cat._id) ? 'bg-indigo-600 text-white' : 'bg-white/[0.04] text-slate-400 hover:text-white'}`}
+                        >
+                            {cat.name} ({cnt})
+                        </button>
+                    );
+                })}
+                <button
+                    type="button"
+                    onClick={() => setActiveCategory('UNCATEGORIZED')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${activeCategory === 'UNCATEGORIZED' ? 'bg-indigo-600 text-white' : 'bg-white/[0.04] text-slate-400 hover:text-white'}`}
+                >
+                    Uncategorized ({plans.filter((p) => !(typeof p.categoryId === 'object' ? p.categoryId?._id : p.categoryId)).length})
+                </button>
+            </div>
 
             {/* Plan Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                {plans.map((plan, idx) => (
+                {filteredPlans.map((plan) => (
                     <PlanCard
                         key={plan._id}
                         plan={plan}
+                        categories={planCategories}
                         onEdit={setEditingPlan}
                         onDelete={handleDelete}
                     />
                 ))}
-                {plans.length === 0 && (
+                {filteredPlans.length === 0 && (
                     <motion.div
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         className="col-span-full glass-card p-16 flex flex-col items-center justify-center text-center"
                     >
                         <CreditCard size={40} className="text-slate-700 mb-4" />
-                        <h3 className="text-sm font-black text-slate-400">No Plans Created Yet</h3>
-                        <p className="text-xs text-slate-600 mt-1">Create your first subscription plan to get started</p>
+                        <h3 className="text-sm font-black text-slate-400">No Plans Found</h3>
+                        <p className="text-xs text-slate-600 mt-1">Create a plan or switch category filter above</p>
                     </motion.div>
                 )}
             </div>
@@ -458,8 +738,22 @@ const Plans = () => {
                 {editingPlan && (
                     <PlanBuilderModal
                         plan={editingPlan}
+                        categories={planCategories}
+                        onCreateCategory={savePlanCategory}
                         onClose={() => setEditingPlan(null)}
                         onSave={handleSave}
+                    />
+                )}
+            </AnimatePresence>
+
+            {/* Category Manager Modal */}
+            <AnimatePresence>
+                {catModalOpen && (
+                    <CategoryManagerModal
+                        categories={planCategories}
+                        onSave={savePlanCategory}
+                        onDelete={deletePlanCategory}
+                        onClose={() => setCatModalOpen(false)}
                     />
                 )}
             </AnimatePresence>

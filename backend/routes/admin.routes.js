@@ -19,6 +19,12 @@ router.put('/company/:id', adminController.updateCompany);
 router.put('/company/:id/lock', adminController.lockCompany);
 router.put('/company/:id/unlock', adminController.unlockCompany);
 
+// PLAN CATEGORIES
+router.get('/plan-categories', adminController.getAllPlanCategories);
+router.post('/plan-categories', adminController.createPlanCategory);
+router.put('/plan-categories/:id', adminController.updatePlanCategory);
+router.delete('/plan-categories/:id', adminController.deletePlanCategory);
+
 // PLANS
 router.get('/plans', adminController.getAllPlans);
 router.post('/plans', adminController.createPlan);

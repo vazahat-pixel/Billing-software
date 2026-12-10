@@ -5,6 +5,7 @@ const useAdminStore = create((set, get) => ({
   stats: null,
   companies: [],
   plans: [],
+  planCategories: [],
   subscriptions: [],
   licenses: [],
   usage: [],
@@ -52,6 +53,39 @@ const useAdminStore = create((set, get) => ({
       console.error('Failed to unlock company', err);
       throw err;
     }
+  },
+
+  fetchPlanCategories: async () => {
+    try {
+      const planCategories = await adminApi.planCategories();
+      set({ planCategories: Array.isArray(planCategories) ? planCategories : [] });
+    } catch (err) {
+      set({ error: err.response?.data?.message || err.message });
+    }
+  },
+
+  savePlanCategory: async (catData) => {
+    if (catData._id) {
+      const updated = await adminApi.updatePlanCategory(catData._id, catData);
+      set((state) => ({
+        planCategories: state.planCategories.map((c) => (c._id === catData._id ? updated : c)),
+      }));
+      return updated;
+    }
+    const created = await adminApi.createPlanCategory(catData);
+    set((state) => ({ planCategories: [...state.planCategories, created] }));
+    return created;
+  },
+
+  deletePlanCategory: async (id) => {
+    await adminApi.deletePlanCategory(id);
+    set((state) => ({
+      planCategories: state.planCategories.filter((c) => c._id !== id),
+      plans: state.plans.map((p) => {
+        const cid = typeof p.categoryId === 'object' ? p.categoryId?._id : p.categoryId;
+        return String(cid) === String(id) ? { ...p, categoryId: null } : p;
+      }),
+    }));
   },
 
   fetchPlans: async () => {
