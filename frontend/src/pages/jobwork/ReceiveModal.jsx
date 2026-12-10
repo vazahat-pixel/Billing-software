@@ -82,6 +82,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const [saving, setSaving] = useState(false);
    const [bootLoading, setBootLoading] = useState(false);
    const [mode, setMode] = useState('View'); // 'View' | 'Add' | 'Edit'
+   const VIEW_ONLY_MSG = 'This receipt is open to view only. Press New (Alt+N) for a new receipt, or Edit (F2) to change this one.';
    const [isEditMode, setIsEditMode] = useState(false);
    const [activeReceiptKey, setActiveReceiptKey] = useState('');
 
@@ -253,6 +254,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
             desc2: j.receiveDesc2 || '',
             jobRate: rate.toFixed(2),
             isFinal: j.status === 'Received',
+            // A challan already closed (Close Bill on a short receipt) stays closed when edited.
+            closeBill: j.status === 'Received',
             pendingQty: pending.qty,
             pendingPcs: pending.pcs,
             isEdit: true,
@@ -757,6 +760,10 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    };
 
    const openLotLookup = (idx) => {
+      if (mode === 'View') {
+         notifyWarning(VIEW_ONLY_MSG);
+         return;
+      }
       if (!selectedJobPartyId) {
          notifyWarning('Please select a Job Party first');
          setTimeout(() => {
@@ -772,6 +779,11 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    };
 
    const handleSelectLot = (job, idx, options = {}) => {
+      if (mode === 'View') {
+         setShowLotDropdown(false);
+         notifyWarning(VIEW_ONLY_MSG);
+         return;
+      }
       // Pre-fill from what's still PENDING on this job, not the original issued amount —
       // a job already carrying an earlier partial receive should default to the balance
       // still owed, not the full challan quantity all over again.
@@ -801,6 +813,9 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
             desc2: '',
             jobRate: Number(job.jobRate || 0).toFixed(2),
             isFinal: true,
+            // A freshly picked challan is never closed by a Close Bill carried over from the
+            // receipt that was on screen; the user presses Close Bill again if they mean it.
+            closeBill: false,
             pendingQty: pending.qty,
             pendingPcs: pending.pcs,
          };
@@ -839,6 +854,12 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    };
 
    const handleChlnNoEnter = (e, idx) => {
+      if (mode === 'View') {
+         e.preventDefault();
+         e.stopPropagation();
+         notifyWarning(VIEW_ONLY_MSG);
+         return;
+      }
       if (!selectedJobPartyId) {
          notifyWarning('Please select a Job Party first');
          setTimeout(() => {
@@ -1264,6 +1285,12 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
 
    const handleSubmit = async (e) => {
       e.preventDefault();
+      // A receipt shown in View mode is read-only (JSM): saving from here would book a new
+      // receipt under the viewed receipt's serial no.
+      if (mode === 'View') {
+         notifyWarning(VIEW_ONLY_MSG);
+         return;
+      }
       if (!billGpNo || String(billGpNo).trim() === '') {
          notifyWarning('Please enter Bill/GP No.');
          return;
@@ -1292,7 +1319,11 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
             const lineGreyMts = Number(line.greyMts || line.finishMts || 0);
             const lineGPcs = Number(line.gPcs || line.fPcs || 0);
             const isPartial = (pQty > 0 && lineGreyMts < pQty - 0.05) || (pPcs > 0 && lineGPcs < pPcs);
-            const lineIsFinal = line.isFinal !== undefined ? (line.isFinal && !isPartial) : !isPartial;
+            // Close Bill (JSM): the user closes the challan even though less came back; the
+            // shortfall becomes wastage on the server. Without it a short receipt stays pending.
+            const lineIsFinal = line.closeBill
+               ? true
+               : (line.isFinal !== undefined ? (line.isFinal && !isPartial) : !isPartial);
 
             const payload = {
                jobId: line.jobId,
@@ -1424,6 +1455,13 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     value={selectedJobPartyId}
                                     onChange={(e) => {
                                        const id = e.target.value;
+                                       // Picking a party on a receipt shown in View mode starts a new
+                                       // receipt (own serial no, today's date) instead of editing the viewed one.
+                                       if (mode === 'View') {
+                                          handleNew();
+                                          // handleNew focuses Sr No; carry on from the party to Bill/GP No.
+                                          setTimeout(() => document.getElementById('mill-rec-billgp')?.focus(), 150);
+                                       }
                                        setSelectedJobPartyId(id);
                                        const party = (parties || []).find((p) => String(p._id || p.id) === String(id));
                                        setGstin(party?.gstin || '');
@@ -2204,7 +2242,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
 
                            {/* Status Label centered under totals */}
                            <div className="text-blue-700 font-bold text-center text-[12px] py-0.5 tracking-wide">
-                              {mode === 'View' ? (lines[0]?.isFinal ? 'Closed' : 'Pending') : 'Pending'}
+                              {mode === 'View' ? (lines[0]?.isFinal ? 'Closed' : 'Pending') : (lines.some(l => l.closeBill) ? 'Closed' : 'Pending')}
                            </div>
 
                         </div>
@@ -2247,7 +2285,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                  type="button"
                                  className="mill-rec-btn min-w-[75px]"
                                  onClick={() => {
-                                    setLines(prev => prev.map(l => ({ ...l, isFinal: true })));
+                                    setLines(prev => prev.map(l => ({ ...l, isFinal: true, closeBill: true })));
                                     notifySuccess('Bill marked as Closed / Final');
                                  }}
                                  title="Close this bill"
