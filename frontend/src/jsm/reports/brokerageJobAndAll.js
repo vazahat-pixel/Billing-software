@@ -41,9 +41,9 @@ export const BROKERAGE_JOB_AND_ALL = [
       txt_dt_from: fyFrom,
       txt_dt_to: fyTo,
       // JSM's boxes: txt_1 "Bill/Taxable/Pay.Amt" (B/T/P), txt_2 "Commission Per", txt_4 "Include Lastyear".
-      // JSM opens Commission Per at 0.00; this keeps the 2.00 this screen has always used.
+      // JSM opens Commission Per at 0.00 (a party's own master commission still applies).
       txt_1: 'B',
-      txt_2: '2.00',
+      txt_2: '0.00',
       txt_4: 'N',
     }),
     toParams: (s) => ({
