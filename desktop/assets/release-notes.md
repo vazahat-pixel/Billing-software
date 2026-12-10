@@ -1,3 +1,9 @@
+- v1.0.28:
+  - Reports look like JSM: every tab and tick-list (party, broker, book, station, haste, transport, salesman, area), party list with address and city, JSM print heading, JSM column layouts for mill, job work, GST and stock screens, and JSM's screen defaults.
+  - Purchase item detail shows TDS % and TDS amount; sales / purchase return detail uses JSM's own columns.
+  - Mill Receive: Close Bill closes a short challan; View mode is read-only.
+  - Job Brokerage commission opens at 0.00, as JSM.
+  - Admin: subscription plan categories.
 - v1.0.27:
   - Bill Wise Interest (Sales, Purchase, Process) now lists the same bills and amounts as JSM, including last-year pending bills; interest rate starts at 0.00.
   - Purchase registers show each purchase book separately (Grey Purchase, Packing Purchase, Purchase Account), as JSM.
