@@ -91,6 +91,8 @@ async function orderLines(companyId, orderType) {
         REMARK_1: o.remarks || '',
         BILLNO: '',
         BILLDT: null,
+        // the bill's company path (B.COPATH); bills are never cross-company here
+        BILLNO_CO_PATH: '',
         STOCK_CP: Math.abs(balPcs) < 0.005 && Math.abs(balQty) < 0.005 ? 'C' : 'P',
       });
     });

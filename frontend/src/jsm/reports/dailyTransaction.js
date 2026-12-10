@@ -41,6 +41,8 @@ export default {
     Cbo_OrderBy1: 'DateWise',
     Cbo_OrderBy2: 'None',
     Cbo_EntryType: 'Both',
+    // JSM's NET TOT box opens at 0.00 (the report already reads a blank box as 0)
+    txt_amount_op: '0.00',
     CheckBox_Total: true,
   }),
   toParams: (s) => ({

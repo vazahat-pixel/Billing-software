@@ -130,6 +130,8 @@ function mapBill(doc, o) {
     TYPE: party?.type || '',
     GST_RATE: round(Number(doc.totalGstPer ?? doc.gstPer ?? 0)),
     TRANSPORT: doc.transport || '',
+    // the bill's LR number (JSM LR_NO, printed by the Sales Summary full layout)
+    LR_NO: doc.lrNo || '',
     // JSM's T_SALES.HASTE (kept by the import as Sales.haste); purchases and returns record none.
     HASTE: doc.haste || '',
     // The party master's SalesMan / Area / MSME type, which JSM's summary screens list and group by.

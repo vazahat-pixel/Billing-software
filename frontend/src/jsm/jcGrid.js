@@ -33,11 +33,13 @@ function variantColumns(layouts, layoutName, variant, { captions = {}, fallback 
           dec: v.dec ?? f.dec ?? 0,
           len: v.len ?? f.len ?? 0,
           order: v.order ?? 99,
+          srNo: f.srNo ?? 0,
           mode,
         });
       }
     }
-    cols.sort((a, b) => a.order - b.order);
+    // JSM leaves a column it created itself at order 99; those keep the view's own column order (SRNO)
+    cols.sort((a, b) => (a.order - b.order) || (a.srNo - b.srNo));
   }
   if (!cols.length && fallback) {
     cols = fallback.map((f, i) => ({

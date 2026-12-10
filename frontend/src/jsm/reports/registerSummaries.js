@@ -36,6 +36,9 @@ const COMMON = {
     CheckBox_Summary: true,
     CheckBox_Total: true,
     rdo_None: true,
+    // JSM's NET TOT box opens at "= 0.00" (shown only; these screens take no amount filter)
+    cbo_operater: '=',
+    txt_amount_op: '0.00',
   }),
   toParams: (s) => ({
     from: toIsoDate(s.txt_dt_from),

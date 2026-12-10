@@ -36,6 +36,12 @@ const recPay = (form) => ({
     txt_bill_dt_from: fyFrom,
     txt_bill_dt_to: fyTo,
     Rdbtn_B1: true,
+    // JSM opens its five Y/N option boxes at "N"
+    txt_1: 'N',
+    txt_2: 'N',
+    txt_3: 'N',
+    txt_4: 'N',
+    txt_5: 'N',
   }),
   toParams: (s) => ({
     from: toIsoDate(s.txt_dt_from || s.txt_bill_dt_from),

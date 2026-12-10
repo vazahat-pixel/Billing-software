@@ -52,8 +52,9 @@ export const SLIP_REGISTERS = [
       txt_from: '',
       txt_to: '',
       Rdbtn_B1: true,
-      // JSM opens Slip Register at "4- Pending"
+      // JSM opens Slip Register at "4- Pending", dated by "4- Date Wise"
       Rdbtn_D1: true,
+      Rdbtn_A1: true,
       RDBTN_C1: true,
     }),
     toParams: (s) => ({

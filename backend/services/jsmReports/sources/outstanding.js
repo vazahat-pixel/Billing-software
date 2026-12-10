@@ -66,6 +66,14 @@ async function loadOutstandingRows(companyId, kind, filters = {}) {
         // The return goods promised on the bill's receipt, which the Rg Pending screen compares
         // against the returns that have actually come back.
         RG_AMT: round(inv.rg || 0),
+        // The same figures under the names JSM's outstanding layouts print them by
+        // (SLR_AMT / PUR_AMT "RG.AMT", TOT_ADJUST "TOT REC", PAY_DATE "PAY.DATE")
+        SLR_AMT: round(inv.rg || 0),
+        PUR_AMT: round(inv.rg || 0),
+        TOT_SLR_AMT: round(inv.rg || 0),
+        TOT_PUR_AMT: round(inv.rg || 0),
+        TOT_ADJUST: round(inv.paid),
+        PAY_DATE: inv.paidDate,
         TOT_BALANCE: round(inv.outstanding),
         OS_DAYS: inv.ageDays,
 

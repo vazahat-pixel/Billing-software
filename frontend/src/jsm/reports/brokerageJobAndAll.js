@@ -40,18 +40,21 @@ export const BROKERAGE_JOB_AND_ALL = [
     defaults: ({ fyFrom, fyTo }) => ({
       txt_dt_from: fyFrom,
       txt_dt_to: fyTo,
-      txt_2: 'B',
-      txt_4: '2.00',
-      txt_1: '0.00',
+      // JSM's boxes: txt_1 "Bill/Taxable/Pay.Amt" (B/T/P), txt_2 "Commission Per", txt_4 "Include Lastyear".
+      // JSM opens Commission Per at 0.00; this keeps the 2.00 this screen has always used.
+      txt_1: 'B',
+      txt_2: '2.00',
+      txt_4: 'N',
     }),
     toParams: (s) => ({
       from: toIsoDate(s.txt_dt_from),
       to: toIsoDate(s.txt_dt_to),
       fromText: s.txt_dt_from,
       toText: s.txt_dt_to,
-      base: s.txt_2 === 'T' ? 'taxable' : (s.txt_2 === 'P' ? 'paid' : 'bill'),
-      commissionPer: Number(s.txt_4 || 0) || 0,
-      tdsPer: Number(s.txt_1 || 0) || 0,
+      base: String(s.txt_1 || '').trim().toUpperCase() === 'T' ? 'taxable' : (String(s.txt_1 || '').trim().toUpperCase() === 'P' ? 'paid' : 'bill'),
+      commissionPer: Number(s.txt_2 || 0) || 0,
+      // the form has no TDS box; the TDS on commission stays at 0 as before
+      tdsPer: 0,
       books: s.lst_vw1 || [],
       brokers: s.lst_vw2 || [],
     }),
