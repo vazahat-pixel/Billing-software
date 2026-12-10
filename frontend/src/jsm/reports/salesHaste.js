@@ -11,10 +11,10 @@ import { toIsoDate } from '../winforms.js';
  */
 export default {
   form: 'Rpt_Sales_Haste',
-  // The tab's own list always shows Haste names — the report's "account" tab follows whichever
-  // radio is active in real JSM, which needs the radio wired into the list source; ticking still
-  // filters correctly for the default (and most used) Haste grouping.
-  lists: { lst_vw1: 'hastes', lst_vw2: 'parties' },
+  // JSM: the upper list is the sales books, the lower one the accounts of the chosen grouping
+  // (hastes, packers or transports, following the A/B/C radio).
+  lists: { lst_vw1: 'registers', lst_vw2: 'hastes' },
+  dynamicLists: (s, opts) => ({ lst_vw2: (s.Rdbtn_Packers ? opts?.packers : s.Rdbtn_Transport ? opts?.transports : opts?.hastes) || [] }),
   defaults: ({ fyFrom, fyTo }) => ({
     txt_dt_from: fyFrom,
     txt_dt_to: fyTo,
@@ -28,8 +28,8 @@ export default {
       fromText: s.txt_dt_from,
       toText: s.txt_dt_to,
       mode,
-      accounts: mode === 'A' ? (s.lst_vw1 || []) : [],
-      parties: s.lst_vw2 || [],
+      registers: s.lst_vw1 || [],
+      accounts: mode === 'D' ? [] : (s.lst_vw2 || []),
     };
   },
   // bill columns print once per bill; the item columns (mode 'D') on every line and in the totals

@@ -7,18 +7,16 @@ import { toIsoDate } from '../winforms.js';
  * — Normal, Party, Broker, City. All four go through Crystal, so there is no STP_REPORT layout
  * and the columns are the ones JSM's own view selects.
  */
+// JSM prints Date, BillNo., Party Name, Rg Amt, Rec Amt, Balance, Broker, DAY (Rg_Pending_Report.pdf).
 const COLUMNS = [
-  { field: 'BILL_DATE', caption: 'BILL.DATE', kind: 'D', len: 10 },
-  { field: 'INVOICE', caption: 'BILL.NO', kind: 'C', len: 10 },
-  { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 26 },
-  { field: 'ST_NAME', caption: 'CITY', kind: 'C', len: 14 },
+  { field: 'BILL_DATE', caption: 'DATE', kind: 'D', len: 10 },
+  { field: 'INVOICE', caption: 'BILLNO.', kind: 'C', len: 10 },
+  { field: 'PARTY', caption: 'PARTY NAME', kind: 'C', len: 26 },
+  { field: 'RG_AMT', caption: 'RG AMT', kind: 'N', dec: 2, total: true, len: 12 },
+  { field: 'REC_RG_TOT', caption: 'REC AMT', kind: 'N', dec: 2, total: true, len: 12 },
+  { field: 'RG_PEND', caption: 'BALANCE', kind: 'N', dec: 2, total: true, len: 12 },
   { field: 'BROKER', caption: 'BROKER', kind: 'C', len: 18 },
-  { field: 'BILL_AMT', caption: 'BILL.AMT', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'RG_AMT', caption: 'RG.AMT', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'REC_RG_TOT', caption: 'REC.RG', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'RG_PEND', caption: 'RG.PEND', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'REC_DATE', caption: 'REC.DATE', kind: 'D', len: 10 },
-  { field: 'DAY', caption: 'DAYS', kind: 'N', dec: 0, len: 7 },
+  { field: 'DAY', caption: 'DAY', kind: 'N', dec: 0, len: 7 },
 ];
 
 export default {

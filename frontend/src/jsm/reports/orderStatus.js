@@ -7,24 +7,28 @@ import { toIsoDate } from '../winforms.js';
  * Tabbed ticked lists, an as-on date, the status combo and two Order By boxes. Neither layout is
  * captured, so the columns are the ones JSM's own Js_Add_NewColumn_Function names.
  */
-const columns = (donePcs, doneQty, pcsCaption, qtyCaption) => [
-  { field: 'ORD_DATE', caption: 'ORD.DATE', kind: 'D', len: 10 },
+// Column order as JSM's own screens show them (checked on the client's JSM, 09/12/2026):
+//   Sales Order:    ORD.NO, ORD.DATE, PARTY, ITEM, O.PCS, O.QTY, I.PCS, I.QTY, B.PCS, B.QTY, BILL.NO, BILL.DT
+//   Purchase Order: ORD.NO, ORD.DATE, PARTY, ITEM, O.PCS, O.QTY, R.PCS, R.QTY, B.PCS, B.QTY, STATUS, B.COPATH, BLNO, BILL.DT
+const columns = (donePcs, doneQty, pcsCaption, qtyCaption, purchase) => [
   { field: 'ORD_NO', caption: 'ORD.NO', kind: 'C', len: 9 },
+  { field: 'ORD_DATE', caption: 'ORD.DATE', kind: 'D', len: 10 },
   { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 24 },
-  { field: 'BROKER', caption: 'BROKER', kind: 'C', len: 14 },
   { field: 'ITEM', caption: 'ITEM', kind: 'C', len: 20 },
   { field: 'ORD_PCS', caption: 'O.PCS', kind: 'N', dec: 0, total: true, len: 8 },
-  { field: donePcs, caption: pcsCaption, kind: 'N', dec: 0, total: true, len: 8 },
-  { field: 'BAL_PCS', caption: 'B.PCS', kind: 'N', dec: 0, total: true, len: 8 },
   { field: 'ORD_QTY', caption: 'O.QTY', kind: 'N', dec: 2, total: true, len: 11 },
+  { field: donePcs, caption: pcsCaption, kind: 'N', dec: 0, total: true, len: 8 },
   { field: doneQty, caption: qtyCaption, kind: 'N', dec: 2, total: true, len: 11 },
+  { field: 'BAL_PCS', caption: 'B.PCS', kind: 'N', dec: 0, total: true, len: 8 },
   { field: 'BAL_QTY', caption: 'B.QTY', kind: 'N', dec: 2, total: true, len: 11 },
-  { field: 'RATE', caption: 'RATE', kind: 'N', dec: 2, len: 9 },
-  { field: 'AMOUNT', caption: 'IT.AMOUNT', kind: 'N', dec: 2, total: true, len: 12 },
-  { field: 'BILLNO', caption: 'BILL.NO', kind: 'C', len: 9 },
+  ...(purchase ? [
+    { field: 'STOCK_CP', caption: 'STATUS', kind: 'C', len: 6 },
+    { field: 'CO_PATH', caption: 'B.COPATH', kind: 'C', len: 8 },
+    { field: 'BILLNO', caption: 'BLNO', kind: 'C', len: 9 },
+  ] : [
+    { field: 'BILLNO', caption: 'BILL.NO', kind: 'C', len: 9 },
+  ]),
   { field: 'BILLDT', caption: 'BILL.DT', kind: 'D', len: 10 },
-  { field: 'STOCK_CP', caption: 'STATUS', kind: 'C', len: 6 },
-  { field: 'REMARK_1', caption: 'REMARK1', kind: 'C', len: 16 },
 ];
 
 const order = (form, fallbackColumns, lists) => ({
@@ -52,7 +56,7 @@ const order = (form, fallbackColumns, lists) => ({
 });
 
 const SALES_COLUMNS = columns('SL_PCS', 'SL_QTY', 'I.PCS', 'I.QTY');
-const PURCHASE_COLUMNS = columns('REC_PCS', 'REC_QTY', 'R.PCS', 'R.QTY');
+const PURCHASE_COLUMNS = columns('REC_PCS', 'REC_QTY', 'R.PCS', 'R.QTY', true);
 
 export const ORDER_STATUSES = [
   order('Rpt_Sales_Order_Detail_Report', {

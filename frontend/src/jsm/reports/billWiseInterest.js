@@ -17,8 +17,12 @@ const INT_COLS = [
   { field: 'FNL_AMT', caption: 'FINAL.AMT', kind: 'N', dec: 2, total: true, len: 13 },
 ];
 
+// JSM's bill-wise interest screens (Sales / Purchase / Process): Bill No, Bill Dt, Bill Amt, Taxable, Rec.Dt,
+// Rec.Amt, Os/Grs/Int days, Int.Rate, Int.Amt, Final Amt — no party or paid-interest column.
+const INT_COLS_NEW = INT_COLS.filter((c) => c.field !== 'PartyName' && c.field !== 'PAID_INT')
+  .map((c) => ({ ...c, caption: { NET_TOT: 'BILL AMT', TAXABLE_AMT: 'TAXABLE.AMT', OS_DAYS: 'OS.DYS', GRS_DAY: 'GRS.DYS', INT_DAYS: 'INT.DYS', INT_RATE: 'INT.RATE', FNL_AMT: 'FINAL AMT' }[c.field] || c.caption }));
 const FALLBACKS = {
-  JSM_VW_INT_WISE_SALES_RPT: INT_COLS,
+  JSM_VW_INT_WISE_SALES_RPT: INT_COLS_NEW,
   RPT_BILLWISE_DETAIL: INT_COLS,
 };
 

@@ -133,7 +133,8 @@ const RETURN_FORMS = [
   // JSM's GSTIN Return screens are the same summary over the same return bills.
   ['A_Gstr1_SalesReturnSummary', COMMON],
   ['A_Gstr1_PurchaseRtn_Report', COMMON],
-  ['Rpt_SalesRtnRegisterSummary_Report', COMMON],
+  // JSM opens SalesReturn Summary as a bill list (Summary unticked, GroupBy 2 None), like Purchase.
+  ['Rpt_SalesRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults],
   ['OldRpt_SalesRTNRegisterSummary_Report', COMMON],
   ['Rpt_PurchaseRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults],
   ['Rpt_SalesRtnRegisterDetail_Report', DETAIL_COMMON],

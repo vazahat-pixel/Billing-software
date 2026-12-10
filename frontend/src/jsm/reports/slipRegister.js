@@ -6,32 +6,30 @@ import { toIsoDate } from '../winforms.js';
  *  - Reports › Sales › Sales Bill › Slip (New) Register (Rpt_SalesSlipDetail_Report)
  */
 const SLIP_COLUMNS = [
+  // JSM prints Date, Chln.No, Party, Vehicle (transport), Item, Qty, Rate, Amount
   { field: 'BILL_DATE', caption: 'CHLN.DT', kind: 'D', len: 10 },
   { field: 'NCCHLN_NO', caption: 'CHLN.NO', kind: 'C', len: 10 },
   { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 24 },
   { field: 'TRNS_NAME', caption: 'TRANSPORT', kind: 'C', len: 14 },
   { field: 'ITEM', caption: 'ITEM', kind: 'C', len: 22 },
-  { field: 'IT_PCS', caption: 'PCS', kind: 'N', dec: 0, total: true, len: 8 },
   { field: 'IT_QTY', caption: 'QTY', kind: 'N', dec: 2, total: true, len: 11 },
   { field: 'IT_RATE', caption: 'RATE', kind: 'N', dec: 2, len: 9 },
   { field: 'IT_AMOUNT', caption: 'AMOUNT', kind: 'N', dec: 2, total: true, len: 13 },
-  { field: 'SL_BILLNO', caption: 'SL.BILLNO', kind: 'C', len: 10 },
-  { field: 'STOCK_CP', caption: 'CP', kind: 'C', len: 5 },
 ];
 
 const SLIP_NEW_DETAIL = [
+  // JSM: CHLN.NO, CHLN.DT, PARTY, ITEM.NAME, PCS, QTY, RATE, AMOUNT, SL.BILLNO, SL.QTY, BAL.QTY
   { field: 'NCCHLN_NO', caption: 'CHLN.NO', kind: 'C', len: 10 },
   { field: 'BILL_DATE', caption: 'CHLN.DT', kind: 'D', len: 10 },
   { field: 'PARTY', caption: 'PARTY', kind: 'C', len: 24 },
-  { field: 'BOOK', caption: 'BOOK', kind: 'C', len: 14 },
   { field: 'ITEM', caption: 'ITEM.NAME', kind: 'C', len: 22 },
   { field: 'IT_PCS', caption: 'PCS', kind: 'N', dec: 0, total: true, len: 8 },
   { field: 'IT_QTY', caption: 'QTY', kind: 'N', dec: 2, total: true, len: 11 },
-  { field: 'SL_QTY', caption: 'SL.QTY', kind: 'N', dec: 2, total: true, len: 11 },
-  { field: 'BAL_QTY', caption: 'BAL.QTY', kind: 'N', dec: 2, total: true, len: 11 },
   { field: 'IT_RATE', caption: 'RATE', kind: 'N', dec: 2, len: 9 },
   { field: 'IT_AMOUNT', caption: 'AMOUNT', kind: 'N', dec: 2, total: true, len: 13 },
   { field: 'SL_BILLNO', caption: 'SL.BILLNO', kind: 'C', len: 10 },
+  { field: 'SL_QTY', caption: 'SL.QTY', kind: 'N', dec: 2, total: true, len: 11 },
+  { field: 'BAL_QTY', caption: 'BAL.QTY', kind: 'N', dec: 2, total: true, len: 11 },
 ];
 
 const SLIP_NEW_SUMMARY = [

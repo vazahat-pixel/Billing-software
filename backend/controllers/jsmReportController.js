@@ -1,4 +1,40 @@
 const jsmReports = require('../services/jsmReports');
+const Party = require('../models/Party');
+const Item = require('../models/Item');
+const Book = require('../models/Book');
+
+/**
+ * JSM fills a report screen's Party / Broker / Item / City / State / Book tick-lists from the masters,
+ * so they are never blank. Our reports build them from the documents they cover; when a company has
+ * none of those (no orders, slips, challans yet) the list came back empty. Only such empty lists are
+ * filled here — a list a report fills itself is left exactly as it was, so no filter changes meaning.
+ */
+async function fillEmptyLists(companyId, reportId, data) {
+  if (!data || typeof data !== 'object') return data;
+  const empty = (k) => Array.isArray(data[k]) && data[k].length === 0;
+  const want = ['parties', 'brokers', 'items', 'stations', 'states', 'registers'].filter(empty);
+  if (!want.length) return data;
+  const uniq = (list) => [...new Set(list.map((v) => String(v ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const live = { companyId, isDeleted: { $ne: true } };
+  const needParties = want.some((k) => ['parties', 'brokers', 'stations', 'states'].includes(k));
+  const parties = needParties ? await Party.find(live).select('name type city state').lean() : [];
+  if (empty('parties')) data.parties = uniq(parties.filter((p) => p.type !== 'Broker').map((p) => p.name));
+  if (empty('brokers')) data.brokers = uniq(parties.filter((p) => p.type === 'Broker').map((p) => p.name));
+  if (empty('stations')) data.stations = uniq(parties.map((p) => p.city));
+  if (empty('states')) data.states = uniq(parties.map((p) => p.state));
+  if (empty('items')) data.items = uniq((await Item.find(live).select('name').lean()).map((i) => i.name));
+  if (empty('registers')) {
+    const module = /purch/i.test(reportId) ? 'purchase' : 'sales';
+    // Imported bills carry the JSM book's name; bills made here carry a Book id — the register rows
+    // resolve both, so the books are taken from there, with the Book masters added.
+    const { loadSalesRegisterRows, loadPurchaseRegisterRows } = require('../services/jsmReports/sources/billRegister');
+    const rows = await (module === 'purchase' ? loadPurchaseRegisterRows : loadSalesRegisterRows)(companyId);
+    const masters = (await Book.find({ ...live, module }).select('name').lean()).map((b) => b.name);
+    data.registers = uniq([...rows.map((r) => r.REGISTER), ...masters]);
+  }
+  return data;
+}
+
 
 function send(res, err) {
   res.status(err.status || 500).json({ success: false, message: err.message });
@@ -24,7 +60,8 @@ exports.run = async (req, res) => {
 exports.options = async (req, res) => {
   try {
     const report = jsmReports.get(req.params.reportId);
-    const data = report.options ? await report.options(req.companyId) : {};
+    const raw = report.options ? await report.options(req.companyId) : {};
+    const data = await fillEmptyLists(req.companyId, req.params.reportId, raw);
     res.json({ success: true, data });
   } catch (err) {
     send(res, err);

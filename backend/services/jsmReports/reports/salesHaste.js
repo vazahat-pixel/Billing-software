@@ -42,6 +42,8 @@ async function run(companyId, p = {}, deps = {}) {
   let bills = deps.rows || await loadSalesRegisterRows(companyId);
   bills = inDateRange(bills, 'BILL_DATE', p.from, p.to);
   if (Array.isArray(p.parties) && p.parties.length) bills = inList(bills, 'PARTY', p.parties);
+  // JSM's upper tick-list on this screen is the sales books (GREY SALES, SALES BOOK).
+  if (Array.isArray(p.registers) && p.registers.length) bills = inList(bills, 'REGISTER', p.registers);
   if (Array.isArray(p.accounts) && p.accounts.length) {
     bills = spec.perLine
       ? bills.map((b) => ({ ...b, _lines: b._lines.filter((l) => p.accounts.includes(l[spec.field])) })).filter((b) => b._lines.length)
@@ -93,6 +95,7 @@ async function options(companyId, p = {}, deps = {}) {
     transports: u(bills.map((r) => r.TRANSPORT)),
     packers: u(bills.flatMap((r) => r._lines.map((l) => l.IT_DISC1))),
     parties: u(bills.map((r) => r.PARTY)),
+    registers: u(bills.map((r) => r.REGISTER)),
   };
 }
 
