@@ -635,7 +635,9 @@ function buildPlan(tables, { companyId }) {
       osType: str(h.SPO).toUpperCase(), jsmBillNo: str(h.NCBILL_NO), jsmPend: str(h.PEND).toUpperCase(),
       jsmRgAmt: r2(num(h.RG_AMT)), jsmRgTaxable: r2(num(h.RG_TAXABLE_AMT)), jsmCoShort: years[yearIdx.get(path)]?.short || '' };
     if (isSale) {
-      docs.Sales.push({ ...base, customerId: a.partyId, invoiceNo: uniqueNo(str(h.NCBILL_NO) || `OS-${num(h.ENT_NO)}`, saleNos, ['LASTYEAR', path]) });
+      // the bill's own broker (T_OS_BILL.BR_CODE), as JSM's outstanding views show it
+      const brk = num(h.BR_CODE) ? (acc.get(str(h.BR_CODE))?.partyId || partyFor(h.BR_CODE, 'Broker', `Last-year bill broker ${str(h.NCBILL_NO)}`)?.partyId) : null;
+      docs.Sales.push({ ...base, brokerId: brk || null, customerId: a.partyId, invoiceNo: uniqueNo(str(h.NCBILL_NO) || `OS-${num(h.ENT_NO)}`, saleNos, ['LASTYEAR', path]) });
       keys.Sales[`${path}:T_OS_BILL:${num(h.ENT_NO)}`] = id; saleByKey.set(`OS|${path}|${num(h.ENT_NO)}`, { doc: docs.Sales[docs.Sales.length - 1], cust: a });
     } else {
       docs.Purchase.push({ ...base, supplierId: a.partyId, invoiceNo: uniqueNo(`PUR-OS-${path}-${num(h.ENT_NO)}`, purchaseNos, []), supplierInvoiceNo: str(h.NCBILL_NO) || undefined });
@@ -865,7 +867,8 @@ function buildPlan(tables, { companyId }) {
   const partyMapById = new Map(docs.Party.map((p) => [String(p._id), p]));
   for (const s of docs.Sales) {
     const cp = partyMapById.get(String(s.customerId));
-    if (!s.brokerId && cp?.brokerId) s.brokerId = oid(cp.brokerId);
+    // (oid() takes no argument: it made a new random id here, a broker that does not exist)
+    if (!s.brokerId && cp?.brokerId) s.brokerId = new mongoose.Types.ObjectId(String(cp.brokerId));
     if (!s.transport && cp?.transport) s.transport = cp.transport;
     if (!s.station && (cp?.station || cp?.city)) s.station = cp.station || cp.city;
   }

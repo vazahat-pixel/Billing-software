@@ -525,6 +525,24 @@ class ReportService {
     const asOnDate = asOn ? new Date(asOn) : new Date();
     const selectedPartyIds = parties.map((p) => p._id);
 
+    // Broker / Station / Haste picked on the form. A bill is filtered by its own values (below); an unadjusted
+    // (on-account) row has no bill, so in JSM it carries the party's own broker, station and haste. Without this
+    // check every party's on-account money was listed under whichever broker was picked.
+    const upper = (v) => String(v ?? '').trim().toUpperCase();
+    const pickedBrokerNames = new Set(brokerIds.length
+      ? (await Party.find({ _id: { $in: brokerIds } }).select('name').lean()).map((b) => upper(b.name)).filter(Boolean)
+      : []);
+    const pickedStations = new Set(stations.map(upper));
+    const pickedHastes = new Set(hastes.map(upper));
+    const partyInPickedLists = (p) => {
+      if (!p) return false;
+      if (brokerIds.length && !((p.brokerId && brokerIds.map(String).includes(String(p.brokerId)))
+        || (p.broker && pickedBrokerNames.has(upper(p.broker))))) return false;
+      if (isReceivable && stations.length && !pickedStations.has(upper(p.city || p.station))) return false;
+      if (isReceivable && hastes.length && !pickedHastes.has(upper(p.haste))) return false;
+      return true;
+    };
+
     // (JSM process view: ledger rows only, CR-DR; job work view: also T_UNADJUST ACC_BILL A, as the purchase one)
     const unadjParties = new Set();
     const addUnadjusted = async (byParty, { receivable, withOpening = true }) => {
@@ -545,7 +563,7 @@ class ReportService {
       const partyOfLedger = new Map(ledgers.map((l) => [String(l._id), String(l.linkedPartyId)]));
       const addRow = (pid, row) => {
         const bucket = byParty.get(pid);
-        if (!bucket || Math.abs(row.outstanding) < 0.005) return;
+        if (!bucket || !partyInPickedLists(bucket.party) || Math.abs(row.outstanding) < 0.005) return;
         unadjParties.add(pid);
         bucket.partyTotal = round2(bucket.partyTotal + row.outstanding);
         bucket.invoices.push({
