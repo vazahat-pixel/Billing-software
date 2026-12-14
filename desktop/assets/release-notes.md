@@ -1,3 +1,10 @@
+- v1.0.29:
+  - Full Excel Migration: bring a whole company from Tally, Busy, Marg or any software with one Excel template. A wrong or unclear row stops the import and shows the sheet and row.
+  - Report dates follow the year chosen with Change Year (F2), as JSM: From is its first day, To is today, or the last day of a finished year.
+  - Bank Reconciliation as JSM, with a clear date on every bank line.
+  - Job Receipt and Mill Receive open bill by bill, with Add / Less, TDS and Round Off.
+  - Change Year and Settings keep the same working year; a date box is typed from the part you click.
+  - Admin: books and GST slabs for every company.
 - v1.0.28:
   - Reports look like JSM: every tab and tick-list (party, broker, book, station, haste, transport, salesman, area), party list with address and city, JSM print heading, JSM column layouts for mill, job work, GST and stock screens, and JSM's screen defaults.
   - Purchase item detail shows TDS % and TDS amount; sales / purchase return detail uses JSM's own columns.
