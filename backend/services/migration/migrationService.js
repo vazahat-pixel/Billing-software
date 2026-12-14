@@ -22,18 +22,33 @@ const UPLOAD_DIR = process.env.MIGRATION_UPLOAD_DIR || path.join(os.tmpdir(), 'b
 const model = (n) => require(`../../models/${n}`);
 const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+/**
+ * A company made with Company > New Company sits in another company's group: parties, items, books and
+ * warehouses are read from the group's main company there, so imported masters would not show (outstanding
+ * lists nobody, party list empty). An import goes only into a group's main company: a new sign-up.
+ */
+async function assertMainCompany(companyId) {
+  const Company = model('Company');
+  const co = await Company.findById(companyId).select('masterCompanyId').lean();
+  if (co?.masterCompanyId && String(co.masterCompanyId) !== String(companyId)) {
+    throw AppError.badRequest('This company was made with Company > New Company, so it shares parties, items and books with your main company and imported data would not show in reports. Sign up a new login (new email) for this company and import there.');
+  }
+}
+
 /** Transactions that must not exist for an import (masters may). */
 async function assertCompanyEmpty(companyId) {
+  await assertMainCompany(companyId);
   const found = [];
   for (const n of ['Sales', 'Purchase', 'Job', 'PaymentVoucher', 'AccountingEntry', 'InventoryLot', 'DebitCreditNote', 'ReturnInvoice']) {
     const c = await model(n).collection.countDocuments({ companyId: new mongoose.Types.ObjectId(String(companyId)) });
     if (c > 0) found.push(`${n}: ${c}`);
   }
   // system ledgers seeded at sign-up post nothing; an entry would be a real transaction
-  if (found.length) throw AppError.badRequest(`Old data can only be imported into a company with no transactions yet (found ${found.join(', ')}). Create a new company for the import.`);
+  if (found.length) throw AppError.badRequest(`Old data can only be imported into a company with no transactions yet (found ${found.join(', ')}). Sign up a new login (new company) for the import.`);
 }
 
 async function createRun({ companyId, userId, source = 'JSM' }) {
+  await assertMainCompany(companyId);
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
   const run = await MigrationRun.create({ companyId, userId, source, status: 'created' });
   run.filePath = path.join(UPLOAD_DIR, `${run._id}.ndjson.gz`);
