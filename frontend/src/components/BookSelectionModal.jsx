@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { getDefaultBooksForModule } from '../utils/defaultBooks';
+import { getBooksForModule } from '../utils/defaultBooks';
+import { useGlobalMasters, globalBooksFor } from '../utils/globalMasters';
 import useStore from '../store/useStore';
 
 /**
@@ -13,13 +14,11 @@ import useStore from '../store/useStore';
 const BookSelectionModal = ({ isOpen, onClose, moduleName, onSelectBook, bookFilter = null }) => {
   const { fetchBooksByModule, books: storeBooks, ledgers } = useStore();
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const globalMasters = useGlobalMasters();
 
   const books = useMemo(() => {
     if (!moduleName) return [];
-    let list = storeBooks.filter((b) => b.module === moduleName);
-    if (!list.length) {
-      list = getDefaultBooksForModule(moduleName);
-    }
+    let list = getBooksForModule(moduleName, storeBooks, ledgers, globalBooksFor(globalMasters, moduleName));
 
     const isCashOrBank = ['receipt', 'payment', 'cashBook', 'bankBook', 'cashPayment', 'cashReceipt'].includes(moduleName);
     if (isCashOrBank && Array.isArray(ledgers) && ledgers.length > 0) {
@@ -43,7 +42,7 @@ const BookSelectionModal = ({ isOpen, onClose, moduleName, onSelectBook, bookFil
       if (filtered.length > 0) return filtered;
     }
     return list;
-  }, [moduleName, storeBooks, ledgers, bookFilter]);
+  }, [moduleName, storeBooks, ledgers, bookFilter, globalMasters]);
 
   // Open instantly with cached/default list; refresh quietly in background
   useEffect(() => {

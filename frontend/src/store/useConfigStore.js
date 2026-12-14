@@ -118,6 +118,7 @@ const useConfigStore = create((set, get) => ({
       bundleVersion: bundle.bundleVersion || null,
       lastSyncedAt: new Date().toISOString(),
       companySettings,
+      financialYear: companySettings?.financialYear || get().financialYear,
     });
   },
 
@@ -146,7 +147,7 @@ const useConfigStore = create((set, get) => ({
             },
           }
         : s.company;
-      return { companySettings: next, company };
+      return { companySettings: next, company, financialYear: next.financialYear || s.financialYear };
     });
   },
 

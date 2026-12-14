@@ -92,6 +92,13 @@ async function run(companyId, p = {}) {
   };
 }
 
-async function options() { return {}; }
+/** The screen's "Opening Balance (Rs.)" box shows the OPENING STOCK account's opening, as JSM fills it. */
+async function options(companyId) {
+  const LedgerMaster = require('../../../models/LedgerMaster');
+  const led = await LedgerMaster.find({ companyId, isDeleted: { $ne: true }, name: /^OPENING\s*STOCK\b/i })
+    .select('name openingBalance openingBalanceType').lean();
+  const openingStock = round2(led.reduce((s, l) => s + (String(l.openingBalanceType || 'Dr') === 'Cr' ? -1 : 1) * Number(l.openingBalance || 0), 0));
+  return { openingStock };
+}
 
 module.exports = { run, options };

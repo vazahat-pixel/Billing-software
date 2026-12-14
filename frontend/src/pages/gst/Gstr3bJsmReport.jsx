@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MonthSelect } from '../../jsm/JsmMonthPicker';
 import Modal from '../../components/ui/Modal';
@@ -7,7 +8,6 @@ import { notifyError } from '../../utils/notify';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dmy = (d) => { const t = new Date(d); return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`; };
-const fyStart = (d) => new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1);
 const num = (n) => (Number(n) || 0).toFixed(2);
 const W = { name: 34, c: 13 };
 const pad = (s, n) => String(s).slice(0, n).padEnd(n);
@@ -156,9 +156,8 @@ export function build3bText({ company, gstin, from, to, kind, data }) {
 
 /** JSM's "GSTR-3B MONTHLY RETURN" window: type, From/To, With Rcm, Excel / Mail / Screen / Print / Exit. */
 const Gstr3bJsmReport = ({ isOpen, onClose }) => {
-  const today = useMemo(() => new Date(), []);
-  const [from, setFrom] = useState(() => iso(fyStart(today)));
-  const [to, setTo] = useState(() => iso(today));
+  const [from, setFrom] = useState(() => workingPeriod().from);
+  const [to, setTo] = useState(() => workingPeriod().to);
   const [kind, setKind] = useState('Regular');
   const [withRcm, setWithRcm] = useState(false);
   const [text, setText] = useState('');
@@ -169,7 +168,7 @@ const Gstr3bJsmReport = ({ isOpen, onClose }) => {
   const screenBtn = useRef(null);
   const [showReport, setShowReport] = useState(false);
 
-  useEffect(() => { if (!isOpen) { setText(''); setShowReport(false); } }, [isOpen]);
+  useEffect(() => { if (isOpen) { const p = workingPeriod(); setFrom(p.from); setTo(p.to); } else { setText(''); setShowReport(false); } }, [isOpen]);
 
   const run = async () => {
     setLoading(true);

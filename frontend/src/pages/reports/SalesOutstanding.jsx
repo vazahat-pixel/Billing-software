@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import ErpWindowedModal from '../../components/erp/ErpWindowedModal';
 import useStore from '../../store/useStore';
@@ -8,7 +9,6 @@ import { downloadCsv, fmtDate } from '../../utils/reportExport';
 import { openOutstandingScreenPdf } from '../../utils/screenPdf';
 import { reportApi } from '../../api/report.api';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
 
 const money = (n) =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -29,7 +29,7 @@ const SalesOutstanding = ({ isOpen, onClose, initialPartyId = '', initialType = 
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState({});
   const [osType, setOsType] = useState('receivable');
-  const [asOn, setAsOn] = useState(todayISO());
+  const [asOn, setAsOn] = useState(() => workingPeriod().to);
   const [partyId, setPartyId] = useState('');
   const [minDays, setMinDays] = useState('');
   const [showZero, setShowZero] = useState(false);

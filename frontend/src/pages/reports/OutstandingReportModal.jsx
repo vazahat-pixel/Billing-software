@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import ErpWindowedModal from '../../components/erp/ErpWindowedModal';
 import useStore from '../../store/useStore';
@@ -12,11 +13,8 @@ const todayDMY = () => {
   const d = new Date();
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 };
-const fyStartISO = () => {
-  const y = new Date().getFullYear();
-  const m = new Date().getMonth();
-  return `${m >= 3 ? y : y - 1}-04-01`;
-};
+const fyStartISO = () => workingPeriod().from;
+const fyToISO = () => workingPeriod().to;
 const dmy = (d) => {
   if (!d) return '';
   const dt = new Date(d);
@@ -126,17 +124,24 @@ const OutstandingReportModal = ({
 
   /* ── dates & top controls ── */
   const [billDateFrom, setBillDateFrom] = useState('2000-04-01');
-  const [billDateTo, setBillDateTo] = useState(todayISO());
-  const [paidDateFrom, setPaidDateFrom] = useState(fyStartISO());
-  const [paidDateTo, setPaidDateTo] = useState(todayISO());
+  const [billDateTo, setBillDateTo] = useState(fyToISO);
+  const [paidDateFrom, setPaidDateFrom] = useState(fyStartISO);
+  const [paidDateTo, setPaidDateTo] = useState(fyToISO);
+  useEffect(() => {
+    if (!isOpen) return;
+    const p = workingPeriod();
+    setBillDateTo(p.to);
+    setPaidDateFrom(p.from);
+    setPaidDateTo(p.to);
+  }, [isOpen]);
   const [usePaidDate, setUsePaidDate] = useState(false);
   // GroupBy combos list the months under "None": picking one keeps the grouping at None and sets the
   // Bill Date From / To to that month (as the other JSM reports).
   const [groupMonth, setGroupMonth] = useState({});
   const fyMonths = useMemo(() => {
-    const n = new Date();
-    return monthOptions(n.getMonth() >= 3 ? n.getFullYear() : n.getFullYear() - 1);
-  }, []);
+    void isOpen; // the year may be changed between two openings
+    return monthOptions(workingPeriod().year);
+  }, [isOpen]);
   const groupSelectProps = (slot, value, setValue) => {
     const picked = value === 'None' ? fyMonths.find((o) => o.key === groupMonth[slot] && o.from === billDateFrom && o.to === billDateTo) : null;
     return {

@@ -5,6 +5,8 @@ export const accountingApi = {
   listLedgers: (params) => unwrap(get('/accounting/ledgers', params)).then((d) => asArray(d, ['ledgers'])),
   createLedger: (body) => unwrap(post('/accounting/ledgers', body)),
   statement: (ledgerId, params) => unwrap(get(`/accounting/ledgers/${ledgerId}/statement`, params)),
+  /** Bank reconciliation: [{ id, clearDate: 'YYYY-MM-DD' | null }] */
+  setClearDates: (updates) => unwrap(put('/accounting/payments/clear-dates', { updates })),
   /** Returns full envelope { data: voucher, discountNotes: [] } */
   payments: (body) => request('post', '/accounting/payments', { data: body }),
   /** Returns full envelope { data: voucher, discountNotes: [] } */

@@ -24,6 +24,7 @@ import {
   lineShortagePct,
 } from './jobReceiptCalc';
 import JobLotLookupModal from './JobLotLookupModal';
+import { buildReceiptBills, pqkOf, storedBillTotals, billYmd } from './receiptBills';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -69,7 +70,7 @@ const emptyFooter = () => ({
 });
 
 const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = null, initialJobId = null }) => {
-  const { jobWorkEntries, parties, fetchJobs, fetchParties, receiveFromMill } = useStore();
+  const { jobWorkEntries, parties, items: storeItems, fetchJobs, fetchParties, receiveFromMill } = useStore();
 
   const [mode, setMode] = useState('Add');
   const [findOpen, setFindOpen] = useState(false);
@@ -78,6 +79,8 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
   const findInputRef = useRef(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [selectedReceiptId, setSelectedReceiptId] = useState('');
+  // the bill on screen when it is a JSM bill (one Serial = one bill, its lines may be on several challans)
+  const [viewBill, setViewBill] = useState(null);
   const [header, setHeader] = useState(emptyHeader(selectedBook));
   const [footer, setFooter] = useState(emptyFooter());
   const [lines, setLines] = useState([blankLine()]);
@@ -106,6 +109,9 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       return new Date(a.receiveDate || a.issueDate || a.createdAt || 0) - new Date(b.receiveDate || b.issueDate || b.createdAt || 0);
     });
   }, [jobOnlyEntries]);
+
+  // what +/- and the opening record walk through: bill by bill, as JSM
+  const receiptBills = useMemo(() => buildReceiptBills(jobOnlyEntries), [jobOnlyEntries]);
 
   const filteredReceipts = useMemo(() => {
     const q = findSearch.trim().toLowerCase();
@@ -193,12 +199,14 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       if ((prevKey || nextKey) && !e.ctrlKey && !e.altKey && mode === 'View') {
         e.preventDefault();
         e.stopPropagation();
-        const list = sortedReceipts || [];
+        const list = receiptBills || [];
         if (!list.length) return;
-        const currentIdx = list.findIndex((j) => String(j._id || j.id) === String(selectedReceiptId));
+        const currentIdx = viewBill
+          ? list.findIndex((b) => b.key === viewBill.key)
+          : list.findIndex((b) => b.fromJob && String(b.jobId) === String(selectedReceiptId));
         let nextIdx = currentIdx + (prevKey ? -1 : 1);
         if (currentIdx === -1) nextIdx = prevKey ? list.length - 1 : 0;
-        if (nextIdx >= 0 && nextIdx < list.length) loadReceipt(list[nextIdx]._id || list[nextIdx].id, 'View');
+        if (nextIdx >= 0 && nextIdx < list.length) loadBill(list[nextIdx]);
         return;
       }
       if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && mode === 'View') {
@@ -218,6 +226,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
         if (selectedReceiptId && mode === 'View') {
           e.preventDefault();
           e.stopPropagation();
+          if (viewBill) { toast.info('This bill came from JSM: it is shown as saved there (view only)'); return; }
           setMode('Edit');
           toast.info('Switched to Edit mode');
         }
@@ -227,7 +236,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, selectedReceiptId, mode, findOpen, lotLookupOpen, accountModal, sortedReceipts]);
+  }, [isOpen, selectedReceiptId, mode, findOpen, lotLookupOpen, accountModal, sortedReceipts, receiptBills, viewBill]);
 
   useEffect(() => {
     if (isOpen && mode === 'View') {
@@ -255,19 +264,16 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
     }
 
     const existingJobs = (state.jobWorkEntries || []).filter(isJobWorkEntry);
-    const list = existingJobs
-      .filter((j) => j.status === 'Received' || j.status === 'Partial')
-      .sort((a, b) => {
-        const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
-        const numB = parseInt(String(b.billChNo || b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
-        if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
-        return new Date(a.receiveDate || a.issueDate || a.createdAt || 0) - new Date(b.receiveDate || b.issueDate || b.createdAt || 0);
-      });
-    const latest = list[list.length - 1];
-    // opened from a ledger row: that bill's challan, otherwise the latest receipt
+    // opened from a ledger row: the bill on that challan, otherwise the latest bill (bill by bill, as JSM)
+    const bills = buildReceiptBills(existingJobs);
     const wanted = initialJobId ? existingJobs.find((j) => String(j._id || j.id) === String(initialJobId)) : null;
-    if (wanted) loadReceipt(wanted._id || wanted.id, 'View');
-    else if (latest) loadReceipt(latest._id || latest.id, 'View');
+    const wantedBill = wanted
+      ? bills.find((b) => b.bill && (wanted.processBills || []).includes(b.bill))
+        || bills.find((b) => b.lines.some((l) => String(l.job._id || l.job.id) === String(initialJobId)))
+      : null;
+    if (wantedBill) loadBill(wantedBill);
+    else if (wanted) loadReceipt(wanted._id || wanted.id, 'View');
+    else if (bills.length) loadBill(bills[bills.length - 1]);
 
     const backgroundTasks = [];
     if (!hasMasters) backgroundTasks.push(fetchParties?.());
@@ -396,7 +402,14 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
     });
   }, [pendingJobs, header.partyId, parties]);
 
-  const calc = useMemo(() => calcJobReceipt(lines, footer, header), [lines, footer, header]);
+  const calc = useMemo(() => {
+    const c = calcJobReceipt(lines, footer, header);
+    // a JSM bill on screen shows the totals JSM stored (TDS rounded, Net after round off), not a re-calculation
+    const stored = viewBill && mode === 'View' ? storedBillTotals(viewBill) : null;
+    if (!stored) return c;
+    const amtByLine = new Map(viewBill.lines.map(({ receipt }, i) => [i, Number(receipt?.amount) || 0]));
+    return { ...c, ...stored, linesWithAmt: c.linesWithAmt.map((l, i) => ({ ...l, jobAmt: amtByLine.get(i) ?? l.jobAmt })) };
+  }, [lines, footer, header, viewBill, mode]);
 
   const gridTotals = useMemo(
     () =>
@@ -534,6 +547,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
   const handleNew = () => {
     setMode('Add');
+    setViewBill(null);
     setSelectedReceiptId('');
     setFindOpen(false);
     const nextSr = getNextSerialNo();
@@ -551,10 +565,12 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
   const handleEdit = () => {
     if (!selectedReceiptId) return toast.warning('Find a receipt to edit');
+    if (viewBill) return toast.info('This bill came from JSM: it is shown as saved there (view only)');
     setMode('Edit');
   };
 
   const handleCancel = () => {
+    if (viewBill) { loadBill(viewBill); return; }
     if (selectedReceiptId) {
       loadReceipt(selectedReceiptId, 'View');
       setMode('View');
@@ -566,9 +582,66 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
     }
   };
 
+  /** Show one bill: a JSM bill with its own lines and stored footer, or a challan saved here as before. */
+  const loadBill = (b) => {
+    if (!b) return;
+    if (b.fromJob) { loadReceipt(b.jobId, 'View'); return; }
+    const first = b.lines[0]?.job;
+    const jsm = b.bill?.jsm || {};
+    setSelectedReceiptId(String(first?._id || first?.id || ''));
+    setViewBill(b);
+    setMode('View');
+    const igst = Number(b.bill?.igst) || 0;
+    setHeader({
+      serialNo: b.serialNo || jsm.serialNo || '',
+      date: billYmd(b.date) || today(),
+      reverseCharge: String(jsm.rcm || '').toLowerCase() === 'yes' ? 'Yes' : 'No',
+      billChNo: b.billNo || '',
+      broker: '',
+      hsnCd: jsm.hsn || '',
+      type: igst > 0 ? 'INVOICE OUT STATE' : 'INVOICE IN STATE',
+      partyId: b.partyId || '',
+      gstin: first?.workerId?.gstin || '',
+      book: selectedBook || 'JOB WORK RECEIVE BOOK',
+    });
+    const pct = (v) => (Number(v) ? Number(v).toFixed(2) : '');
+    const amt = (v) => (Number(v) ? String(v) : '');
+    const gstPer = (Number(jsm.sgstPer) || 0) + (Number(jsm.cgstPer) || 0) || Number(jsm.igstPer) || 0;
+    setFooter({
+      ...emptyFooter(),
+      addLabel: pct(jsm.per1), addAmt: amt(jsm.amt1),
+      lessLabel: pct(jsm.per2), lessAmt: amt(jsm.amt2),
+      otherLess1Label: pct(jsm.per3), otherLess1Amt: amt(jsm.amt3),
+      otherLess2Label: pct(jsm.per4), otherLess2Amt: amt(jsm.amt4),
+      tdsOnAmount: amt(jsm.onTdsAmt), tdsPercent: Number(jsm.tdsPer) ? String(jsm.tdsPer) : '',
+      dueDays: jsm.dueDays ? String(jsm.dueDays) : '', dueDate: billYmd(jsm.dueDate) && jsm.dueDays ? billYmd(jsm.dueDate) : '',
+      remark: jsm.remark1 || '',
+      taxRate: gstPer ? String(gstPer) : (b.bill ? '0' : '5'),
+      roundOff: amt(jsm.roundOff),
+      rcmCharge: amt(jsm.rcmAmt),
+    });
+    const itemName = (id) => (storeItems || []).find((it) => String(it._id || it.id) === String(id))?.name || '';
+    setLines(b.lines.map(({ job, receipt: r }, i) => {
+      const line = jobToLine(job);
+      return {
+        ...line,
+        id: `${line.id}-${i}`,
+        finishItem: itemName(r.itemId) || line.finishItem,
+        issuePcsRef: r.pcs ?? '',
+        issueMtsRef: r.greyQty ?? r.sndQty ?? '',
+        recPcs: r.pcs ?? '',
+        recMts: r.finishQty ?? r.recQty ?? '',
+        jRate: Number(r.rate) ? Number(r.rate).toFixed(2) : '',
+        pqk: pqkOf(r),
+        jobAmt: Number(r.amount) || 0,
+      };
+    }));
+  };
+
   const loadReceipt = (jobId, targetMode = 'Edit') => {
     const job = jobOnlyEntries.find((j) => String(j._id || j.id) === String(jobId));
     if (!job) return;
+    setViewBill(null);
     setSelectedReceiptId(jobId);
     setMode(targetMode);
     const receiptIdx = sortedReceipts.findIndex((j) => String(j._id || j.id) === String(jobId));
@@ -905,7 +978,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           placeholder="9988"
                         />
                       </div>
-                      <div className="classic-erp-field">
+                      <div className="classic-erp-field erp-jrec-type-field">
                         <span className="classic-erp-label red-label">TYPE</span>
                         <ERPSelect
                           className="classic-erp-select"

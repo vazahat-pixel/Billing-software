@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { monthOptions } from '../../jsm/JsmMonthPicker';
 import { openPickerOnEnter, pickedFromList, forgetPicker } from '../../utils/selectEnterPicker';
@@ -7,7 +8,6 @@ import { notifyError } from '../../utils/notify';
 import { toast } from '../../store/useToastStore';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const fyStart = (d) => new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1);
 const dmy = (v) => { if (!v) return ''; const t = new Date(v); return Number.isNaN(t.getTime()) ? v : `${String(t.getDate()).padStart(2, '0')}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][t.getMonth()]}-${t.getFullYear()}`; };
 const n2 = (v) => (Number(v) || 0).toFixed(2);
 
@@ -153,9 +153,8 @@ const Grid = ({ cols, rows, tab, onOpenInvoice }) => {
 export { COLS_MAP as GSTR1_COLS_MAP, flat as flatGstr1 };
 const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
   const { fetchGstr1 } = useStore();
-  const today = useMemo(() => new Date(), []);
-  const [from, setFrom] = useState(() => iso(fyStart(today)));
-  const [to, setTo] = useState(() => iso(today));
+  const [from, setFrom] = useState(() => workingPeriod().from);
+  const [to, setTo] = useState(() => workingPeriod().to);
   const [tab, setTab] = useState('B2B');
   const [gstSlab, setGstSlab] = useState(true);
   const [hsnDesc, setHsnDesc] = useState(false);
@@ -164,14 +163,14 @@ const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => { if (!isOpen) setData(null); }, [isOpen]);
+  useEffect(() => { if (isOpen) { const p = workingPeriod(); setFrom(p.from); setTo(p.to); } else setData(null); }, [isOpen]);
 
   // Month box (JSM's "None" combo): None = the dates as typed; a month / the full year fills From / To.
   const months = useMemo(() => {
     const d = new Date(`${from}T00:00:00`);
-    const y = Number.isNaN(d.getTime()) ? fyStart(today).getFullYear() : (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+    const y = Number.isNaN(d.getTime()) ? workingPeriod().year : (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1);
     return monthOptions(y);
-  }, [from, today]);
+  }, [from]);
   const monthKey = months.find((o) => o.from === from && o.to === to)?.key || '';
 
   // Keyboard, as in JSM: Enter goes box to box (a radio group is one stop) and ends on LoadData, where

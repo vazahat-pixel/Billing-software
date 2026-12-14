@@ -310,7 +310,9 @@ export function advanceGridLine(currentEl) {
   const idx = focusable.indexOf(currentEl);
   if (idx === -1 || idx < focusable.length - 1) return false;
 
-  const rows = Array.from(grid.querySelectorAll('tbody tr'));
+  // only real lines: a filler / "click to add a line" row after the last line has nothing to type in
+  const isLine = (r) => !r.hasAttribute('data-add-line') && getFocusableElements(r).length > 0;
+  const rows = Array.from(grid.querySelectorAll('tbody tr')).filter((r) => r === row || isLine(r));
   const rowIdx = rows.indexOf(row);
   if (rowIdx >= 0 && rowIdx < rows.length - 1) {
     return focusLineStart(rows[rowIdx + 1]);
@@ -320,7 +322,7 @@ export function advanceGridLine(currentEl) {
   if (!addBtn || addBtn.disabled) return false;
   addBtn.click();
   setTimeout(() => {
-    const fresh = grid.querySelectorAll('tbody tr');
+    const fresh = Array.from(grid.querySelectorAll('tbody tr')).filter(isLine);
     focusLineStart(fresh[fresh.length - 1]);
   }, 50);
   return true;

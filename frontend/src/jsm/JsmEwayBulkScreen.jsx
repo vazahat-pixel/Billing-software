@@ -1,3 +1,4 @@
+import { workingPeriod } from '../utils/workingPeriod';
 import React, { useEffect, useMemo, useState } from 'react';
 import ErpWindowedModal from '../components/erp/ErpWindowedModal';
 import JsmFormDialog from './JsmFormDialog';
@@ -37,12 +38,11 @@ export default function JsmEwayBulkScreen({ isOpen, onClose }) {
 
   useEffect(() => {
     if (!isOpen) return;
-    const now = new Date();
-    const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const p = workingPeriod();
     setRows([]);
     setState({
-      txt_dt_from: toDisplayDate(`${y}-04-01`),
-      txt_dt_to: toDisplayDate(now.toISOString().slice(0, 10)),
+      txt_dt_from: toDisplayDate(p.from),
+      txt_dt_to: toDisplayDate(p.to),
       cbo_book_select: 'All',
     });
     loadForms().then(setForms);

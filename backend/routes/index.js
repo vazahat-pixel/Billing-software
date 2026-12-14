@@ -92,6 +92,8 @@ router.use('/stage8', require('./stage8Commercial.routes'));
 router.use('/admin', adminRoutes);
 router.use('/users', userRoutes);
 router.use('/config', configRoutes);
+// books / GST slabs the super admin keeps for every company (read-only here)
+router.get('/global-masters', require('../controllers/globalMaster.controller').list);
 
 // Hybrid cloud sync (additive — does not replace existing CRUD)
 router.use('/sync', require('./sync.routes'));

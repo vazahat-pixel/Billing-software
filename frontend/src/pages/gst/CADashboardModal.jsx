@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { SkeletonDashboard } from '../../components/ui/loaders';
 
+const NO_CA_FLAGS = Object.freeze({});
+
 const fmt = (n) => `₹ ${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN') : '—');
 const num = (n) => Number(n) || 0;
@@ -126,7 +128,8 @@ const moneyCols = (extra = []) => ([
 
 const CADashboardModal = ({ isOpen, onClose, onOpenGstr1, onOpenGstr2, onOpenGstr3b }) => {
   const { fetchCADashboard, fetchTrialBalance, user } = useStore();
-  const caFlags = useConfigStore((s) => s.companySettings?.caDesk || {});
+  // a fixed empty object: a new {} on every read made React re-render forever (blank screen for a CA login)
+  const caFlags = useConfigStore((s) => s.companySettings?.caDesk) || NO_CA_FLAGS;
   const isCa = user?.companyRole === 'ca';
   const [pwd, setPwd] = useState({ current: '', next: '' });
   const [month, setMonth] = useState(() => {

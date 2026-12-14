@@ -3,6 +3,7 @@ import { authApi } from '../../api/auth.api';
 import useStore from '../../store/useStore';
 import useConfigStore from '../../store/useConfigStore';
 import { toast } from '../../store/useToastStore';
+import { fyLabelOf } from '../../utils/workingYear';
 import { stateCodeFromGstin, stateNameFromCode } from '../../utils/gstStateCodes';
 import { X, Search, Landmark, Minus, Square } from 'lucide-react';
 
@@ -346,7 +347,10 @@ export default function CompanyMasterModal({ isOpen, initialCompanyId, onClose }
 
         // If this is the active company, sync in store
         if (String(targetId) === String(user?.companyId)) {
+          const fyPatch = updated.fyFrom ? { financialYear: fyLabelOf(updated.fyFrom) } : {};
+          useStore.getState().patchUserSettings(fyPatch);
           patchCompanySettings({
+            ...fyPatch,
             legalName: updated.name,
             shortName: updated.shortName,
             gstin: updated.gstin,

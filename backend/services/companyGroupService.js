@@ -112,6 +112,12 @@ function extractCompanyMeta(body = {}) {
   };
 }
 
+/** '2026-04-01' -> '2026-27', the form the Settings screen and the status bar use. */
+function fyLabel(from) {
+  const y = Number(String(from || '').slice(0, 4));
+  return y ? `${y}-${String((y + 1) % 100).padStart(2, '0')}` : '';
+}
+
 async function syncCompanySettings(companyId, name, meta, workType, fyFrom) {
   const bank = meta.bankDetail || {};
   await CompanySettings.findOneAndUpdate(
@@ -149,7 +155,7 @@ async function syncCompanySettings(companyId, name, meta, workType, fyFrom) {
       upiId: bank.upiId || '',
       tdsEnabled: meta.tdsApplicable === 'Yes',
       tcsEnabled: meta.tcsApplicable === 'Yes',
-      financialYear: String(fyFrom || '').slice(0, 4),
+      financialYear: fyLabel(fyFrom),
       coDataPath: meta.coDataPath || '',
       coType: meta.coType || 'TEXT',
       offlineModeEnabled: true,

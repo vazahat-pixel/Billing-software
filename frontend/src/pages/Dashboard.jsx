@@ -32,7 +32,8 @@ import { showDevTools, DEV_ONLY_MENU_LABELS } from '../utils/showDevTools';
 import BookSelectionModal from '../components/BookSelectionModal';
 import ErpKeyboardHintBar, { APP_KEYBOARD_HINTS } from '../components/erp/ErpKeyboardHintBar';
 import JsmStatusBar from '../components/erp/JsmStatusBar';
-import { getDefaultBooksForModule } from '../utils/defaultBooks';
+import { getBooksForModule } from '../utils/defaultBooks';
+import { useGlobalMasters, globalBooksFor } from '../utils/globalMasters';
 import CompanySettingsModal from './settings/CompanySettingsModal';
 import ReportsHub from './reports/ReportsHub';
 import DataRecordsHub from './records/DataRecordsHub';
@@ -61,6 +62,7 @@ import SalesModal from './sales/SalesModal';
 import PurchaseModal from './purchase/PurchaseModal';
 import CashBankBookModal from './accounting/CashBankBookModal';
 import LedgerModal from './LedgerModal';
+import BankReconciliationModal from './accounting/BankReconciliationModal';
 import IssueModal from './jobwork/IssueModal';
 import ReceiveModal from './jobwork/ReceiveModal';
 import UpdateModal from './jobwork/UpdateModal';
@@ -203,12 +205,16 @@ const idOf = (value) => {
 
 const ledgerRefId = (row) => idOf(row?.refId);
 
+// The clicked row's own id wins; the bill / voucher number is only a fallback when the id is not
+// found (numbers repeat across books and between receipts and payments).
+const findByIdThenNo = (list, refId, matchNo) => {
+   const arr = list || [];
+   return (refId && arr.find((x) => idOf(x._id || x.id) === refId)) || arr.find(matchNo) || null;
+};
+
 async function resolveSaleDoc(sales, refId, docNo) {
    const cleanDoc = String(docNo || '').trim();
-   const found = (sales || []).find((s) =>
-      (refId && idOf(s._id || s.id) === refId) ||
-      (cleanDoc && (s.invoiceNo === cleanDoc || s.billNo === cleanDoc))
-   );
+   const found = findByIdThenNo(sales, refId, (s) => cleanDoc && (s.invoiceNo === cleanDoc || s.billNo === cleanDoc));
    if (Array.isArray(found?.items) && found.items.length) return found;
    const id = idOf(found?._id || found?.id) || refId || cleanDoc;
    if (!id) return null;
@@ -222,10 +228,7 @@ async function resolveSaleDoc(sales, refId, docNo) {
 
 async function resolvePurchaseDoc(purchases, refId, docNo) {
    const cleanDoc = String(docNo || '').trim();
-   const found = (purchases || []).find((p) =>
-      (refId && idOf(p._id || p.id) === refId) ||
-      (cleanDoc && (p.invoiceNo === cleanDoc || p.billNo === cleanDoc || p.supplierInvoiceNo === cleanDoc))
-   );
+   const found = findByIdThenNo(purchases, refId, (p) => cleanDoc && (p.invoiceNo === cleanDoc || p.billNo === cleanDoc || p.supplierInvoiceNo === cleanDoc));
    if (Array.isArray(found?.items) && found.items.length) return found;
    const id = idOf(found?._id || found?.id) || refId || cleanDoc;
    if (!id) return null;
@@ -305,6 +308,7 @@ function AnimatedCounter({ value, isCurrency = true, duration = 750 }) {
 const Dashboard = () => {
    const navigate = useNavigate();
    const { user, logout, bootstrapMasters, refreshAllData, sales, purchases, inventoryLots, jobWorkEntries, parties, items, plan, fetchDashboardSummary, dashboardSummary, dashboardLoading, vouchers, notes, books: storeBooks, ledgers, fetchBooks } = useStore();
+   const globalMasters = useGlobalMasters();
    const companySettings = useConfigStore((s) => s.companySettings);
    const companyMeta = useConfigStore((s) => s.company);
    const [mobileNarrow, setMobileNarrow] = useState(() =>
@@ -685,10 +689,7 @@ const Dashboard = () => {
 
    const getAvailableBooksForModule = useCallback((key) => {
       const bookMod = BOOK_MODULE_ALIAS[key] || key;
-      let list = (storeBooks || []).filter((b) => b.module === bookMod);
-      if (!list.length) {
-         list = getDefaultBooksForModule(bookMod);
-      }
+      let list = getBooksForModule(bookMod, storeBooks, ledgers, globalBooksFor(globalMasters, bookMod));
 
       // For cash/bank books, also include bank & cash ledgers if not already present as books
       const isCashOrBank = ['receipt', 'payment', 'cashBook', 'bankBook', 'cashPayment', 'cashReceipt'].includes(bookMod);
@@ -723,7 +724,7 @@ const Dashboard = () => {
       }
 
       return list;
-   }, [storeBooks, ledgers]);
+   }, [storeBooks, ledgers, globalMasters]);
 
    // opts.askBook: the user opened the screen (toolbar / menu / hotkey) — ask for the book every time, as
    // JSM does. Opening a particular bill from a ledger / report keeps the book already chosen.
@@ -1509,6 +1510,7 @@ const Dashboard = () => {
       { id: 'helpKeys', label: 'Help', title: 'Keyboard help', small: true },
       { id: 'eway', label: 'E-Way', title: 'E-Way Bill', small: true },
       { id: 'desk', label: 'Desk', title: 'CA Desk', small: true },
+      { id: 'settings', label: 'Settings', title: 'Company Settings (Setup System)', small: true },
    ];
    const showKeyHelp = () => toast.info('1 Sales · 2 Pur · 3 Rec · 4 Pay · Z Trail · 5 M.Iss · 6 M.Rec · 7 J.Iss · 8 J.Rec · 9 Debt O/s · Alt menu · F9 toolbar · F2 year · F3 company. Inside a bill: Enter next field, Ctrl+Enter save, Esc close.');
    const onOpenJobById = (id) => {
@@ -1624,6 +1626,7 @@ const Dashboard = () => {
       else if (t.id === 'update') refreshAllData().then(() => toast.success('All data refreshed.'));
       else if (t.id === 'eway') openGstReport('ewayStatus');
       else if (t.id === 'desk') toggleModal('caDashboard', true);
+      else if (t.id === 'settings') openSettings('appearance');
       else toggleModal(t.id, true, { askBook: true });
    };
    const runToolbarItemRef = useRef(runToolbarItem);
@@ -2475,6 +2478,7 @@ const Dashboard = () => {
             }}
          />
          <ProcessUpdateModal isOpen={modals.updateJob} onClose={() => toggleModal('updateJob', false)} />
+         <BankReconciliationModal isOpen={!!modals.bankRecon} onClose={() => toggleModal('bankRecon', false)} />
          <LedgerModal
             isOpen={modals.ledger}
             onClose={() => {
@@ -2491,7 +2495,7 @@ const Dashboard = () => {
             onOpenPayment={(data) => {
                const docNo = data?.voucherNo || data?.docNo || data?.row?.billVoucherNo || '';
                const refId = ledgerRefId(data?.row);
-               const found = (vouchers || []).find(v => (refId && idOf(v._id || v.id) === refId) || (docNo && (v.voucherNo === docNo || v.billNo === docNo)));
+               const found = findByIdThenNo(vouchers, refId, (v) => docNo && (v.voucherNo === docNo || v.billNo === docNo) && (v.voucherType || v.type || 'Payment') === 'Payment');
                const vId = found?._id || refId || null;
                setVoucherInitialId(vId);
                               const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CPV') || (found && found.bookKind === 'cash');
@@ -2521,7 +2525,7 @@ const Dashboard = () => {
             onOpenReceipt={(data) => {
                const docNo = data?.voucherNo || data?.docNo || data?.row?.billVoucherNo || '';
                const refId = ledgerRefId(data?.row);
-               const found = (vouchers || []).find(v => (refId && idOf(v._id || v.id) === refId) || (docNo && (v.voucherNo === docNo || v.billNo === docNo)));
+               const found = findByIdThenNo(vouchers, refId, (v) => docNo && (v.voucherNo === docNo || v.billNo === docNo) && (v.voucherType || v.type || 'Receipt') === 'Receipt');
                const vId = found?._id || refId || null;
                setVoucherInitialId(vId);
                               const isCash = String(data?.row?.particulars || '').toLowerCase().includes('cash') || docNo.startsWith('CRV') || (found && found.bookKind === 'cash');

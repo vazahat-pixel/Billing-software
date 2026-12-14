@@ -1,3 +1,4 @@
+import { workingPeriod } from '../utils/workingPeriod';
 import React, { useEffect, useRef, useState } from 'react';
 import ErpWindowedModal from '../components/erp/ErpWindowedModal';
 import JsmFormDialog from './JsmFormDialog';
@@ -15,17 +16,15 @@ const loadBlueprint = () => {
   return blueprintPromise;
 };
 
-function financialYear(now = new Date()) {
-  const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-  // `today` is for the screens JSM opens on the current date rather than on the year's range
-  // (its "AsOn Date" and "Current Date" boxes).
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+function financialYear() {
+  // JSM opens a report "From the chosen year's 01/04 To today", and To that year's 31/03 once it is over.
+  const p = workingPeriod();
   return {
-    fyFrom: toDisplayDate(`${y}-04-01`),
-    // JSM opens its report screens "From 01/04 To today", not To the year's last day.
-    fyTo: toDisplayDate(todayIso),
-    fyEnd: toDisplayDate(`${y + 1}-03-31`),
-    today: toDisplayDate(todayIso),
+    fyFrom: toDisplayDate(p.from),
+    fyTo: toDisplayDate(p.to),
+    fyEnd: toDisplayDate(p.end),
+    // for the screens JSM opens on the current date rather than on the year's range ("AsOn Date", "Current Date")
+    today: toDisplayDate(p.today),
   };
 }
 
@@ -64,6 +63,7 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
       .then((opts) => {
         if (!live) return;
         setRawOptions(opts || {});
+        if (config.optionDefaults) setState((s) => ({ ...s, ...config.optionDefaults(opts || {}, s) }));
         const next = {};
         for (const [lv, key] of Object.entries(config.lists || {})) next[lv] = opts?.[key] || [];
         setLists(next);

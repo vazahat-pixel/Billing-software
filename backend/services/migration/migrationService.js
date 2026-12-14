@@ -14,6 +14,7 @@ const AppError = require('../../utils/AppError');
 const { MigrationRun, MigrationRunDocs } = require('../../models/MigrationRun');
 const { scanPackage, loadPackage } = require('./packageReader');
 const { buildPlan } = require('./jsmMapper');
+const { buildJsmPackageFromSheets } = require('./excelToJsm');
 
 const MODELS = ['SubMaster', 'Warehouse', 'Party', 'LedgerMaster', 'Item', 'InventoryLot', 'StockMovement', 'Purchase', 'Sales', 'Job', 'ReturnInvoice', 'DebitCreditNote', 'PaymentVoucher', 'AccountingEntry', 'BillSettlement', 'OpeningUnadjusted', 'TaxDeduction'];
 const BATCH = 1000;
@@ -74,7 +75,7 @@ function onlyZerosAfter(file, from, to) {
   } finally { fs.closeSync(fd); }
 }
 
-async function completeUpload(run, { expectedBytes } = {}) {
+async function completeUpload(run, { expectedBytes, companyName } = {}) {
   if (!fs.existsSync(run.filePath)) throw AppError.badRequest('Nothing was uploaded');
   let size = fs.statSync(run.filePath).size;
   // Desktop 1.0.8 sends its last piece padded with zero bytes up to the full piece size; cut that padding off.
@@ -87,8 +88,43 @@ async function completeUpload(run, { expectedBytes } = {}) {
     run.status = 'invalid'; run.problems = [`Uploaded ${size} bytes, expected ${expectedBytes}`]; await run.save();
     return run;
   }
+  if (run.source === 'EXCEL') {
+    let raw;
+    try {
+      raw = JSON.parse(fs.readFileSync(run.filePath, 'utf8'));
+    } catch {
+      run.status = 'invalid'; run.problems = ['Uploaded Excel data is invalid or incomplete']; await run.save();
+      return run;
+    }
+    return ingestExcelSheets(run, raw.sheets || raw, { companyName: raw.companyName || companyName });
+  }
   const scan = await scanPackage(run.filePath);
   run.header = scan.header ? { format: scan.header.format, source: scan.header.source, extractedAt: scan.header.extractedAt, companies: scan.header.companies } : null;
+  run.problems = scan.problems;
+  run.status = scan.problems.length ? 'invalid' : 'uploaded';
+  await run.save();
+  return run;
+}
+
+/** Convert multi-sheet Excel payload -> JSM v1 gzipped NDJSON package and validate via scanPackage. */
+async function ingestExcelSheets(run, sheets, { companyName } = {}) {
+  if (!['created', 'uploading', 'invalid'].includes(run.status)) throw AppError.badRequest('This import is not accepting uploads');
+  // own state, to tell CGST + SGST from IGST where the sheet gives only the GST %
+  const own = await model('CompanySettings').findOne({ companyId: run.companyId }).select('stateCode gstin').lean();
+  const companyStateCode = Number(own?.stateCode) || Number(String(own?.gstin || '').slice(0, 2)) || 0;
+  const conv = buildJsmPackageFromSheets(sheets, { companyName, companyStateCode });
+  if (conv.errors.length) {
+    run.status = 'invalid';
+    run.problems = conv.errors.slice(0, 100);
+    if (conv.errors.length > 100) run.problems.push(`... and ${conv.errors.length - 100} more. Correct these and upload again.`);
+    await run.save();
+    return run;
+  }
+  fs.mkdirSync(path.dirname(run.filePath), { recursive: true });
+  fs.writeFileSync(run.filePath, conv.ndjsonBuffer);
+  run.uploadedBytes = conv.ndjsonBuffer.length;
+  const scan = await scanPackage(run.filePath);
+  run.header = scan.header ? { format: scan.header.format, source: scan.header.source, extractedAt: scan.header.extractedAt, companies: scan.header.companies, warnings: conv.warnings } : null;
   run.problems = scan.problems;
   run.status = scan.problems.length ? 'invalid' : 'uploaded';
   await run.save();
@@ -105,6 +141,8 @@ async function preview(run, { years } = {}) {
   if (!['uploaded', 'applied'].includes(run.status)) throw AppError.badRequest('Upload the data first');
   const pkg = await loadPackage(run.filePath);
   const plan = buildPlan(filterYears(pkg.tables, years), { companyId: run.companyId });
+  const extraWarn = Array.isArray(run.header?.warnings) ? run.header.warnings : [];
+  if (extraWarn.length) plan.warnings = [...extraWarn, ...plan.warnings];
   return summarise(plan);
 }
 
@@ -384,4 +422,4 @@ function reportCsv(report) {
   return ['Area,Item,JSM,MERN,Difference,Result', ...report.checks.map((c) => [c.area, c.key, c.jsm, c.mern, c.diff, c.ok ? 'OK' : 'MISMATCH'].map(esc).join(','))].join('\r\n');
 }
 
-module.exports = { createRun, getRun, appendChunk, completeUpload, preview, apply, undo, reconcile, reportCsv, assertCompanyEmpty };
+module.exports = { createRun, getRun, appendChunk, completeUpload, ingestExcelSheets, preview, apply, undo, reconcile, reportCsv, assertCompanyEmpty };

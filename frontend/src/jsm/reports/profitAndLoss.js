@@ -21,6 +21,8 @@ export default {
     Txt_AsOnDate: fyTo,
     txt_cl_rs: '0',
   }),
+  // JSM shows the Opening Stock already filled in
+  optionDefaults: (opts) => (opts && opts.openingStock != null ? { txt_op_rs: Number(opts.openingStock).toFixed(2) } : {}),
   toParams: (s) => ({
     from: toIsoDate(s.Txt_FromDate),
     to: toIsoDate(s.Txt_AsOnDate),

@@ -1,3 +1,4 @@
+import { workingPeriod } from '../utils/workingPeriod';
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import ErpWindowedModal from '../components/erp/ErpWindowedModal';
@@ -37,7 +38,6 @@ const loadForms = () => {
   return blueprintPromise;
 };
 
-const financialYearStart = (now = new Date()) => (now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1);
 
 export default function JsmGstr1Screen({ formName, isOpen, onClose, onOpenInvoice }) {
   const cfg = FORMS[formName];
@@ -49,11 +49,11 @@ export default function JsmGstr1Screen({ formName, isOpen, onClose, onOpenInvoic
 
   useEffect(() => {
     if (!isOpen || !cfg) return;
-    const y = financialYearStart();
+    const p = workingPeriod();
     setData(null);
     setState({
-      txt_dt_from: toDisplayDate(`${y}-04-01`),
-      txt_dt_to: toDisplayDate(new Date().toISOString().slice(0, 10)),
+      txt_dt_from: toDisplayDate(p.from),
+      txt_dt_to: toDisplayDate(p.to),
       CHK_GstSlabWise: true,
       RdBtn_UnitWise: true,
       BtnRdo_Regular: true,

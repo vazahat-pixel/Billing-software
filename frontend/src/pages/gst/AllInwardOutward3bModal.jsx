@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useMemo, useState, useEffect } from 'react';
 import Modal from '../../components/ui/Modal';
 import { MonthSelect, monthOptions } from '../../jsm/JsmMonthPicker';
@@ -6,7 +7,6 @@ import useStore from '../../store/useStore';
 import { notifyError } from '../../utils/notify';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const fyStart = (d) => new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1);
 const dmy = (v) => { if (!v) return ''; const t = new Date(v); return Number.isNaN(t.getTime()) ? v : `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}/${t.getFullYear()}`; };
 const n2 = (v) => (Number(v) || 0).toFixed(2);
 const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
@@ -57,9 +57,8 @@ const ROW_KEYS = [
 ];
 
 const AllInwardOutward3bModal = ({ isOpen, onClose }) => {
-  const today = useMemo(() => new Date(), []);
-  const [from, setFrom] = useState(() => iso(fyStart(today)));
-  const [to, setTo] = useState(() => iso(today));
+  const [from, setFrom] = useState(() => workingPeriod().from);
+  const [to, setTo] = useState(() => workingPeriod().to);
   const [direction, setDirection] = useState('Both');
   const [filterTab, setFilterTab] = useState('Party');
   const [summary, setSummary] = useState(false);
@@ -71,7 +70,7 @@ const AllInwardOutward3bModal = ({ isOpen, onClose }) => {
   const parties = useStore((st) => st.parties) || [];
 
   // Reset on close
-  useEffect(() => { if (!isOpen) setBooks(null); }, [isOpen]);
+  useEffect(() => { if (isOpen) { const p = workingPeriod(); setFrom(p.from); setTo(p.to); } else setBooks(null); }, [isOpen]);
 
   // Init selected all parties
   useEffect(() => {

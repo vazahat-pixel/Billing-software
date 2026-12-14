@@ -13,6 +13,7 @@ import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { Plus, Trash2 } from 'lucide-react';
 import { lineShortagePct, lineShtgKgs, lineJobAmt, UNIT_PQ } from './millReceiveCalc';
 import { isMillWorkEntry } from '../../utils/jobWorkKind';
+import { buildReceiptBills, pqkOf, storedBillTotals, billYmd } from './receiptBills';
 import { isMillParty } from '../../utils/partyFilter';
 
 const today = () => new Date().toISOString().substring(0, 10);
@@ -85,6 +86,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const VIEW_ONLY_MSG = 'This receipt is open to view only. Press New (Alt+N) for a new receipt, or Edit (F2) to change this one.';
    const [isEditMode, setIsEditMode] = useState(false);
    const [activeReceiptKey, setActiveReceiptKey] = useState('');
+   // a JSM bill on screen (bill by bill, as JSM shows it) — display only, see receiptBills.js
+   const [viewBill, setViewBill] = useState(null);
 
    // Header (bill-level — shared across every line in this receipt)
    const [selectedJobPartyId, setSelectedJobPartyId] = useState('');
@@ -172,6 +175,9 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       return bills;
    }, [sortedReceivedJobs]);
 
+   /** Bill by bill, as JSM opens Mill Receipt: one Serial = one bill with its own lines and footer. */
+   const millBills = useMemo(() => buildReceiptBills(millJobs), [millJobs]);
+
    const filteredReceivedJobs = useMemo(() => {
       const q = findSearchText.trim().toLowerCase();
       if (!q) return sortedReceivedJobs;
@@ -196,9 +202,21 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
 
    const receiptKeyOf = (job) => String(job?.billGpNo || '').trim() || String(job?._id || job?.id || '');
 
+   /** The JSM bill a challan was received on (its latest one), if it came from the JSM import. */
+   const billForJob = (job, bills = millBills) => {
+      const id = String(job?._id || job?.id || '');
+      const own = bills.filter((b) => !b.fromJob && b.lines.some((l) => String(l.job?._id || l.job?.id || '') === id));
+      return own.find((b) => b.serialNo === String(job?.serialNo || '')) || own[own.length - 1] || null;
+   };
+
    const handleLoadReceivedJob = (job, options = {}) => {
       if (!job) return;
       const asView = options.asView !== false;
+      if (asView && !options.raw) {
+         const b = billForJob(job, options.bills);
+         if (b) { loadBill(b); return; }
+      }
+      setViewBill(null);
       setActiveReceiptKey(receiptKeyOf(job));
       const workerId = job.workerId?._id || job.workerId || '';
       setSelectedJobPartyId(workerId);
@@ -295,27 +313,94 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       setActiveTab('Mill Receive');
    };
 
+   /** Show one bill: a JSM bill with its own lines and stored footer, or a challan saved here as before. */
+   const loadBill = (b) => {
+      if (!b) return;
+      if (b.fromJob) { handleLoadReceivedJob(b.lines[0]?.job, { asView: true, raw: true }); return; }
+      const first = b.lines[0]?.job;
+      const jsm = b.bill?.jsm || {};
+      setViewBill(b);
+      setActiveReceiptKey(b.key);
+      setSelectedJobPartyId(b.partyId || '');
+      const workerParty = (parties || []).find((p) => String(p._id || p.id) === String(b.partyId));
+      setGstin(first?.workerId?.gstin || workerParty?.gstin || '');
+      setBillGpNo(b.billNo || '');
+      setSerialNo(String(b.serialNo || jsm.serialNo || ''));
+      setReceiveDate(billYmd(b.date) || today());
+      setBillType(first?.billType || 'Process');
+      setReverseCharge(String(jsm.rcm || '').toLowerCase() === 'yes' ? 'Yes' : 'No');
+      setHsnCd(jsm.hsn || '');
+      setDueDays(Number(jsm.dueDays) ? String(jsm.dueDays) : '');
+      setDueDate(Number(jsm.dueDays) ? billYmd(jsm.dueDate) : '');
+      setRemark([jsm.remark1, jsm.remark2].filter((x) => x && x !== 'NULL').join(' '));
+      const n2 = (v) => (Number(v) || 0).toFixed(2);
+      // JSM Mill bill: PER_2 Less, PER_3 Other Less, PER_1 Other Add (TAXABLE = SUB_TOT - AMT_2 - AMT_3 + AMT_1)
+      setLessPercent(n2(jsm.per2)); setLessAmt(n2(jsm.amt2));
+      setOtherLessPercent(n2(jsm.per3)); setOtherLessAmt(n2(jsm.amt3));
+      setOtherAddPercent(n2(jsm.per1)); setOtherAddAmt(n2(jsm.amt1));
+      setTdsPercent(Number(jsm.tdsPer) ? String(jsm.tdsPer) : '0');
+      setSgstPercent(String(Number(jsm.sgstPer) || 0));
+      setCgstPercent(String(Number(jsm.cgstPer) || 0));
+      setIgstPercent(String(Number(jsm.igstPer) || 0));
+      setRcmGst(n2(jsm.rcmAmt));
+      const itemName = (id) => (items || []).find((it) => String(it._id || it.id) === String(id))?.name || '';
+      setLines(b.lines.map(({ job: j, receipt: r }, i) => ({
+         ...blankLine(),
+         id: `bill-${b.key}-${i}`,
+         srNo: i + 1,
+         jobId: j._id || j.id,
+         lotNo: r.lotNo || j.lotId?.lotId || '',
+         chlnNo: j.challanNo || j.jobCardNo || '',
+         itemName: j.lotId?.itemId?.name || j.lotId?.itemName || j.itemName || '',
+         finishItem: itemName(r.itemId) || j.outputItemId?.name || '',
+         procType: r.procType || j.processType || '',
+         cuttingPending: r.cutPend || '',
+         cp: 'C',
+         gPcs: String(r.gpPcs ?? r.pcs ?? 0),
+         greyMts: (Number(r.sndQty ?? r.greyQty) || 0).toFixed(2),
+         recKgs: (Number(r.recKgs ?? r.kgs) || 0).toFixed(3),
+         f1Pcs: String(r.itPcs || r.pcs || 0),
+         fPcs: String(r.itPcs || r.pcs || 0),
+         finishMts: (Number(r.finishQty ?? r.recQty) || 0).toFixed(2),
+         finalMts: (Number(r.finishQty ?? r.recQty) || 0).toFixed(2),
+         jobRate: (Number(r.rate) || 0).toFixed(2),
+         unitPQ: pqkOf(r),
+         storedAmt: Number(r.amount) || 0,
+         isFinal: j.status === 'Received',
+         closeBill: j.status === 'Received',
+         isEdit: true,
+      })));
+      setMode('View');
+      setIsEditMode(false);
+      kbRef.current.isEditMode = false;
+      kbRef.current.mode = 'View';
+      setShowFindDialog(false);
+      setActiveTab('Mill Receive');
+   };
+
    const navigateReceipt = (dir) => {
-      const list = receiptBills;
+      const list = millBills;
       if (!list.length) {
          notifyWarning('No saved receipts to browse');
          return;
       }
       if (dir === 'first') {
-         handleLoadReceivedJob(list[0], { asView: true });
+         loadBill(list[0]);
          focusSerialNo();
          return;
       }
       if (dir === 'last') {
-         handleLoadReceivedJob(list[list.length - 1], { asView: true });
+         loadBill(list[list.length - 1]);
          focusSerialNo();
          return;
       }
-      const currentIdx = list.findIndex((j) => receiptKeyOf(j) === activeReceiptKey);
+      const currentIdx = viewBill
+         ? list.findIndex((b) => b.key === viewBill.key)
+         : list.findIndex((b) => b.fromJob && receiptKeyOf(b.lines[0]?.job) === activeReceiptKey);
       let nextIdx = currentIdx + dir;
       if (currentIdx === -1) nextIdx = dir > 0 ? 0 : list.length - 1;
       if (nextIdx >= 0 && nextIdx < list.length && nextIdx !== currentIdx) {
-         handleLoadReceivedJob(list[nextIdx], { asView: true });
+         loadBill(list[nextIdx]);
          focusSerialNo();
       } else if (nextIdx >= list.length && dir > 0) {
          handleNew();
@@ -388,13 +473,21 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
             if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
             return new Date(a.receiveDate || a.updatedAt || a.createdAt || 0) - new Date(b.receiveDate || b.updatedAt || b.createdAt || 0);
          });
-      const latest = list[list.length - 1];
-      // opened from a ledger row: that bill's challan, otherwise the latest receipt
+      const bootBills = buildReceiptBills(existingJobs);
+      const latest = bootBills[bootBills.length - 1];
+      // opened from a ledger row: the bill that challan carries (else its own), otherwise the latest bill
       const wanted = initialJobId ? existingJobs.find((j) => String(j._id || j.id) === String(initialJobId)) : null;
-      if (wanted) {
-         handleLoadReceivedJob(wanted, { asView: true });
+      const wantedBill = wanted
+         ? (bootBills.find((b) => !b.fromJob && b.bill && (wanted.processBills || []).includes(b.bill))
+            || billForJob(wanted, bootBills)
+            || bootBills.find((b) => b.fromJob && b.jobId === String(wanted._id || wanted.id)))
+         : null;
+      if (wantedBill) {
+         loadBill(wantedBill);
+      } else if (wanted) {
+         handleLoadReceivedJob(wanted, { asView: true, raw: true });
       } else if (latest) {
-         handleLoadReceivedJob(latest, { asView: true });
+         loadBill(latest);
       } else {
          handleNew();
       }
@@ -421,8 +514,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                      if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
                      return new Date(a.receiveDate || a.updatedAt || a.createdAt || 0) - new Date(b.receiveDate || b.updatedAt || b.createdAt || 0);
                   });
-               const freshLatest = freshList[freshList.length - 1];
-               if (freshLatest) handleLoadReceivedJob(freshLatest, { asView: true });
+               const freshBills = buildReceiptBills((freshState.jobWorkEntries || []).filter(isMillWorkEntry));
+               if (freshList.length && freshBills.length) loadBill(freshBills[freshBills.length - 1]);
             }
          })
          .catch(() => { })
@@ -991,8 +1084,9 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
 
    // Derived per-line + bill-level calculations
    const linesWithAmt = useMemo(
-      () => lines.map((l) => ({ ...l, jobAmt: lineJobAmt(l) })),
-      [lines]
+      // a JSM bill shows each line's amount as JSM stored it
+      () => lines.map((l) => ({ ...l, jobAmt: viewBill && mode === 'View' && l.storedAmt != null ? l.storedAmt : lineJobAmt(l) })),
+      [lines, viewBill, mode]
    );
 
    const computedGrossAmt = useMemo(
@@ -1148,6 +1242,19 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       return (net + roundOff - tds).toFixed(2);
    }, [computedNetAmt, computedRoundOff, tdsAmt]);
 
+   // A JSM bill on screen shows the footer JSM stored (TDS rounded, Net after round off), not a re-calculation.
+   const billView = useMemo(() => {
+      const t = viewBill && mode === 'View' ? storedBillTotals(viewBill) : null;
+      if (!t) return null;
+      const jsm = viewBill.bill?.jsm || {};
+      const n2 = (v) => (Number(v) || 0).toFixed(2);
+      return {
+         gross: t.gross, taxable: t.taxable, onTds: n2(jsm.onTdsAmt || t.taxable), tdsAmt: n2(t.tdsAmt),
+         less: n2(jsm.amt2), otherLess: n2(jsm.amt3), otherAdd: n2(jsm.amt1),
+         sgst: n2(t.sgst), cgst: n2(t.cgst), igst: n2(t.igst), roundOff: n2(jsm.roundOff), net: t.net, final: n2(t.final),
+      };
+   }, [viewBill, mode]);
+
    /**
     * Job Card / Cutting Report sheet, built from the live grid rows and the header the
     * operator is looking at. Shortage is the same Grey−Finish figure the grid derives, so
@@ -1214,6 +1321,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       setReceiveDate(today());
       setRemark('');
       setActiveReceiptKey('');
+      setViewBill(null);
       const nextSr = getNextSerialNo();
       setSerialNo(nextSr);
       notifySuccess(`New Receive Entry — Sr No ${nextSr}`);
@@ -1221,6 +1329,10 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    };
 
    const handleEditCurrent = () => {
+      if (viewBill) {
+         notifyWarning('This bill came from JSM: it is shown as saved there (view only)');
+         return;
+      }
       if (activeReceiptKey || billGpNo || lines.some(l => l.jobId || l.itemName)) {
          setMode('Edit');
          setIsEditMode(true);
@@ -1962,7 +2074,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                        </tr>
                                     ))}
                                     {/* Star blank row (classic WinForms DataGridView new row) */}
-                                    <tr className="border-b border-slate-200 bg-white opacity-70 hover:opacity-100 cursor-pointer" onClick={addLine}>
+                                    <tr className="border-b border-slate-200 bg-white opacity-70 hover:opacity-100 cursor-pointer" data-add-line onClick={addLine}>
                                        <td className="border-r border-slate-300 p-0.5 text-center font-bold text-slate-700">*</td>
                                        <td colSpan={showKgsCols ? 25 : 16} className="p-0.5 text-[9px] text-slate-400 italic">
                                           Click or press Enter on last field to add new line
@@ -2009,7 +2121,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="number"
                                        className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                       value={lessAmt}
+                                       value={billView ? billView.less : lessAmt}
                                        onChange={(e) => setLessAmt(e.target.value)}
                                     />
                                  </div>
@@ -2024,7 +2136,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="number"
                                        className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                       value={otherLessAmt}
+                                       value={billView ? billView.otherLess : otherLessAmt}
                                        onChange={(e) => setOtherLessAmt(e.target.value)}
                                     />
                                  </div>
@@ -2039,7 +2151,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="number"
                                        className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                       value={otherAddAmt}
+                                       value={billView ? billView.otherAdd : otherAddAmt}
                                        onChange={(e) => setOtherAddAmt(e.target.value)}
                                     />
                                  </div>
@@ -2052,7 +2164,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="number"
                                        className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                       value={onTdsAmt}
+                                       value={billView ? billView.onTds : onTdsAmt}
                                        onChange={(e) => setOnTdsAmt(e.target.value)}
                                     />
                                  </div>
@@ -2068,7 +2180,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="number"
                                        className="classic-erp-input flex-1 text-right bg-white font-bold"
-                                       value={tdsAmt}
+                                       value={billView ? billView.tdsAmt : tdsAmt}
                                        onChange={(e) => setTdsAmt(e.target.value)}
                                     />
                                     <button
@@ -2110,7 +2222,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                               <div className="mill-rec-gstbox col-span-3 space-y-1">
                                  <div className="flex justify-between items-center text-[11px] font-bold px-1">
                                     <span className="text-slate-800">TaxableAmt</span>
-                                    <span className="font-mono text-slate-900 font-extrabold pr-1">{Number(effectiveGstBase).toFixed(0)}</span>
+                                    <span className="font-mono text-slate-900 font-extrabold pr-1">{Number(billView ? billView.taxable : effectiveGstBase).toFixed(billView ? 2 : 0)}</span>
                                  </div>
                                  <div className="flex items-center gap-1">
                                     <span className="w-16 text-slate-800 font-semibold text-right">SGST %</span>
@@ -2128,7 +2240,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
-                                       value={computedSgstAmt}
+                                       value={billView ? billView.sgst : computedSgstAmt}
                                        disabled
                                     />
                                  </div>
@@ -2148,7 +2260,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
-                                       value={computedCgstAmt}
+                                       value={billView ? billView.cgst : computedCgstAmt}
                                        disabled
                                     />
                                  </div>
@@ -2171,7 +2283,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-white font-mono font-bold"
-                                       value={computedIgstAmt}
+                                       value={billView ? billView.igst : computedIgstAmt}
                                        disabled
                                     />
                                  </div>
@@ -2184,7 +2296,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-slate-100 font-bold"
-                                       value={computedGrossAmt.toFixed(2)}
+                                       value={(billView ? billView.gross : computedGrossAmt).toFixed(2)}
                                        disabled
                                     />
                                  </div>
@@ -2193,7 +2305,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-slate-100 font-bold"
-                                       value={computedRoundOff}
+                                       value={billView ? billView.roundOff : computedRoundOff}
                                        disabled
                                     />
                                  </div>
@@ -2212,7 +2324,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-slate-100 font-bold text-blue-900"
-                                       value={computedNetAmt.toFixed(2)}
+                                       value={(billView ? billView.net : computedNetAmt).toFixed(2)}
                                        disabled
                                     />
                                  </div>
@@ -2221,7 +2333,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                     <input
                                        type="text"
                                        className="classic-erp-input flex-1 text-right bg-slate-100 font-bold text-red-900"
-                                       value={computedFinalAmt}
+                                       value={billView ? billView.final : computedFinalAmt}
                                        disabled
                                     />
                                  </div>

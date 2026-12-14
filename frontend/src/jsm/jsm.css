@@ -15,6 +15,9 @@
 .jsmf-button:focus { outline: 2px solid #0078d7 !important; outline-offset: -2px; }
 .jsmf-check input:focus { outline: 2px solid #0078d7; outline-offset: 1px; }
 .jsmf-group { margin: 0; padding: 0; border: 1px solid #d5dfe5; }
+/* WinForms draws a GroupBox caption on the top border; the child controls keep their own (x, y) from
+   the box's top-left. An in-flow <legend> pushed every child down by its own height. */
+.jsmf-group > legend { position: absolute; top: -1px; left: 6px; padding: 0 2px; margin: 0; line-height: 1.1; background: inherit; }
 .jsmf-tabs { overflow: hidden; }
 .jsmf-tabstrip { position: absolute; left: 2px; top: 0; display: flex; }
 .jsmf-tabstrip button { height: 22px; padding: 0 8px; border: 1px solid #adadad; border-bottom: none; background: #f0f0f0;

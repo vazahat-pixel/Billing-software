@@ -34,7 +34,7 @@ async function loadStockDetailRows(companyId) {
     Sales.find({ companyId, ...live, status: { $ne: 'cancelled' } }).select('date invoiceNo customerId bookAbwml items').lean(),
     Purchase.find({ companyId, ...live, status: { $ne: 'cancelled' }, osType: { $in: [null, ''] } }).select('date supplierInvoiceNo invoiceNo supplierId bookAbwml jsmSralNo items type').lean(),
     ReturnInvoice.find({ companyId, ...live }).select('date invoiceNo partyId returnType bookAbwml jsmSralNoSr items').lean(),
-    Job.find({ companyId, status: { $ne: 'Cancelled' } }).select('workKind processType issueDate issueQty issuePcs issueKgs challanNo jobCardNo workerId lotId finish lastYear bookAbwml jsmCarried jsmIssueItemCode receipts purchaseRate')
+    Job.find({ companyId, status: { $ne: 'Cancelled' } }).select('workKind processType issueDate issueQty issuePcs issueKgs challanNo jobCardNo workerId lotId finish lastYear bookAbwml jsmCarried xlCarried jsmIssueItemCode receipts purchaseRate')
       .populate({ path: 'lotId', select: 'itemId' }).lean(),
     InventoryLot.find({ companyId, source: 'cutting', isDeleted: { $ne: true } }).select('itemId totalPcs totalMtrs createdAt jsmCut lotId').lean(),
   ]);
@@ -129,7 +129,8 @@ async function loadStockDetailRows(companyId) {
         continue;
       }
       // JSM joins the receipt to its challan of the same year: receipts of an earlier-year challan the import added are out
-      if (j.jsmCarried || rBook === 'N') continue;
+      // (an Excel migration has no such quirk to follow: the goods came back, so they are stock)
+      if ((j.jsmCarried && !j.xlCarried) || rBook === 'N') continue;
       push(refinish ? 'ML_RF_REC' : 'ML_REC', recItem, jsm
         ? { ...base, qty: r.recQty, qty1: r.foldQty, e1: r.shortOnly, e2: r.sndQty, pcs: r.gpPcs, kgs: r.recKgs }
         : { ...base, qty: r.finishQty, qty1: 0, e1: r.shortQty, e2: r.greyQty, pcs: r.pcs, kgs: r.kgs });

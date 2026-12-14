@@ -3,6 +3,8 @@ import Modal from '../../components/ui/Modal';
 import { authApi } from '../../api/auth.api';
 import useStore from '../../store/useStore';
 import { toast } from '../../store/useToastStore';
+import useConfigStore from '../../store/useConfigStore';
+import { fyLabelOf } from '../../utils/workingYear';
 import CompanyMasterModal from './CompanyMasterModal';
 
 const emptyNew = {
@@ -116,6 +118,9 @@ export default function CompanySwitchModal({ isOpen, panel, onClose }) {
     setBusy(true);
     try {
       const saved = await authApi.updateCompany({ fyFrom: year.fyFrom, fyTo: year.fyTo });
+      const patch = { financialYear: fyLabelOf(saved.fyFrom || year.fyFrom) };
+      useConfigStore.getState().patchCompanySettings(patch);
+      useStore.getState().patchUserSettings(patch);
       toast.success(`Year ${saved.year}`);
       onClose();
     } catch (err) {

@@ -17,9 +17,9 @@ export default {
   // This JSM screen's run button is OK (btn_ok), not Screen.
   runButtons: ['btn_ok'],
   lists: { Dgv1: 'accounts' },
-  defaults: ({ fyFrom, fyTo }) => ({
+  defaults: ({ fyFrom, fyEnd }) => ({
     Txt_FromDate: fyFrom,
-    Txt_AsOnDate: fyTo,
+    Txt_AsOnDate: fyEnd, // JSM: the year's last day, also while the year is running
     Rdbtn_GroupWise: true,
     Rdbtn_DoubleSide: true,
     // JSM opens with this cleared; ticked here so the usual print (NET PROFIT + TOTAL) comes as before

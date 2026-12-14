@@ -9,6 +9,7 @@ import { handleFormEnterKeyDown } from '../../utils/formEnterNavigation';
 import { 
   Package, Search, Upload
 } from 'lucide-react';
+import { useGlobalMasters, globalTaxSlabs } from '../../utils/globalMasters';
 
 const GST_OPTIONS = [
   { value: 'GST 5%', label: 'GST 5%', rate: 5 },
@@ -87,6 +88,13 @@ const toForm = (item) => {
 };
 
 const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null, readOnly = false }) => {
+  // GST slabs: the super admin's slabs (same name replaces the built-in one) + the built-in list
+  const globalMasters = useGlobalMasters();
+  const gstOptions = useMemo(() => {
+    const g = globalTaxSlabs(globalMasters);
+    const names = new Set(g.map((x) => x.value.toUpperCase()));
+    return [...g, ...GST_OPTIONS.filter((x) => !names.has(x.value.toUpperCase()))];
+  }, [globalMasters]);
   const { addItem, updateItem, deleteItem, items, fetchItems } = useStore();
   const [activeTab, setActiveTab] = useState('Form'); // 'Form' | 'List'
   const [mode, setMode] = useState('VIEW'); // 'VIEW' | 'ADD' | 'EDIT'
@@ -167,7 +175,7 @@ const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null
         next.opValue = String(Number((qty * rate).toFixed(2)));
       }
       if (key === 'gstTaxLabel') {
-        const opt = GST_OPTIONS.find((g) => g.value === value);
+        const opt = gstOptions.find((g) => g.value === value);
         if (opt) next.taxRate = String(opt.rate);
       }
       return next;
@@ -238,7 +246,7 @@ const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null
     }
     setSaving(true);
     try {
-      const opt = GST_OPTIONS.find((g) => g.value === formData.gstTaxLabel);
+      const opt = gstOptions.find((g) => g.value === formData.gstTaxLabel);
       const effectiveTaxRate = opt ? opt.rate : Number(formData.taxRate || 5);
       const qtyNum = Number(formData.opQty || 0);
       const rateNum = Number(formData.opRate || 0);
@@ -771,9 +779,12 @@ const ItemMasterModal = ({ isOpen, onClose, initialData = null, onSuccess = null
                     disabled={isFormLocked}
                     className="w-56 h-7 border border-slate-400 bg-white px-2 text-xs font-bold text-blue-900 rounded-none focus:border-blue-600 focus:bg-amber-50/40 outline-none disabled:bg-slate-100"
                   >
-                    {GST_OPTIONS.map((g) => (
+                    {gstOptions.map((g) => (
                       <option key={g.value} value={g.value}>{g.label}</option>
                     ))}
+                    {formData.gstTaxLabel && !gstOptions.some((g) => g.value === formData.gstTaxLabel) && (
+                      <option value={formData.gstTaxLabel}>{formData.gstTaxLabel}</option>
+                    )}
                   </select>
                 </div>
 

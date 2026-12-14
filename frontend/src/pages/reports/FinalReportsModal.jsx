@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Modal from '../../components/ui/Modal';
 import { accountingApi } from '../../api/accounting.api';
@@ -6,17 +7,9 @@ import { toast } from '../../store/useToastStore';
 import { exportTableToExcel } from '../../utils/reportExport';
 import { MonthSelect } from '../../jsm/JsmMonthPicker';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
-const fyStartISO = () => {
-  const now = new Date();
-  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-  return `${startYear}-04-01`;
-};
-const fyEndISO = () => {
-  const now = new Date();
-  const endYear = now.getMonth() >= 3 ? now.getFullYear() + 1 : now.getFullYear();
-  return `${endYear}-03-31`;
-};
+const fyStartISO = () => workingPeriod().from;
+const fyToISO = () => workingPeriod().to;
+const fyEndISO = () => workingPeriod().end;
 const dmy = (iso) => {
   if (!iso) return '';
   const [y, m, d] = String(iso).slice(0, 10).split('-');
@@ -52,9 +45,9 @@ export default function FinalReportsModal({ isOpen, onClose, kind = 'groupList',
   const [report, setReport] = useState(null);
   const printAfter = useRef(false);
 
-  const [asOn, setAsOn] = useState(todayISO);
+  const [asOn, setAsOn] = useState(fyToISO);
   const [from, setFrom] = useState(fyStartISO);
-  const [to, setTo] = useState(todayISO);
+  const [to, setTo] = useState(fyToISO);
   const [withAddress, setWithAddress] = useState(false);
   const [withPan, setWithPan] = useState(false);
   const [withBroker, setWithBroker] = useState(false);
@@ -79,6 +72,7 @@ export default function FinalReportsModal({ isOpen, onClose, kind = 'groupList',
 
   useEffect(() => {
     if (!isOpen) return;
+    setAsOn(fyToISO()); setFrom(fyStartISO()); setTo(fyToISO()); setBsFrom(fyStartISO()); setBsTo(fyEndISO());
     setPhase('filter');
     setReport(null);
     let cancelled = false;

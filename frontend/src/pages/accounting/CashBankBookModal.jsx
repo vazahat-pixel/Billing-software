@@ -770,12 +770,19 @@ const CashBankBookModal = ({
 
   const advanceToNextBillRow = (currentIdx) => {
     const nextIdx = currentIdx + 1;
-    setBillRows((prev) => {
-      if (nextIdx < prev.length) {
-        return prev;
+    if (nextIdx < billRows.length) {
+      // The next bill is already on screen (bills loaded): go to it now. (Returning the same rows
+      // from setBillRows does not re-render, so the focus effect never ran and Enter fell back to
+      // the header.) A row with a bill goes to its Adjust, an empty one to its Bill No.
+      const hasBill = String(billRows[nextIdx]?.billNo || '').length > 0;
+      const el = hasBill ? adjustRefs.current[nextIdx] : billNoRefs.current[nextIdx];
+      if (el) {
+        el.focus();
+        el.select?.();
+        return;
       }
-      return [...prev, emptyBillRow()];
-    });
+    }
+    setBillRows((prev) => (nextIdx < prev.length ? [...prev] : [...prev, emptyBillRow()]));
     pendingFocusRowRef.current = nextIdx;
   };
 
@@ -1496,6 +1503,10 @@ const CashBankBookModal = ({
                       )}
                     </div>
                   </div>
+                </div>
+
+                {/* Amount, Acc/Bill and Paid / UnPaid on their own line under the party (client asked: Amount was too far along the party line). */}
+                <div className="cash-bank-row cash-bank-row--pack">
                   <div className="classic-erp-field cb-f-amt">
                     <span className="classic-erp-label">Amount:</span>
                     <input type="number" className="classic-erp-input text-right font-bold" value={header.amount} onChange={setH('amount')} disabled={locked} />
@@ -1701,6 +1712,7 @@ const CashBankBookModal = ({
                           <td>
                             <input
                               ref={(el) => { adjustRefs.current[idx] = el; }}
+                              data-enter-action="true"
                               type="number"
                               className="classic-erp-input w-full border-0 bg-transparent text-right font-bold text-blue-900"
                               value={row.adjust || ''}
@@ -1722,6 +1734,7 @@ const CashBankBookModal = ({
                             <input
                               type="number"
                               className="classic-erp-input w-full border-0 bg-transparent text-right"
+                              data-enter-action="true"
                               value={row.discount || ''}
                               onChange={(e) => updateRow(idx, 'discount', Number(e.target.value))}
                               onKeyDown={(e) => {
@@ -1741,6 +1754,7 @@ const CashBankBookModal = ({
                             <input
                               type="text"
                               className="classic-erp-input w-full border-0 bg-transparent text-center"
+                              data-enter-action="true"
                               value={row.bc}
                               onChange={(e) => updateRow(idx, 'bc', e.target.value)}
                               onKeyDown={(e) => {

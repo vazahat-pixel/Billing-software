@@ -11,6 +11,7 @@ import { useConfig } from '../../context/ConfigContext';
 import useStore from '../../store/useStore';
 import useConfigStore from '../../store/useConfigStore';
 import { toast } from '../../store/useToastStore';
+import { fyLabelOf } from '../../utils/workingYear';
 import { stateCodeFromGstin, stateNameFromCode } from '../../utils/gstStateCodes';
 import { InlineLoader } from '../../components/ui/loaders';
 import { Save, ChevronDown, ChevronUp, Sliders, ExternalLink } from 'lucide-react';
@@ -441,6 +442,7 @@ const CompanySettingsModal = ({ isOpen, onClose, initialTab = 'appearance', init
       const next = saved || payload;
       setSettings((s) => ({ ...s, ...next }));
       useConfigStore.getState().patchCompanySettings(next);
+      if (next.financialYear) useStore.getState().patchUserSettings({ financialYear: next.financialYear });
       if (bundle) {
         useConfigStore.getState().syncBundle(bundle);
       }
@@ -634,7 +636,7 @@ const CompanySettingsModal = ({ isOpen, onClose, initialTab = 'appearance', init
       <PanelHeader title="Financial Year" subtitle="Default period & display formats." onSave={handleSaveSettings} saving={saving} loading={loading} canEdit={canEdit} />
       {loading ? <InlineLoader /> : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg">
-          <FieldRow label="Financial Year"><ERPSelect className="w-full" value={settings.financialYear} onChange={(e) => setSetting('financialYear', e.target.value)} options={FY_OPTIONS} disabled={!canEdit} /></FieldRow>
+          <FieldRow label="Financial Year"><ERPSelect className="w-full" value={/^\d{4}$/.test(settings.financialYear || '') ? fyLabelOf(settings.financialYear) : settings.financialYear} onChange={(e) => setSetting('financialYear', e.target.value)} options={FY_OPTIONS} disabled={!canEdit} /></FieldRow>
           <FieldRow label="Currency"><ERPSelect className="w-full" value={settings.currency} onChange={(e) => setSetting('currency', e.target.value)} options={CURRENCY_OPTIONS} disabled={!canEdit} /></FieldRow>
           <FieldRow label="Date Format"><ERPSelect className="w-full" value={settings.dateFormat} onChange={(e) => setSetting('dateFormat', e.target.value)} options={DATE_FORMAT_OPTIONS} disabled={!canEdit} /></FieldRow>
         </div>

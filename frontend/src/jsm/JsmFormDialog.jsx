@@ -54,6 +54,8 @@ export default function JsmFormDialog({
   const [focusList, setFocusList] = useState(null);
   const [activeRow, setActiveRow] = useState(0);
   const rootRef = useRef(null);
+  // a name was searched and ticked in this list: the next Enter goes straight down to OK / Screen
+  const tickedBySearch = useRef(false);
 
   const controls = useMemo(
     () => (form?.controls || []).filter((c) => !SKIP_TYPES.test(c.type)),
@@ -224,7 +226,7 @@ export default function JsmFormDialog({
         className="jsmf-listview"
         tabIndex={0}
         style={boxStyle(c, { overflow: 'auto' })}
-        onFocus={() => setFocusList(c.name)}
+        onFocus={() => { if (focusList !== c.name) tickedBySearch.current = false; setFocusList(c.name); }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -267,6 +269,7 @@ export default function JsmFormDialog({
                 set(c.name, [...next]);
                 setSearch('');
                 setActiveRow(0);
+                tickedBySearch.current = true;
               }
               return;
             }
@@ -274,6 +277,11 @@ export default function JsmFormDialog({
             const i = fields.indexOf(e.currentTarget);
             if (e.shiftKey) {
               if (i > 0 && fields[i - 1]) fields[i - 1].focus();
+              return;
+            }
+            if (tickedBySearch.current && run) {
+              tickedBySearch.current = false;
+              run.focus();
               return;
             }
             if (i > -1 && fields[i + 1]) fields[i + 1].focus();
@@ -405,7 +413,6 @@ export default function JsmFormDialog({
           key={c.name}
           className="jsmf-input"
           data-ctl={c.name}
-          data-date={isDate ? '1' : undefined}
           style={boxStyle(c)}
           value={state[c.name] ?? ''}
           disabled={disabled}
@@ -423,6 +430,8 @@ export default function JsmFormDialog({
           className="jsmf-input"
           style={boxStyle(c)}
           value={state[c.name] ?? ''}
+          data-field={c.name}
+          data-date={isDate ? '1' : undefined}
           placeholder={isDate ? 'dd/mm/yyyy' : undefined}
           maxLength={isDate ? 10 : undefined}
           disabled={disabled}

@@ -26,6 +26,7 @@ const AdminUsage = lazy(() => import('./pages/admin/Usage'));
 const AdminAudit = lazy(() => import('./pages/admin/Audit'));
 const AdminLogin = lazy(() => import('./pages/admin/Login'));
 const AdminModuleControl = lazy(() => import('./pages/admin/ModuleControl'));
+const AdminGlobalMasters = lazy(() => import('./pages/admin/GlobalMasters'));
 const AdminUserManagement = lazy(() => import('./pages/admin/UserManagement'));
 const AdminCompanyConfig = lazy(() => import('./pages/admin/CompanyConfig'));
 const AdminDynamicConfig = lazy(() => import('./pages/admin/DynamicConfig'));
@@ -116,6 +117,7 @@ function App() {
           <Route path="dynamic" element={<AdminDynamicConfig />} />
           <Route path="users" element={<AdminUserManagement />} />
           <Route path="config" element={<AdminCompanyConfig />} />
+          <Route path="global-masters" element={<AdminGlobalMasters />} />
         </Route>
 
         <Route path="*" element={<FallbackRedirect />} />

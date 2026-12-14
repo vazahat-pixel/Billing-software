@@ -6,6 +6,7 @@ import { downloadMasterTemplate } from '../../utils/excelTemplateGenerator';
 import { toast } from '../../store/useToastStore';
 import useStore from '../../store/useStore';
 import JsmImportWizard from './JsmImportWizard';
+import ExcelMigrationWizard from './ExcelMigrationWizard';
 import {
   chunkBillRows, mergeBillPreviews, mergeBillResults,
   chunkRows, mergeMasterPreviews, mergeMasterResults, safeHeaderKey,
@@ -184,6 +185,7 @@ export default function DataImportModal({ isOpen, onClose, initialEntity = 'auto
   const [entityChoice, setEntityChoice] = useState(initialEntity);
   const [importedSheets, setImportedSheets] = useState([]);
   const [jsmOpen, setJsmOpen] = useState(false);
+  const [excelMigOpen, setExcelMigOpen] = useState(false);
 
   const currentConfig = ENTITY_CONFIGS[selectedEntity] || ENTITY_CONFIGS.item;
 
@@ -415,6 +417,13 @@ export default function DataImportModal({ isOpen, onClose, initialEntity = 'auto
                 <p className="text-[11px] text-emerald-900/80 mt-0.5">All masters, bills, mill and job work, receipts and payments, ledgers and stock of every year, checked against JSM. Runs in the Desktop app on the computer where JSM is installed.</p>
               </div>
               <button type="button" onClick={() => setJsmOpen(true)} className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded shadow-sm shrink-0 ml-4">Import from JSM</button>
+            </div>
+            <div className="flex items-center justify-between bg-indigo-50 border border-indigo-300 rounded-lg p-4">
+              <div>
+                <h4 className="text-xs font-bold text-indigo-950 uppercase tracking-wide">Coming from Tally / Busy / Marg / Another ERP? Full Multi-Sheet Migration</h4>
+                <p className="text-[11px] text-indigo-900/80 mt-0.5">Download our standard multi-sheet Excel template, fill your Accounts, Items, Opening Bills, Sales, Purchase, Vouchers, Notes &amp; Mill/Job data, and import everything with 100% double-entry &amp; report accuracy on Web or Desktop.</p>
+              </div>
+              <button type="button" onClick={() => setExcelMigOpen(true)} className="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold rounded shadow-sm shrink-0 ml-4">Full Excel Migration</button>
             </div>
             <div className="flex items-center justify-between bg-blue-50/70 border border-blue-200 rounded-lg p-4">
               <div className="flex items-center gap-3">
@@ -870,6 +879,7 @@ export default function DataImportModal({ isOpen, onClose, initialEntity = 'auto
         )}
       </div>
       <JsmImportWizard isOpen={jsmOpen} onClose={() => setJsmOpen(false)} />
+      <ExcelMigrationWizard isOpen={excelMigOpen} onClose={() => setExcelMigOpen(false)} />
     </Modal>
   );
 }

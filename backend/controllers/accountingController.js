@@ -797,6 +797,54 @@ async function syncDiscountNotesForVoucher(companyId, voucher, plan, session) {
  * The voucher number is preserved — this is the same voucher corrected, not a new one.
  * Either every step lands or none does.
  */
+/**
+ * Bank Reconciliation Entry (JSM "+ to select / Del to unselect"): stores only the clear date of
+ * each voucher listed. Amounts, ledgers and postings are not touched.
+ * body: { updates: [{ id, clearDate: 'YYYY-MM-DD' | null }] }
+ */
+exports.setVoucherClearDates = async (req, res) => {
+  try {
+    const companyId = req.companyId || req.body.companyId;
+    const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    if (!updates.length) return res.status(200).json({ success: true, data: { updated: 0 } });
+    if (updates.length > 5000) return res.status(400).json({ success: false, message: 'Too many rows at once' });
+    const ops = [];
+    const lineOps = [];
+    for (const u of updates) {
+      const raw = u?.clearDate ? String(u.clearDate).slice(0, 10) : '';
+      const date = raw ? new Date(`${raw}T00:00:00.000Z`) : null;
+      if (raw && Number.isNaN(date.getTime())) continue;
+      // a bank posting that is not a bank-book voucher (cash deposit, bank charges JV): "ae:<entry>:<line>"
+      // — only that line's clear date (reconciliation data) is written; amounts and ledgers stay as posted
+      const m = String(u?.id || '').match(/^ae:([0-9a-f]{24}):(\d{1,4})$/i);
+      if (m) {
+        lineOps.push({
+          updateOne: {
+            filter: { _id: m[1], companyId, [`lines.${m[2]}`]: { $exists: true } },
+            update: { $set: { [`lines.${m[2]}.clearDate`]: date || null } },
+          },
+        });
+        continue;
+      }
+      if (!mongoose.Types.ObjectId.isValid(String(u?.id || ''))) continue;
+      ops.push({
+        updateOne: {
+          filter: { _id: u.id, companyId },
+          // null, not unset: an un-cleared row must also override the date JSM import put on the posting
+          update: { $set: { clearDate: date || null } },
+        },
+      });
+    }
+    const r = ops.length ? await PaymentVoucher.bulkWrite(ops, { ordered: false }) : { modifiedCount: 0 };
+    const r2 = lineOps.length
+      ? await require('../models/AccountingEntry').bulkWrite(lineOps, { ordered: false })
+      : { modifiedCount: 0 };
+    return res.status(200).json({ success: true, data: { updated: (r.modifiedCount || 0) + (r2.modifiedCount || 0) } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 exports.updateVoucher = async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();

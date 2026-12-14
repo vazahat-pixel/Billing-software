@@ -40,6 +40,8 @@ const BOTH = [
 const DOWN = [
   'companies', 'users', 'companymoduleconfigs', 'featureflags', 'enterpriseconfigs',
   'securityconfigs', 'subscriptions', 'licenses', 'plans',
+  // books / GST slabs the super admin keeps for every company (no companyId, like plans)
+  'globalmasters',
 ];
 
 const BOTH_SET = new Set(BOTH);
@@ -69,7 +71,7 @@ function scopeFilter(coll, companyIds) {
   if (!ids.length) throw new Error('replication scope needs at least one company id');
   if (coll === 'counters') return { _id: { $regex: `(${ids.join('|')})` } };
   if (coll === 'companies') return { _id: { $in: ids.map(oid) } };
-  if (coll === 'plans') return {}; // public price list, no tenant data
+  if (coll === 'plans' || coll === 'globalmasters') return {}; // platform-wide, no tenant data
   return { companyId: { $in: companyIdValues(ids) } };
 }
 
@@ -82,7 +84,7 @@ function docInScope(coll, doc, companyIds) {
     return [...ids].some((c) => id.includes(c));
   }
   if (coll === 'companies') return ids.has(String(doc._id));
-  if (coll === 'plans') return true;
+  if (coll === 'plans' || coll === 'globalmasters') return true;
   return doc.companyId !== undefined && doc.companyId !== null && ids.has(String(doc.companyId));
 }
 

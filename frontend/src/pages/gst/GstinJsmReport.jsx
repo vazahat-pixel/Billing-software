@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useMemo, useState } from 'react';
 import Modal from '../../components/ui/Modal';
 import { gstinReportApi } from '../../api/gstinReport.api';
@@ -6,7 +7,6 @@ import useStore from '../../store/useStore';
 import { MonthSelect } from '../../jsm/JsmMonthPicker';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const fyStart = (d) => new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1);
 const dmy = (v) => { const t = new Date(v); return Number.isNaN(t.getTime()) ? '' : `${String(t.getDate()).padStart(2, '0')}-${String(t.getMonth() + 1).padStart(2, '0')}-${t.getFullYear()}`; };
 const n2 = (v) => (Number(v) || 0).toFixed(2);
 
@@ -33,9 +33,8 @@ const SOURCE_TYPE = { salesDetail: 'sales', purchaseDetail: 'purchase', process:
 
 const GstinJsmReport = ({ isOpen, onClose, kind = 'gstinPurchase', onOpenRow }) => {
   const cfg = KINDS[kind] || KINDS.gstinPurchase;
-  const today = useMemo(() => new Date(), []);
-  const [from, setFrom] = useState(() => iso(fyStart(today)));
-  const [to, setTo] = useState(() => iso(today));
+  const [from, setFrom] = useState(() => workingPeriod().from);
+  const [to, setTo] = useState(() => workingPeriod().to);
   const [summary, setSummary] = useState(false);
   const [registers, setRegisters] = useState(null);
   const [loading, setLoading] = useState(false);

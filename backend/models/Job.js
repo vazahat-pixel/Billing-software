@@ -178,6 +178,8 @@ const JobSchema = new mongoose.Schema({
   jsmIssueItemCode: { type: Number },
   /** JSM import: an earlier-year challan the import added for its receipts (JSM stock leaves those receipts out). */
   jsmCarried: { type: Boolean },
+  /** Excel migration: such a challan, whose receipts do count in stock. */
+  xlCarried: { type: Boolean },
   /** JSM import: the challan row's own stored figures (I_MILL_CH / I_JOB_ISSUE REC_ / BAL_ / PU_AMOUNT) its issue registers print. */
   jsmChallan: { recQty: Number, recPcs: Number, puAmount: Number, balQty: Number, balPcs: Number, recKgs: Number, balKgs: Number },
   /**
@@ -202,6 +204,8 @@ const JobSchema = new mongoose.Schema({
     cgst: { type: Number, default: 0 },
     sgst: { type: Number, default: 0 },
     igst: { type: Number, default: 0 },
+    /** JSM import: the bill header as JSM stored it (serial, Add / Less %, TDS %, round off, remarks) — display only. */
+    jsm: { type: mongoose.Schema.Types.Mixed, default: undefined },
   }],
   status: {
     type: String,

@@ -224,3 +224,77 @@
   box-shadow: 0 0 0 2px rgba(0, 120, 215, 0.25) !important;
 }
 .jsmg-window:focus { outline: none; }
+
+/* ── Mill / Job books: compact windows (2026-12-12) ────────────────────────────────────────────
+   Smaller window with denser fields — every field, column and button stays; the wide grids keep
+   their own sideways scroll. Maximize still gives the full screen. */
+.job-book-window.erp-bill-window--floating {
+  width: min(1100px, calc(100vw - var(--erp-rail-w, 0px) - 24px)) !important;
+  height: min(calc(100dvh - 114px), 600px) !important;
+  max-height: min(calc(100dvh - 114px), 600px) !important;
+}
+.job-book-window.erp-bill-window--floating:has(.erp-job-receipt-window) {
+  width: min(1200px, calc(100vw - var(--erp-rail-w, 0px) - 24px)) !important;
+}
+.job-book-window .classic-erp-window.erp-mill-issue-window .erp-job-issue-body {
+  gap: 4px !important;
+  padding: 6px 10px !important;
+}
+.job-book-window.erp-bill-window--floating:has(.erp-mill-issue-window) {
+  width: min(1060px, calc(100vw - var(--erp-rail-w, 0px) - 24px)) !important;
+}
+.job-book-window.erp-bill-window--floating:has(.mill-rec-sheet) {
+  height: min(calc(100dvh - 114px), 600px) !important;
+  max-height: min(calc(100dvh - 114px), 600px) !important;
+}
+.job-book-window.erp-bill-window--floating:has(.erp-job-issue-window:not(.erp-mill-issue-window)) {
+  height: min(calc(100dvh - 114px), 520px) !important;
+  max-height: min(calc(100dvh - 114px), 520px) !important;
+}
+.job-book-window .classic-erp-window.classic-erp-window input.classic-erp-input,
+.job-book-window .classic-erp-window.classic-erp-window select.classic-erp-select,
+.job-book-window .classic-erp-window.classic-erp-window .classic-erp-control input,
+.job-book-window .classic-erp-window.classic-erp-window .erp-combobox-input {
+  height: 22px !important;
+  min-height: 22px !important;
+  font-size: 12px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+.job-book-window .classic-erp-window .classic-erp-label { font-size: 11px !important; }
+.job-book-window .classic-erp-window .classic-erp-form-footer .classic-erp-btn,
+.job-book-window .classic-erp-window .classic-erp-form-footer button {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  font-size: 11.5px !important;
+}
+.job-book-window .classic-erp-window.classic-erp-window .classic-erp-field .erp-combobox,
+.job-book-window .classic-erp-window.classic-erp-window .classic-erp-field .erp-combobox-control,
+.job-book-window .classic-erp-window.classic-erp-window .classic-erp-field > button,
+.job-book-window .classic-erp-window.classic-erp-window .classic-erp-field .classic-erp-btn {
+  height: 22px !important;
+  min-height: 22px !important;
+  max-height: 22px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+.job-book-window .classic-erp-window.classic-erp-window .classic-erp-field { min-height: 0 !important; }
+.job-book-window .classic-erp-window.erp-mill-issue-window .erp-job-issue-main { gap: 3px !important; }
+.job-book-window .classic-erp-window.erp-mill-issue-window .erp-job-issue-split {
+  padding: 6px 8px !important;
+  margin-bottom: 4px !important;
+}
+/* Job Receipt TYPE: "INVOICE OUT STATE" in full */
+.job-book-window .classic-erp-window.erp-job-receipt-window .erp-jrec-type-field select,
+.job-book-window .classic-erp-window.erp-job-receipt-window .erp-jrec-type-field .classic-erp-select {
+  min-width: 150px !important;
+  padding-right: 20px !important;
+}
+.job-book-window.erp-bill-window--floating:has(.mill-rec-sheet) {
+  width: min(1180px, calc(100vw - var(--erp-rail-w, 0px) - 24px)) !important;
+}
+.job-book-window.erp-bill-window--floating:has(.erp-job-issue-window:not(.erp-mill-issue-window)) {
+  width: min(1160px, calc(100vw - var(--erp-rail-w, 0px) - 24px)) !important;
+}

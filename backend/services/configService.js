@@ -392,6 +392,13 @@ exports.saveCompanySettings = async (companyId, body, actorId, req) => {
     { upsert: true, new: true, runValidators: true }
   );
 
+  // Settings and Change Year (F2) are the same working year: keep the company's dates with it.
+  const fy = /^(\d{4})/.exec(String(patch.financialYear || ''));
+  if (fy && patch.financialYear !== existing?.financialYear) {
+    const y = Number(fy[1]);
+    await Company.updateOne({ _id: companyId }, { $set: { fyFrom: `${y}-04-01`, fyTo: `${y + 1}-03-31` } });
+  }
+
   await logConfigChange({
     companyId,
     configType: 'settings',

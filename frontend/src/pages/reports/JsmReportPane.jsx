@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useEffect, useMemo, useState } from 'react';
 import Modal from '../../components/ui/Modal';
 import { MonthSelect, monthOptions } from '../../jsm/JsmMonthPicker';
@@ -6,12 +7,8 @@ import { downloadCsv } from '../../utils/reportExport';
 import { notifyInfo, notifyWarning } from '../../utils/notify';
 import { openWhatsAppShare } from '../../utils/invoiceHelpers';
 
-const fyStart = () => {
-  const d = new Date();
-  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-  return `${y}-04-01`;
-};
-const today = () => new Date().toISOString().slice(0, 10);
+const fyStart = () => workingPeriod().from;
+const fyTo = () => workingPeriod().to;
 
 const dmyDash = (d) => {
   if (!d) return '';
@@ -89,7 +86,7 @@ export default function JsmReportPane({
 }) {
   const companyCode = 'SCC';
   const [from, setFrom] = useState(fyStart);
-  const [to, setTo] = useState(today);
+  const [to, setTo] = useState(fyTo);
   const [tab, setTab] = useState('party');
   const [picked, setPicked] = useState(() => new Set());
   const [q, setQ] = useState('');

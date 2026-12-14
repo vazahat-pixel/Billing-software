@@ -119,3 +119,30 @@ test('Job brokerage, Brokreg statement all, Profit register, Stock value, Yarn k
   assert.equal(shopRow.BAL_KGS, 150);
 });
 
+
+test('Bank reconciliation lists and totals the entries as JSM (Rpt_CB1_Reconsilation_DataGrid)', async () => {
+  const rows = [
+    { _id: 'a', ENT_DATE: '2026-05-02', DEPOSITS: 2000, WITHDRAWAL: 0, CLEAR_DATE: '2026-06-03' }, // cleared after To
+    { _id: 'b', ENT_DATE: '2026-05-03', DEPOSITS: 0, WITHDRAWAL: 500, CLEAR_DATE: '2026-05-05' },
+    { _id: 'c', ENT_DATE: '2026-05-04', DEPOSITS: 300, WITHDRAWAL: 0, CLEAR_DATE: null },
+    { _id: 'd', ENT_DATE: '2026-04-20', DEPOSITS: 0, WITHDRAWAL: 700, CLEAR_DATE: null }, // before From, open
+    { _id: 'e', ENT_DATE: '2026-04-21', DEPOSITS: 900, WITHDRAWAL: 0, CLEAR_DATE: '2026-06-10' }, // before From, cleared after To
+    { _id: 'f', ENT_DATE: '2026-04-22', DEPOSITS: 400, WITHDRAWAL: 0, CLEAR_DATE: '2026-05-10' }, // before From, cleared in period
+    { _id: 'g', ENT_DATE: '2026-04-23', DEPOSITS: 100, WITHDRAWAL: 0, CLEAR_DATE: '2026-04-25' }, // before From, cleared before From
+    { _id: 'h', ENT_DATE: '2026-03-30', DEPOSITS: 0, WITHDRAWAL: 50, CLEAR_DATE: null }, // last year
+  ];
+  const run = (extra) => reports.get('Rpt_CB1_Reconsilation').run('c1', { from: '2026-05-01', to: '2026-05-31', ...extra }, { bookBalance: 10000, rows });
+  const ids = (r) => r.rows.map((x) => x._id).sort();
+  const all = await run({ status: 'All' });
+  assert.deepEqual(ids(all), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(all.summary, { bookBalance: 10000, depNotClear: 3200, issNotClear: 700, bankStmtBal: 7500 });
+  // Pending drops only the cleared entries of the period; the totals follow the listed entries
+  const pend = await run({ status: 'Pending' });
+  assert.deepEqual(ids(pend), ['c', 'd', 'e', 'f']);
+  assert.deepEqual(pend.summary, { bookBalance: 10000, depNotClear: 1200, issNotClear: 700, bankStmtBal: 9500 });
+  assert.deepEqual(ids(await run({ status: 'Clear' })), ids(all));
+  const pay = await run({ txType: 'Payment' });
+  assert.deepEqual(ids(pay), ['b', 'd']);
+  assert.equal(pay.summary.bankStmtBal, 10700);
+  assert.deepEqual(ids(await run({ includeLastYear: 'Y' })), ['a', 'b', 'c', 'd', 'e', 'f', 'h']);
+});

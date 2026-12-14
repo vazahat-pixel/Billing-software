@@ -1,3 +1,4 @@
+import { workingPeriod } from '../../utils/workingPeriod';
 import React, { useState, useEffect, useMemo } from 'react';
 import ErpWindowedModal from '../../components/erp/ErpWindowedModal';
 import useStore from '../../store/useStore';
@@ -5,13 +6,7 @@ import { toast } from '../../store/useToastStore';
 import { ErpBusyOverlay } from '../../components/ui/loaders';
 import { downloadCsv, fmtAmt } from '../../utils/reportExport';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
-const fyStartISO = () => {
-  const y = new Date().getFullYear();
-  const m = new Date().getMonth();
-  const startYear = m >= 3 ? y : y - 1;
-  return `${startYear}-04-01`;
-};
+
 
 /**
  * Z Trial — Trial Balance grouped by category, matching the legacy layout.
@@ -24,8 +19,8 @@ const fyStartISO = () => {
 const TrialBalanceModal = ({ isOpen, onClose }) => {
   const { fetchGroupedTrialBalance } = useStore();
 
-  const [from, setFrom] = useState(fyStartISO());
-  const [to, setTo] = useState(todayISO());
+  const [from, setFrom] = useState(() => workingPeriod().from);
+  const [to, setTo] = useState(() => workingPeriod().to);
   const [withZeroBalance, setWithZeroBalance] = useState(true);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
@@ -48,7 +43,10 @@ const TrialBalanceModal = ({ isOpen, onClose }) => {
   useEffect(() => {
     if (!isOpen) return;
     setData(null);
-    runReport();
+    const p = workingPeriod();
+    setFrom(p.from);
+    setTo(p.to);
+    runReport(p.to);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 

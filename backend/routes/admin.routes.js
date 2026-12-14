@@ -19,6 +19,13 @@ router.put('/company/:id', adminController.updateCompany);
 router.put('/company/:id/lock', adminController.lockCompany);
 router.put('/company/:id/unlock', adminController.unlockCompany);
 
+// GLOBAL MASTERS — books and GST slabs every company sees
+const globalMasterController = require('../controllers/globalMaster.controller');
+router.get('/global-masters', globalMasterController.adminList);
+router.post('/global-masters', globalMasterController.adminCreate);
+router.put('/global-masters/:id', globalMasterController.adminUpdate);
+router.delete('/global-masters/:id', globalMasterController.adminDelete);
+
 // PLAN CATEGORIES
 router.get('/plan-categories', adminController.getAllPlanCategories);
 router.post('/plan-categories', adminController.createPlanCategory);

@@ -1,3 +1,4 @@
+import { workingPeriod } from '../utils/workingPeriod';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useStore from '../store/useStore';
@@ -9,14 +10,10 @@ import { fmtDate, fmtMoney, shareInvoiceWhatsApp, openWhatsAppShare } from '../u
 import { downloadCsv } from '../utils/reportExport';
 import { openLedgerScreenPdf } from '../utils/screenPdf';
 import { SkeletonTable, InlineLoader, ButtonLoader, ErpBusyOverlay } from '../components/ui/loaders';
+import BankReconciliationModal from './accounting/BankReconciliationModal';
 
-const todayISO = () => new Date().toISOString().slice(0, 10);
-const fyStartISO = () => {
-  const y = new Date().getFullYear();
-  const m = new Date().getMonth();
-  const startYear = m >= 3 ? y : y - 1;
-  return `${startYear}-04-01`;
-};
+const fyStartISO = () => workingPeriod().from;
+const fyToISO = () => workingPeriod().to;
 
 /** FY start year that `fromDate` falls in (Apr–Mar cycle), regardless of what's currently picked. */
 const fyStartYearOf = (isoDate) => {
@@ -249,14 +246,15 @@ const LedgerModal = ({
     return [st.address, st.city, st.state, st.pincode].filter(Boolean).join(', ');
   });
   const companyGstin = useConfigStore((s) => s.companySettings?.gstin || s.company?.gstin || '');
-  const financialYear = useConfigStore((s) => s.financialYear || s.companySettings?.financialYear);
+  const financialYear = useConfigStore((s) => s.companySettings?.financialYear || s.financialYear);
 
   const [view, setView] = useState('entry');
   const [ledgerId, setLedgerId] = useState('');
+  const [reconOpen, setReconOpen] = useState(false);
   const [accHead, setAccHead] = useState('');
   const [accountText, setAccountText] = useState('');
   const [from, setFrom] = useState(fyStartISO());
-  const [to, setTo] = useState(todayISO());
+  const [to, setTo] = useState(fyToISO());
   const [showRemark, setShowRemark] = useState(true);
   const [showAddress, setShowAddress] = useState(true);
   const [onlyDr, setOnlyDr] = useState(false);
@@ -365,7 +363,7 @@ const LedgerModal = ({
     fetchParties().catch(() => {});
     setCheckedRows(new Set());
     setFrom(fyStartISO());
-    setTo(todayISO());
+    setTo(fyToISO());
 
     if (initialLedgerId) {
       setLedgerId(initialLedgerId);
@@ -409,6 +407,18 @@ const LedgerModal = ({
     }
     setListOpen(null);
   }, [isOpen, initialLedgerId, initialAccountText, autoRun]);
+
+  // Reconciliation belongs to this Ledger window: closing the Ledger closes it too. (Left true, it came
+  // up by itself the next time the Ledger was opened.)
+  useEffect(() => {
+    if (!isOpen) setReconOpen(false);
+  }, [isOpen]);
+
+  const openRecon = () => {
+    setListOpen(null);
+    accountRef.current?.blur(); // the account list must not open over it
+    setReconOpen(true);
+  };
 
   useEffect(() => {
     if (isOpen && view === 'entry') {
@@ -704,7 +714,7 @@ const LedgerModal = ({
   };
 
   useEffect(() => {
-    if (!isOpen || view !== 'statement') return undefined;
+    if (!isOpen || view !== 'statement' || reconOpen) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -761,7 +771,7 @@ const LedgerModal = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, view, partyId, filteredRows, activeRow, selectedRow, onOpenPayment, onOpenReceipt]);
+  }, [isOpen, view, partyId, filteredRows, activeRow, selectedRow, onOpenPayment, onOpenReceipt, reconOpen]);
 
   const ledgerName =
     statement?.ledgerName || statement?.ledger?.name || selectedMeta?.ledger?.name || accountText || '—';
@@ -960,7 +970,7 @@ const LedgerModal = ({
         </button>
         <button type="button" className="classic-erp-btn" onClick={() => toast.unavailable('Confirmation')}>Confirmation</button>
         <button type="button" className="classic-erp-btn" onClick={() => toast.unavailable('Interest')}>Interest</button>
-        <button type="button" className="classic-erp-btn" onClick={() => toast.unavailable('Reconciliation')}>Reconciliation</button>
+        <button type="button" className="classic-erp-btn" onClick={openRecon}>Reconciliation</button>
         <button type="button" className="classic-erp-btn" onClick={onClose}>Exit</button>
       </div>
     </div>
@@ -971,9 +981,14 @@ const LedgerModal = ({
   if (view === 'entry') {
     return (
       <>
-        <Modal isOpen={isOpen} onClose={onClose} bare className="ledger-entry-modal-wrap">
+        <Modal isOpen={isOpen} onClose={onClose} enableEscape={!reconOpen} bare className="ledger-entry-modal-wrap">
           {entryForm}
         </Modal>
+        <BankReconciliationModal
+          isOpen={reconOpen}
+          onClose={() => setReconOpen(false)}
+          bankName={selectedMeta?.ledger?.name || ''}
+        />
         <style>{ledgerStyles}</style>
       </>
     );
@@ -987,7 +1002,7 @@ const LedgerModal = ({
     : '';
 
   return (
-    <ErpWindowedModal isOpen={isOpen} onClose={onClose} title="Zoom Ledger" windowId="ledger" defaultMode="normal" bare>
+    <ErpWindowedModal isOpen={isOpen} onClose={onClose} enableEscape={!reconOpen} title="Zoom Ledger" windowId="ledger" defaultMode="normal" bare>
       {({ WindowControls }) => (
         <>
           <div className="classic-erp-window ledger-stmt-window h-full min-h-0 !max-h-none flex flex-col">
@@ -1077,7 +1092,7 @@ const LedgerModal = ({
               <button type="button" className="classic-erp-btn" onClick={() => shiftYear(1)} disabled={isLoading}>Next Year</button>
               <button type="button" className="classic-erp-btn" onClick={() => shiftYear(-1)} disabled={isLoading}>Back Year</button>
               <button type="button" className="classic-erp-btn" onClick={() => {
-                const range = { from: fyStartISO(), to: todayISO() };
+                const range = { from: fyStartISO(), to: fyToISO() };
                 setFrom(range.from);
                 setTo(range.to);
                 runLedger(range);
@@ -1332,6 +1347,11 @@ const LedgerModal = ({
               }}
             />
           )}
+          <BankReconciliationModal
+            isOpen={reconOpen}
+            onClose={() => setReconOpen(false)}
+            bankName={selectedMeta?.ledger?.name || ''}
+          />
           <style>{ledgerStyles}</style>
         </>
       )}

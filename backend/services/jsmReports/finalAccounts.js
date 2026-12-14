@@ -37,8 +37,65 @@ const byJsmOrder = (a, b) => (Number(isOpeningStock(b.ledger)) - Number(isOpenin
 const byJsmIncomeOrder = (a, b) => (bookRank(a.ledger) - bookRank(b.ledger))
   || String(a.ledger.name || '').localeCompare(String(b.ledger.name || ''), 'en', { sensitivity: 'base' });
 
+/**
+ * Bills saved in this software post to the internal "Sales A/c" / "Purchase A/c", while an imported
+ * JSM company reports sales under its book accounts (SALES BOOK, GREY SALES, PURCHASE ACCOUNT ...).
+ * For the P&L the internal account's amount is shown under the book the bill was saved in (its
+ * bookId), so SALES BOOK grows with every new bill as in JSM. Report-only: postings are untouched
+ * and the totals (gross / net profit) are the same either way.
+ */
+const FOLDS = [
+  { system: 'Sales A/c', kind: 1, refType: 'SalesInvoice', model: 'Sales', fallback: /^SALES BOOK$/i },
+  { system: 'Purchase A/c', kind: 2, refType: 'PurchaseBill', model: 'Purchase', fallback: /^PURCHASE (ACCOUNT|BOOK)$/i },
+];
+
+async function foldSystemIntoBooks(companyId, balances, { from, to }) {
+  const mongoose = require('mongoose');
+  const AccountingEntry = require('../../models/AccountingEntry');
+  const { LIVE_ENTRY_FILTER } = require('../ledgerEngineService');
+  if (!/^[0-9a-f]{24}$/i.test(String(companyId))) return balances; // no real company (unit fixtures)
+  for (const f of FOLDS) {
+    const sys = balances.find((b) => String(b.ledger.name || '').trim().toLowerCase() === f.system.toLowerCase());
+    if (!sys || Math.abs(Number(sys.signedBalance || 0)) < 0.005) continue;
+    const books = balances.filter((b) => Number(b.ledger.jsmBookCd) === f.kind);
+    if (!books.length) continue; // not an imported JSM company: keep "Sales A/c" as it is
+    const bookByName = new Map(books.map((b) => [String(b.ledger.name || '').trim().toUpperCase(), b]));
+    const fallback = books.length === 1 ? books[0] : books.find((b) => f.fallback.test(String(b.ledger.name || '').trim()));
+
+    const match = { companyId: new mongoose.Types.ObjectId(String(companyId)), ...LIVE_ENTRY_FILTER, refType: f.refType };
+    if (from || to) {
+      match.entryDate = {};
+      if (from) match.entryDate.$gte = new Date(from);
+      if (to) match.entryDate.$lte = new Date(`${String(to).slice(0, 10)}T23:59:59.999Z`);
+    }
+    const perDoc = await AccountingEntry.aggregate([
+      { $match: match },
+      { $unwind: '$lines' },
+      { $match: { 'lines.ledgerId': sys.ledgerId } },
+      { $group: { _id: '$refId', signed: { $sum: { $cond: [{ $eq: ['$lines.type', 'Dr'] }, '$lines.amount', { $multiply: ['$lines.amount', -1] }] } } } },
+    ]);
+    if (!perDoc.length) continue;
+    const Model = require(`../../models/${f.model}`);
+    const docs = await Model.find({ companyId, _id: { $in: perDoc.map((d) => d._id).filter(Boolean) } }).select('bookId').lean();
+    const bookOf = new Map(docs.map((d) => [String(d._id), String(d.bookId || '').trim().toUpperCase()]));
+    for (const d of perDoc) {
+      const name = bookOf.get(String(d._id)) || '';
+      const target = (name && bookByName.get(name)) || fallback;
+      if (!target) continue;
+      const amt = round2(d.signed);
+      target.signedBalance = round2(Number(target.signedBalance || 0) + amt);
+      sys.signedBalance = round2(Number(sys.signedBalance || 0) - amt);
+    }
+  }
+  return balances;
+}
+
 async function jsmProfitAndLoss(companyId, { from, to } = {}) {
-  const balances = await ledgerEngine.computeBalances(companyId, { asOn: to, from, includeOpening: false });
+  const balances = await foldSystemIntoBooks(
+    companyId,
+    await ledgerEngine.computeBalances(companyId, { asOn: to, from, includeOpening: false }),
+    { from, to },
+  );
   const rows = balances
     .filter((b) => b.ledger.group === 'Income' || b.ledger.group === 'Expenses')
     .map((b) => {

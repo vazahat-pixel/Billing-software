@@ -3,7 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
     LayoutDashboard, Building2, CreditCard, ShieldCheck,
     BarChart3, Activity, LogOut, ChevronRight, Bell, Search,
-    Shield, TrendingUp, Settings2, UserCog, Layers, Database, Clock
+    Shield, TrendingUp, Settings2, UserCog, Layers, Database, Clock, BookOpen
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import useStore from '../store/useStore';
@@ -44,6 +44,7 @@ const AdminLayout = () => {
                 { name: 'Dynamic Config', path: '/admin/dynamic', icon: Database, desc: 'Bills, Columns, Flags' },
                 { name: 'User Management', path: '/admin/users', icon: UserCog, desc: 'Per-Company Users' },
                 { name: 'Company Config', path: '/admin/config', icon: Settings2, desc: 'Firm Settings' },
+                { name: 'Global Masters', path: '/admin/global-masters', icon: BookOpen, desc: 'Books & Tax Slabs' },
             ]
         },
         {

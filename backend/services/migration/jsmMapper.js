@@ -425,7 +425,7 @@ function buildPlan(tables, { companyId }) {
       gstPer: num(h.TOT_GST_P), issueKgs: num(h.ISS_KGS), masterName: str(h.MASTER_NAME), transport: str(h.TRANSPORT), lrNo: str(h.LR_NO), markaNo: str(h.MARKA_NO),
       status: 'Issued', issueDate: at, receivedPcs: 0, receivedQty: 0, receivedGreyQty: 0, receivedGreyPcs: 0, wastage: 0, processCharges: 0, processGstAmount: 0,
       chargesPaidAmount: 0, remark: [str(h.REMARK_1), str(h.REMARK_2)].filter(Boolean).join('\n'), createdAt: at, updatedAt: at, lotId: null, workKind: kind === 'Job' ? 'Job' : 'Mill', receipts: [],
-      lotNo: str(h.LOT_NO), weaver: num(h.PU_CODE) ? accName(h.PU_CODE) : '', lastYear: carried ? 'LAST' : str(h.LAST_YEAR), finish: str(h.RE_FINISH) || '', bookAbwml: carried ? '' : bookAbwml(h.TR_CODE), jsmIssueItemCode: num(h.ITEM_CODE), ...(carried ? { jsmCarried: true } : {}), ...(carried ? {} : { jsmChallan: { recQty: num(h.REC_QTY), recPcs: num(h.REC_PCS), puAmount: num(h.PU_AMOUNT), balQty: num(h.BAL_QTY), balPcs: num(h.BAL_PCS), recKgs: num(h.REC_KGS), balKgs: num(h.BAL_KGS) } }),
+      lotNo: str(h.LOT_NO), weaver: num(h.PU_CODE) ? accName(h.PU_CODE) : '', lastYear: carried ? 'LAST' : str(h.LAST_YEAR), finish: str(h.RE_FINISH) || '', bookAbwml: carried ? '' : bookAbwml(h.TR_CODE), jsmIssueItemCode: num(h.ITEM_CODE), ...(carried ? { jsmCarried: true, ...(str(h.XL_CHLN) ? { xlCarried: true } : {}) } : {}), ...(carried ? {} : { jsmChallan: { recQty: num(h.REC_QTY), recPcs: num(h.REC_PCS), puAmount: num(h.PU_AMOUNT), balQty: num(h.BAL_QTY), balPcs: num(h.BAL_PCS), recKgs: num(h.REC_KGS), balKgs: num(h.BAL_KGS) } }),
     };
     docs.Job.push(doc);
     const sk = `${path}:${kind === 'Job' ? 'I_JOB_ISSUE' : 'I_MILL_CH'}:${num(h.ENT_NO)}${kind === 'Job' ? `:${num(h.NO_SR)}` : ''}`;
@@ -457,8 +457,8 @@ function buildPlan(tables, { companyId }) {
         // the challan is from an earlier year that was not imported: add it as an opening challan (goods already at the
         // mill / worker when the first imported year began) so the receipt, its bill and the balance are kept
         const start = years[yearIdx.get(path)]?.from || years[0]?.from || at0(h);
-        const made = mkJob({ CO_PATH: path, AC_CODE: h.AC_CODE, ITEM_CODE: num(l.ITEM_CODE) ? l.ITEM_CODE : l.GP_CODE, ISS_PCS: 0, ISS_QTY: 0, CHLN_DATE: start, NCCHLN_NO: `${num(l.SND_ENTNO)}${kind === 'Job' && num(l.SND_ENT_SRNO) ? `/${num(l.SND_ENT_SRNO)}` : ''}`, ENT_NO: l.SND_ENTNO, NO_SR: l.SND_ENT_SRNO, REMARK_1: 'Earlier year challan (opening)' }, kind === 'Job' ? 'Job Work' : 'Process Charge', kind, { carried: true });
-        if (made) { openingChallans.add(made); warn(`${lineTable} ${path}/${num(l.ENT_NO)}: issue challan ${num(l.SND_ENTNO)} is from an earlier year; added as an opening challan`); }
+        const made = mkJob({ CO_PATH: path, AC_CODE: h.AC_CODE, ITEM_CODE: num(l.ITEM_CODE) ? l.ITEM_CODE : l.GP_CODE, ISS_PCS: 0, ISS_QTY: 0, CHLN_DATE: start, XL_CHLN: l.XL_CHLN, NCCHLN_NO: str(l.XL_CHLN) || `${num(l.SND_ENTNO)}${kind === 'Job' && num(l.SND_ENT_SRNO) ? `/${num(l.SND_ENT_SRNO)}` : ''}`, ENT_NO: l.SND_ENTNO, NO_SR: l.SND_ENT_SRNO, REMARK_1: 'Earlier year challan (opening)' }, kind === 'Job' ? 'Job Work' : 'Process Charge', kind, { carried: true });
+        if (made) { openingChallans.add(made); warn(`${lineTable} ${path}/${num(l.ENT_NO)}: issue challan ${str(l.XL_CHLN) || num(l.SND_ENTNO)} is from an earlier year; added as an opening challan`); }
         j = jobByKey.get(jk);
         if (!j) { warn(`${lineTable} ${path}/${num(l.ENT_NO)}: issue challan ${num(l.SND_ENTNO)} not found`); continue; }
       }
@@ -531,7 +531,17 @@ function buildPlan(tables, { companyId }) {
     add('billNet', num(b.header.NET_TOT));
     if (first) b.doc.processBills = [];
     const entry = { billNo: str(b.header.NCBILL_NO), portalBillNo: str(b.header.A2_BILLNO), billDate: date(b.header.BILL_DATE) || b.doc.receiveDate, netAmount: r2(num(b.header.NET_TOT)), tdsAmount: r2(num(b.header.TDS_AMT)), paidAmount: 0,
-      taxable: r2(taxable), subTot: r2(num(b.header.SUB_TOT)), cgst: r2(num(b.header.CGST_AMT)), sgst: r2(num(b.header.SGST_AMT)), igst: r2(num(b.header.IGST_AMT)) };
+      taxable: r2(taxable), subTot: r2(num(b.header.SUB_TOT)), cgst: r2(num(b.header.CGST_AMT)), sgst: r2(num(b.header.SGST_AMT)), igst: r2(num(b.header.IGST_AMT)),
+      // the bill's own header as JSM shows it (Job / Mill Receipt screens open bill by bill): display only, no figure is
+      // calculated from these — kept so a saved bill shows its Add / Less / TDS / Round Off exactly as JSM stored them
+      jsm: { serialNo: str(b.header.SRAL_NO), entNo: num(b.header.ENT_NO), path: str(b.header.CO_PATH), kind: b.kind, partyCode: str(b.header.AC_CODE),
+        per1: num(b.header.PER_1), amt1: r2(num(b.header.AMT_1)), per2: num(b.header.PER_2), amt2: r2(num(b.header.AMT_2)),
+        per3: num(b.header.PER_3), amt3: r2(num(b.header.AMT_3)), per4: num(b.header.PER_4), amt4: r2(num(b.header.AMT_4)),
+        tdsPer: num(b.header.TDS_PER), onTdsAmt: r2(num(b.header.ON_TDS_AMT)), roundOff: r2(num(b.header.ROUND_OFF)),
+        sgstPer: num(b.header.SGST_PER), cgstPer: num(b.header.CGST_PER), igstPer: num(b.header.IGST_PER),
+        remark1: str(b.header.REMARK_1), remark2: str(b.header.REMARK_2) === 'NULL' ? '' : str(b.header.REMARK_2),
+        hsn: str(b.header.HSN_CODE), type: str(b.header.TYPE), rcm: str(b.header.RVRS_CHRG_YN), rcmAmt: r2(num(b.header.RVRS_CHRG_AMT)),
+        dueDays: num(b.header.DUE_DAYS), dueDate: date(b.header.DUE_DATE), toPcs: num(b.header.TO_PCS), toSndQty: num(b.header.TO_SND_QTY), toRecQty: num(b.header.TO_REC_QTY) } };
     b.doc.processBills.push(entry); billEntry.set(k, entry);
   }
   for (const j of docs.Job) {
@@ -692,7 +702,7 @@ function buildPlan(tables, { companyId }) {
     const doc = {
       _id: id, companyId, voucherNo: uniqueNo(str(v.NCSRAL_NO) || str(v.SRAL_NO), rec ? voucherNosR : voucherNosP, [`${book.row.AC_CODE}`, path]),
       date: at, voucherType: rec ? 'Receipt' : 'Payment', partyLedgerId: party.ledgerId, partyName: str(party.row.AC_NAME), amount: r2(amount),
-      paymentMode: isCash ? 'Cash' : (str(v.CHQ_NO) ? 'Cheque' : 'NEFT'), bankLedgerId: book.ledgerId, chequeNo: str(v.CHQ_NO), chequeDate: date(v.CHQ_DATE), slipNo: str(v.SLIP_NO),
+      paymentMode: isCash ? 'Cash' : str(v.XL_MODE) || (str(v.CHQ_NO) ? 'Cheque' : 'NEFT'), bankLedgerId: book.ledgerId, chequeNo: str(v.CHQ_NO), chequeDate: date(v.CHQ_DATE), slipNo: str(v.SLIP_NO),
       accBill: str(v.ACC_BILL), bookName: str(book.row.AC_NAME), bookKind: isCash ? 'cash' : 'bank', narration: str(v.REMARK_1), partyBank: pBank,
       againstInvoices: against.filter((a) => a.invoiceId || a._jvKey), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at,
     };

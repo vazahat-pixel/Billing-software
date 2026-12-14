@@ -77,6 +77,8 @@ const AccountingEntrySchema = new mongoose.Schema({
     jsmColumn: { type: String, default: undefined },
     /** JSM's own number of the voucher this row belongs to (for the Outstanding "Unadj" line). */
     docNo: { type: String, default: undefined },
+    /** JSM import: bank reconciliation clear date of this row (T_TRANDATA.CLEAR_DATE). */
+    clearDate: { type: Date, default: undefined },
   }],
   narration: String,
   totalDebit: {

@@ -1,3 +1,4 @@
+import { workingPeriod } from '../utils/workingPeriod';
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import ErpWindowedModal from '../components/erp/ErpWindowedModal';
@@ -49,12 +50,11 @@ export default function JsmGstr2Screen({ isOpen, onClose }) {
 
   useEffect(() => {
     if (!isOpen) return;
-    const now = new Date();
-    const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const p = workingPeriod();
     setSheets(null);
     setState({
-      txt_dt_from: toDisplayDate(`${y}-04-01`),
-      txt_dt_to: toDisplayDate(now.toISOString().slice(0, 10)),
+      txt_dt_from: toDisplayDate(p.from),
+      txt_dt_to: toDisplayDate(p.to),
       Cbo_OrderBy1: 'GSTR-2',
       Rd_Excel: true,
       RdBtn_HsnCode: true,

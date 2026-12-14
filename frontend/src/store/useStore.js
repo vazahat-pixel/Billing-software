@@ -236,6 +236,23 @@ const useStore = create((set, get) => ({
     set({ user: updated });
   },
 
+  /** Saved company settings into the cached user too, or the next re-hydrate brings the old ones back. */
+  patchUserSettings: (patch) => {
+    const user = get().user;
+    if (!user || !patch) return;
+    const updated = { ...user };
+    if (user.companySettings) updated.companySettings = { ...user.companySettings, ...patch };
+    if (user.settings) updated.settings = { ...user.settings, ...patch };
+    if (user.activeConfig?.companySettings) {
+      updated.activeConfig = {
+        ...user.activeConfig,
+        companySettings: { ...user.activeConfig.companySettings, ...patch },
+      };
+    }
+    localStorage.setItem('user', JSON.stringify(updated));
+    set({ user: updated });
+  },
+
   restoreSession: async () => {
     const token = get().token || localStorage.getItem('token');
     if (!token) {

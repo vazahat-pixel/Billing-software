@@ -27,8 +27,14 @@ router.put('/runs/:id/chunk', write, express.raw({ type: 'application/octet-stre
 
 router.post('/runs/:id/complete', write, asyncHandler(async (req, res) => {
   const run = await svc.getRun(req.companyId, req.params.id);
-  await svc.completeUpload(run, { expectedBytes: req.body?.bytes });
+  await svc.completeUpload(run, { expectedBytes: req.body?.bytes, companyName: req.body?.companyName });
   return ok(res, brief(run), run.status === 'uploaded' ? 'Package received' : 'Package is incomplete');
+}));
+
+router.post('/runs/:id/excel', write, asyncHandler(async (req, res) => {
+  const run = await svc.getRun(req.companyId, req.params.id);
+  await svc.ingestExcelSheets(run, req.body?.sheets || {}, { companyName: req.body?.companyName });
+  return ok(res, brief(run), run.status === 'uploaded' ? 'Excel data validated' : 'Excel data has issues');
 }));
 
 router.get('/runs', read, asyncHandler(async (req, res) => {

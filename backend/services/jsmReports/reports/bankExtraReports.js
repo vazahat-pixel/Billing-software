@@ -33,9 +33,11 @@ const bankReconciliation = {
 
       const ledger = p.bankName
         ? await LedgerMaster.findOne({ companyId, name: p.bankName }).lean()
-        : await LedgerMaster.findOne({ companyId, group: 'Bank Accounts' }).lean();
+        : await LedgerMaster.findOne({ companyId, $or: [{ accountType: 'Bank' }, { group: 'Bank Accounts' }] }).lean();
       if (ledger) {
-        const stmt = await ledgerEngine.getStatement(companyId, ledger.name, { from: p.from, to: p.to });
+        // by id: by name the engine first looks for a party of that name (a bank is often also a
+        // party) and tried to make a second "KOTAK BANK" ledger — the report failed with E11000
+        const stmt = await ledgerEngine.getStatement(companyId, String(ledger._id), { from: p.from, to: p.to });
         bookBalance = Number(stmt.closingBalance || 0) * (stmt.closingBalanceType === 'Cr' ? -1 : 1);
       }
 
@@ -46,10 +48,25 @@ const bankReconciliation = {
         BankInstrument.find({ companyId, ...(ledger ? { bankLedgerId: ledger._id } : {}) }).lean(),
       ]);
       const instByNo = new Map(instruments.map((i) => [String(i.instrumentNo || '').trim(), i]));
+      // JSM import keeps the clear date on the bank line of the posting (T_TRANDATA.CLEAR_DATE)
+      const postedClear = new Map();
+      if (ledger && vouchers.length) {
+        const AccountingEntry = require('../../../models/AccountingEntry');
+        const entries = await AccountingEntry.find({ companyId, refId: { $in: vouchers.map((v) => v._id) }, 'lines.clearDate': { $exists: true } })
+          .select('refId lines.ledgerId lines.clearDate').lean();
+        for (const e of entries) {
+          const line = (e.lines || []).find((l) => l.clearDate && String(l.ledgerId) === String(ledger._id));
+          if (line) postedClear.set(String(e.refId), line.clearDate);
+        }
+      }
       rows = vouchers.map((v) => {
         const inst = instByNo.get(String(v.chequeNo || '').trim());
-        const clearDate = v.clearDate || inst?.clearedDate || null;
+        // a date set on the Reconciliation screen (or set back to blank = null) wins over the imported one
+        const clearDate = Object.prototype.hasOwnProperty.call(v, 'clearDate')
+          ? (v.clearDate || null)
+          : (postedClear.get(String(v._id)) || inst?.clearedDate || null);
         return {
+          _id: String(v._id),
           ENT_NO: v.voucherNo || String(v._id),
           ENT_DATE: v.date,
           CHQ_DD_NO: v.chequeNo || '',
@@ -61,13 +78,80 @@ const bankReconciliation = {
           REMARK_2: v.remark2 || '',
         };
       });
+      // JSM lists every posting on the bank account (VW_T_TRANDATA), not only bank-book vouchers:
+      // cash deposited from the Cash Book, bank charges by JV, ... Those come from the journal; their
+      // clear date is kept on the bank line itself (id "ae:<entry>:<line>").
+      if (ledger) {
+        const AccountingEntry = require('../../../models/AccountingEntry');
+        const own = new Set(vouchers.map((v) => String(v._id)));
+        const others = await AccountingEntry.find({
+          companyId, status: 'Posted', isReversed: { $ne: true },
+          refType: { $nin: ['Opening', 'Reversal'] }, 'lines.ledgerId': ledger._id,
+        }).select('entryDate entryNo refId refType narration lines').lean();
+        const nameIds = new Set();
+        for (const e of others) for (const l of e.lines || []) if (l.ledgerId) nameIds.add(String(l.ledgerId));
+        const names = new Map((await LedgerMaster.find({ _id: { $in: [...nameIds] } }).select('name').lean()).map((l) => [String(l._id), l.name]));
+        for (const e of others) {
+          if (e.refId && own.has(String(e.refId))) continue;
+          (e.lines || []).forEach((l, idx) => {
+            if (String(l.ledgerId) !== String(ledger._id)) return;
+            const other = (e.lines || []).find((x) => String(x.ledgerId) !== String(ledger._id) && x.type !== l.type);
+            rows.push({
+              _id: `ae:${e._id}:${idx}`,
+              ENT_NO: e.entryNo || String(e._id),
+              ENT_DATE: e.entryDate,
+              CHQ_DD_NO: '',
+              BOOK: l.contraName || (other && names.get(String(other.ledgerId))) || e.narration || '',
+              DEPOSITS: l.type === 'Dr' ? round(l.amount) : 0,
+              WITHDRAWAL: l.type === 'Cr' ? round(l.amount) : 0,
+              CLEAR_DATE: l.clearDate || null,
+              REMARK_1: l.narration || e.narration || '',
+              REMARK_2: '',
+            });
+          });
+        }
+      }
     }
 
-    if (p.from || p.to) rows = inDateRange(rows, 'ENT_DATE', p.from, p.to);
-    if (mode === 'Receipt') rows = rows.filter((r) => Number(r.DEPOSITS || 0) > 0);
-    if (mode === 'Payment') rows = rows.filter((r) => Number(r.WITHDRAWAL || 0) > 0);
-    if (tickStatus === 'Pending') rows = rows.filter((r) => !r.CLEAR_DATE);
-    if (tickStatus === 'Clear') rows = rows.filter((r) => Boolean(r.CLEAR_DATE));
+    // The rows of JSM's Rpt_CB1_Reconsilation_DataGrid (its Load query, read from Jsm_Winsoft.exe):
+    //   A  entries dated From..To                         (Record Status "Pending": only those with no clear date)
+    //   B  entries before From with no clear date
+    //   C  entries before From cleared after To
+    //   D  entries outside From..To cleared within From..To
+    // all of this year's company (CO_PATH); "Include LastYear" adds last year's. Type: 2-Receipt = deposits,
+    // 3-Payment = withdrawals. "Clear" filters nothing in JSM's grid (only Pending is in its query).
+    const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+    const F = p.from ? String(p.from).slice(0, 10) : '';
+    const T = p.to ? String(p.to).slice(0, 10) : '';
+    const fyOf = (ymd) => {
+      const [y, m] = ymd.split('-').map(Number);
+      return m >= 4 ? y : y - 1;
+    };
+    const fyBase = F ? fyOf(F) : (T ? fyOf(T) : null);
+    const yearFrom = fyBase == null ? '' : `${fyBase - (String(p.includeLastYear || '').toUpperCase() === 'Y' || p.includeLastYear === true ? 1 : 0)}-04-01`;
+    const yearTo = fyBase == null ? '' : `${fyBase + 1}-03-31`;
+    const pendingOnly = tickStatus === 'Pending' && !(String(p.includeLastYear || '').toUpperCase() === 'Y' || p.includeLastYear === true);
+    rows = rows.filter((r) => {
+      const e = day(r.ENT_DATE);
+      const c = day(r.CLEAR_DATE);
+      if (yearFrom && (e < yearFrom || e > yearTo)) return false;
+      if (mode === 'Receipt' && !(Number(r.DEPOSITS || 0) !== 0)) return false;
+      if (mode === 'Payment' && !(Number(r.WITHDRAWAL || 0) !== 0)) return false;
+      const inPeriod = (!F || e >= F) && (!T || e <= T);
+      if (inPeriod) return pendingOnly ? !c : true;
+      if (F && e < F && (!c || (T && c > T))) return true;
+      return Boolean(c) && (!F || c >= F) && (!T || c <= T);
+    });
+    // JSM's Get_ClosingBalance: Deposit / Withdrawal = the listed entries not cleared by the To date
+    // (no clear date, or one after To); Bank Statement = Ledger balance + Withdrawal - Deposit
+    const clearedBy = (r) => Boolean(r.CLEAR_DATE) && (!T || day(r.CLEAR_DATE) <= T);
+    let depNotClear = 0;
+    let issNotClear = 0;
+    for (const r of rows) {
+      if (clearedBy(r)) continue;
+      depNotClear = round(depNotClear + round(r.DEPOSITS || 0));
+      issNotClear = round(issNotClear + round(r.WITHDRAWAL || 0));
+    }
 
     const orderSpec = sortMode === 'By ClearDate'
       ? ['CLEAR_DATE', 'ENT_DATE']
@@ -75,22 +159,15 @@ const bankReconciliation = {
     const ordered = orderRows(rows, orderSpec);
 
     let runBal = 0;
-    let depNotClear = 0;
-    let issNotClear = 0;
     const out = ordered.map((r) => {
-      const dep = round(r.DEPOSITS || 0);
-      const wd = round(r.WITHDRAWAL || 0);
-      runBal = round(runBal + dep - wd);
-      if (!r.CLEAR_DATE) {
-        depNotClear = round(depNotClear + dep);
-        issNotClear = round(issNotClear + wd);
-      }
+      runBal = round(runBal + round(r.DEPOSITS || 0) - round(r.WITHDRAWAL || 0));
       return { ...r, BAL_AMT: runBal };
     });
 
     const bankStmtBal = round(bookBalance - depNotClear + issNotClear);
     return {
       rows: out,
+      summary: { bookBalance: round(bookBalance), depNotClear, issNotClear, bankStmtBal },
       grid: {
         layout: 'RUNTIME_BANK_RECON',
         variant: 1,
@@ -107,7 +184,7 @@ const bankReconciliation = {
 
   async options(companyId) {
     const LedgerMaster = require('../../../models/LedgerMaster');
-    const ledgers = await LedgerMaster.find({ companyId, group: { $in: ['Bank Accounts', 'Bank OD A/c', 'Cash-in-Hand'] } })
+    const ledgers = await LedgerMaster.find({ companyId, $or: [{ accountType: 'Bank' }, { group: { $in: ['Bank Accounts', 'Bank OD A/c', 'Cash-in-Hand'] } }] })
       .select('name')
       .lean();
     return { banks: ledgers.map((l) => l.name).filter(Boolean).sort() };

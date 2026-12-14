@@ -273,7 +273,7 @@ export const PATH_HANDLERS = {
   'Reports > Tcs Reports > Tcs Purchase Register':
     { id: 'tcs-purchase', external: 'jsmReport', jsmForm: 'Rpt_TcsReports#Purchase' },
   'Reports > Fas Reports > Bank / Cash Book > Reconciliation':
-    { id: 'fas-bank-recon', external: 'jsmReport', jsmForm: 'Rpt_CB1_Reconsilation' },
+    { id: 'fas-bank-recon', external: 'bankRecon' },
   'Reports > Fas Reports > Bank / Cash Book > Recon.Test':
     { id: 'fas-bank-recon-test', external: 'jsmReport', jsmForm: 'Rpt_CB1_Reconsilation' },
   'Reports > Sales > Sales Bill > Interest Bill Wise New':

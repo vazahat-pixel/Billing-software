@@ -144,9 +144,7 @@ const PurchaseModal = ({
       return bNorm === currentBookNorm || bNorm.includes(currentBookNorm) || currentBookNorm.includes(bNorm);
     });
 
-    if (!list.length && all.length) {
-      list = all;
-    }
+    // A book with no bills yet shows none (it used to show every book's bills mixed together).
 
     return [...list].sort((a, b) => {
       const getSeq = (p) => {
