@@ -7,7 +7,7 @@
 const Job = require('../../../models/Job');
 const Book = require('../../../models/Book');
 require('../../../models/Party');
-const { MONTHS, round, ofKind } = require('../jcEngine');
+const { MONTHS, round, ofKind, processBook, billSerial } = require('../jcEngine');
 
 async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
   const [jobs, book] = await Promise.all([
@@ -16,10 +16,10 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
       .lean(),
     Book.findOne({ companyId, module: bookModule }).sort({ createdAt: 1 }).lean(),
   ]);
-  const bookName = book?.name || (bookModule === 'jobRec' ? 'JOB RECEIPT' : 'MILL RECEIPT');
+  const kind = bookModule === 'jobRec' ? 'Job' : 'Mill';
 
   // Job Receipt and Mill Receipt are separate registers in JSM — each report shows only its own side.
-  const mine = ofKind(jobs, bookModule === 'jobRec' ? 'Job' : 'Mill');
+  const mine = ofKind(jobs, kind);
 
   // JSM import: one row per mill / job work bill (I_MILL_GP / I_JOB_RECEIPT), as JSM lists them — a challan can
   // carry several bills and a bill several challans; pcs / qty come from the receipts booked on that bill.
@@ -40,6 +40,7 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
   }
 
   return units.map(({ j, b, i, rec }) => {
+    const bookName = processBook(kind, b?.jsm?.bookName || j.bookName, book);
     if (b) {
       const date = b.billDate ? new Date(b.billDate) : null;
       const gross = round(Number(b.taxable || 0));
@@ -47,12 +48,12 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
       return {
         CO_ENT_NO: `${j._id}-${i}`, ENT_NO: `${j._id}-${i}`, BOOK: bookName, REGISTER: bookName,
         MILL: j.workerId?.name || '', PARTY: j.workerId?.name || '', MSME_TYPE: j.workerId?.msmeType || '', GSTIN_NO: j.workerId?.gstin || '', PARTY_MOBILE: j.workerId?.mobile || '',
-        SRAL_NO: '', NCBILL_NO: String(b.billNo || ''), A2_BILLNO: String(b.portalBillNo || ''), BILL_DATE: date, DATEWISE: date,
+        SRAL_NO: billSerial(b.jsm?.serialNo), NCBILL_NO: String(b.billNo || ''), A2_BILLNO: String(b.portalBillNo || ''), BILL_DATE: date, DATEWISE: date,
         MONTH: date ? MONTHS[date.getUTCMonth()] : '', MONTH_NO: date ? date.getUTCMonth() + 1 : null, YEAR_NO: date ? date.getUTCFullYear() : null,
         SGC: '1', TO_PCS: rec.pcs, TO_REC_QTY: rec.qty, TO_SND_QTY: rec.grey, TO_SND_KGS: 0, TO_REC_KGS: 0,
         SUB_TOT: b.subTot != null ? round(b.subTot) : gross, T_ADDLESS: b.subTot != null ? round(gross - b.subTot) : 0, TAXABLE_AMT: gross, TO_FOLD_QTY: rec.fold || 0,
         SGST_AMT: round(Number(b.sgst || 0)), CGST_AMT: round(Number(b.cgst || 0)), IGST_AMT: round(Number(b.igst || 0)),
-        TDS_PER: gross ? round((tds / gross) * 100) : 0, TDS_AMT: tds, NET_TOT: round(Number(b.netAmount || 0)), FNL_AMT: round(Number(b.netAmount || 0) - tds),
+        TDS_PER: b.jsm?.tdsPer != null ? round(Number(b.jsm.tdsPer)) : (gross ? round((tds / gross) * 100) : 0), TDS_AMT: tds, NET_TOT: round(Number(b.netAmount || 0)), FNL_AMT: round(Number(b.netAmount || 0) - tds),
       };
     }
     const date = j.receiveDate ? new Date(j.receiveDate) : (j.issueDate ? new Date(j.issueDate) : null);
@@ -72,7 +73,7 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
       MSME_TYPE: j.workerId?.msmeType || '',
       GSTIN_NO: j.workerId?.gstin || '',
       PARTY_MOBILE: j.workerId?.mobile || '',
-      SRAL_NO: '',
+      SRAL_NO: billSerial(j.serialNo),
       NCBILL_NO: String(j.billGpNo || j.challanNo || ''),
       BILL_DATE: date,
       DATEWISE: date,

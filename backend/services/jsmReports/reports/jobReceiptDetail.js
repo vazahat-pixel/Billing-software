@@ -21,6 +21,7 @@ const spec = {
   tieBreak: ['BILL_DATE', 'SRAL_NO', 'NCBILL_NO'],
   variant: PCS,
   layout: 'JSM_VW_JOBWORK_RECEIPT_DETAIL',
+  summary: { layout: 'JSM_VW_JOBWORK_RECEIPT_SUM_REPORT' },
   titleSuffix: 'Wise JobWork Receipt Report',
 };
 const pcsReport = detailReport(spec);

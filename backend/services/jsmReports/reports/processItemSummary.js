@@ -30,10 +30,10 @@ const CATEGORIES = {
 };
 
 /** Levels JSM groups on that this software does not record against a mill receipt. */
-const UNRECORDED = { PU_PARTY: 'the purchase party', COMPANY: 'the company column' };
+const UNRECORDED = {};
 
 const SUM = ['IT_PCS', 'SND_QTY', 'REC_QTY', 'IT_AMOUNT'];
-const LISTS = { parties: 'PARTY', books: 'BOOK', items: 'ITEM' };
+const LISTS = { parties: 'PARTY', books: 'BOOK', items: 'ITEM', purParties: 'PU_PARTY' };
 
 function categoryOf(raw) {
   const n = Number(String(raw ?? '1').trim().split('-')[0]) || 1;
@@ -56,6 +56,10 @@ async function run(companyId, p = {}, deps = {}) {
 
   let rows = inDateRange(deps.rows || await loadMillReceiptRows(companyId), 'BILL_DATE', p.from, p.to);
   for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
+  if (levels.includes('COMPANY')) {
+    const name = deps.companyName ?? (await require('../../../models/Company').findById(companyId).select('name').lean())?.name ?? '';
+    rows = rows.map((r) => ({ ...r, COMPANY: name }));
+  }
 
   const flat = rows.map((r) => ({
     GROUP1: levels[0] ? (r[levels[0]] || '') : '',
@@ -75,7 +79,8 @@ async function run(companyId, p = {}, deps = {}) {
   }
 
   return {
-    rows: orderRows(grouped, keys),
+    // JSM's Order By: 1-Name = GROUP1, GROUP2; 2-Value = GROUP1, IT_AMOUNT DESC (Month Wise keeps its own month order)
+    rows: orderRows(grouped, !monthWise && /^2/.test(String(p.orderBy || '')) ? ['GROUP1', { field: 'IT_AMOUNT', dir: 'desc' }] : keys),
     grid: {
       layout: 'JSM_VW_PROCESS_SMRY_SHORT_ITEMWISE',
       variant: category,
@@ -93,7 +98,7 @@ async function options(companyId, p = {}, deps = {}) {
   const rows = deps.rows || await loadMillReceiptRows(companyId);
   const u = (f) => [...new Set(rows.map((r) => r[f]).filter((v) => String(v ?? '').trim()))]
     .sort((a, b) => String(a).localeCompare(String(b)));
-  return { parties: u('PARTY'), books: u('BOOK'), items: u('ITEM') };
+  return { parties: u('PARTY'), books: u('BOOK'), items: u('ITEM'), purParties: u('PU_PARTY') };
 }
 
 module.exports = { run, options, CATEGORIES };

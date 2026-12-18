@@ -1,6 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import ErpTopLayer from '../../components/erp/ErpTopLayer';
 import { salesApi } from '../../api/sales.api';
+import { reportsApi } from '../../api/report.api';
+import { subMastersApi } from '../../api/masters.api';
+import { useGlobalMasters, globalNames } from '../../utils/globalMasters';
 import { createPortal } from 'react-dom';
 import Modal from '../../components/ui/Modal';
 import useStore from '../../store/useStore';
@@ -124,6 +127,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     orderNo: '',
     orderDate: today(),
     type: 'INVOICE IN STATE',
+    billType: '',
     gstType: 'CGST+SGST'
   });
 
@@ -660,6 +664,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
       orderNo: inv.orderNo || '',
       orderDate: inv.orderDate ? inv.orderDate.split('T')[0] : today(),
       type: inv.gstType === 'IGST' ? 'INVOICE OUT OF STATE' : (inv.type || 'INVOICE IN STATE'),
+      billType: inv.jsmType || '',
       gstType: inv.gstType || 'CGST+SGST'
     });
 
@@ -995,6 +1000,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
       orderNo: '',
       orderDate: today(),
       type: 'INVOICE IN STATE',
+      billType: '',
       gstType: 'CGST+SGST'
     });
     setGridItems([blankLine()]);
@@ -1139,6 +1145,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
         brokerId: header.broker || null,
         haste: header.haste,
         type: header.type,
+        jsmType: header.billType || undefined,
         transport: footer.transport,
         station: footer.station,
         lrNo: footer.lrNo,
@@ -1381,6 +1388,45 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
         }),
     [parties]
   );
+
+  // Type master list (JSM MST_TYPE) for the bill Type dropdown — read straight from the API so the shared
+  // subMasters store (used by the master screens) is not narrowed to one type.
+  const globalMasterList = useGlobalMasters();
+  const [billTypeOptions, setBillTypeOptions] = useState([]);
+  useEffect(() => {
+    if (!isOpen) return;
+    subMastersApi.list({ type: 'Type' })
+      .then((rows) => {
+        // the company's own Type master plus the types the admin keeps for every company
+        const own = (rows || []).filter((r) => !r.isDeleted).map((r) => String(r.name || '').trim()).filter(Boolean);
+        const names = [...new Set([...own, ...globalNames(globalMasterList, 'billType')])];
+        setBillTypeOptions(names.sort((a, b) => a.localeCompare(b)));
+      })
+      .catch(() => {});
+  }, [isOpen, globalMasterList]);
+
+  // JSM shows the party's running outstanding on the bill: pending bills + on-account, as Debtors Outstanding.
+  const [partyOs, setPartyOs] = useState(null);
+  useEffect(() => {
+    const pid = header.party;
+    if (!isOpen || !pid) { setPartyOs(null); return undefined; }
+    let alive = true;
+    setPartyOs({ partyId: pid, loading: true, amount: 0, bills: 0 });
+    reportsApi.outstanding({ type: 'receivable', partyIds: String(pid), status: 'Pending', withUnadjust: true, includeLastYear: true })
+      .then((rows) => {
+        if (!alive) return;
+        const list = Array.isArray(rows) ? rows : [];
+        const p = list.find((r) => String(r.partyId) === String(pid)) || list[0];
+        setPartyOs({
+          partyId: pid,
+          loading: false,
+          amount: Number(p?.totalOutstanding || 0),
+          bills: (p?.invoices || []).filter((i) => !i.unadjusted && Number(i.outstanding || 0) !== 0).length,
+        });
+      })
+      .catch(() => { if (alive) setPartyOs(null); });
+    return () => { alive = false; };
+  }, [isOpen, header.party]);
 
   const brokerOptions = useMemo(
     () => {
@@ -1827,6 +1873,14 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
                   )}
                 </div>
               </div>
+              {header.party && partyOs && String(partyOs.partyId) === String(header.party) && (
+                <div className="classic-erp-field" data-party-os title="Pending bills of this party (same figures as Debtors Outstanding)">
+                  <span className="classic-erp-label">O/S:</span>
+                  <span className="classic-erp-input" style={{ fontWeight: 700, color: partyOs.amount > 0 ? '#b91c1c' : '#166534', background: '#fffbe6' }}>
+                    {partyOs.loading ? 'Loading…' : `₹${Number(partyOs.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${partyOs.amount < 0 ? 'Cr' : 'Dr'} · ${partyOs.bills} bill${partyOs.bills === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+              )}
               <div className="classic-erp-meta-grid erp-sales-party-meta">
                 <div className="classic-erp-field">
                   <span className="classic-erp-label">Gstin:</span>
@@ -1875,15 +1929,21 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
                 )}
                 <div className="classic-erp-field">
                   <span className="classic-erp-label">Type:</span>
+                  {/* Every type of the Type master (JSM MST_TYPE). The tax side (CGST+SGST vs IGST) still follows
+                      the party/company state when that is known; otherwise the type name decides it. */}
                   <select
                     className="classic-erp-select"
-                    value={header.type}
-                    onChange={e => setHeader({ ...header, type: e.target.value })}
-                    disabled={locked || supplyTypeLocked}
-                    title={supplyTypeLocked ? 'Auto from party vs company GSTIN/state' : undefined}
+                    value={header.billType || ''}
+                    onChange={(e) => {
+                      const billType = e.target.value;
+                      const out = billType ? /OUT OF STATE|EXPORT/i.test(billType) : header.type === 'INVOICE OUT OF STATE';
+                      setHeader({ ...header, billType, type: supplyTypeLocked ? header.type : (out ? 'INVOICE OUT OF STATE' : 'INVOICE IN STATE') });
+                    }}
+                    disabled={locked}
+                    title={supplyTypeLocked ? `Tax: ${header.type} (auto from party vs company GSTIN/state)` : undefined}
                   >
-                    <option value="INVOICE IN STATE">INVOICE IN STATE</option>
-                    <option value="INVOICE OUT OF STATE">INVOICE OUT OF STATE</option>
+                    <option value="">{header.type === 'INVOICE OUT OF STATE' ? 'INVOICE (OUT OF STATE)' : 'INVOICE (IN STATE)'}</option>
+                    {billTypeOptions.filter((t) => t !== (header.type === 'INVOICE OUT OF STATE' ? 'INVOICE (OUT OF STATE)' : 'INVOICE (IN STATE)')).map((t) => <option key={t} value={t}>{t}</option>)}
                   </select>
                 </div>
               </div>
@@ -2047,6 +2107,7 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
                           placeholder="Search item…"
                           disabled={locked}
                           recentKey="sales-item"
+                          mustFill
                           onCreateNew={!locked ? (q) => handleCreateItem(q, idx) : undefined}
                           createLabel="Item"
                           inputClassName="border-0"

@@ -16,11 +16,16 @@ const csvToArray = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(
 
 exports.getOutstanding = async (req, res) => {
   try {
+    // A long party / broker list (Select All) is sent as a POST body: a URL over ~8 KB is refused (414).
+    // The body is read exactly like the query string (lists as comma text, flags as 'true' / 'false').
+    const q = req.method === 'POST' && req.body && typeof req.body === 'object'
+      ? Object.fromEntries(Object.entries(req.body).map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : (v == null ? v : String(v))]))
+      : req.query;
     const {
       type, asOn, billDateFrom, billDateTo, paidDateFrom, paidDateTo, status,
       partyIds, brokerIds, stations, hastes, bookIds, states, msmeTypes, mainGroups,
       remarkSearch, dueDaysMin, onlyFullBill, onlyPartReceived, includeLastYear, fyStartDate,
-    } = req.query;
+    } = q;
     const outstanding = await reportService.getOutstanding(companyId(req), type || 'receivable', {
       asOn,
       billDateFrom,
@@ -42,10 +47,10 @@ exports.getOutstanding = async (req, res) => {
       onlyPartReceived: onlyPartReceived === 'true',
       includeLastYear: includeLastYear !== 'false',
       fyStartDate,
-      onlyRgPending: req.query.onlyRgPending === 'true',
-      onlyDirectBillClose: req.query.onlyDirectBillClose === 'true',
-      withLedgerBalance: req.query.withLedgerBalance === 'true',
-      withUnadjust: req.query.withUnadjust === 'true',
+      onlyRgPending: q.onlyRgPending === 'true',
+      onlyDirectBillClose: q.onlyDirectBillClose === 'true',
+      withLedgerBalance: q.withLedgerBalance === 'true',
+      withUnadjust: q.withUnadjust === 'true',
     });
     res.status(200).json({ success: true, data: outstanding });
   } catch (error) {

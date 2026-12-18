@@ -23,14 +23,22 @@ const fmtTime = (d) => (d ? new Date(d).toLocaleString('en-GB') : '');
  * Email/SMTP setup — none of those have safe existing backend logic; building them rushed
  * risks real data loss or corruption, so they're left out rather than faked.
  */
-const SystemUtilitiesModal = ({ isOpen, onClose }) => {
+const SERIES_MODULES = ['All', 'Sales', 'Purchase', 'Cash/Bank', 'Process Issue', 'Additional Job Issue'];
+
+const SystemUtilitiesModal = ({ isOpen, onClose, initialTab = 'yearClose' }) => {
   const {
     fetchFinancialYears, createFinancialYear, validateYearClose,
     closeFinancialYear, reopenFinancialYear, fetchMismatchScan, fetchMissingSeries, fetchDuplicateEntries,
   } = useStore();
   const [dups, setDups] = useState(null);
 
-  const [tab, setTab] = useState('yearClose');
+  const [tab, setTab] = useState(initialTab);
+  const [seriesModule, setSeriesModule] = useState('All');
+  const [seriesBook, setSeriesBook] = useState('All');
+  const [seriesRecPay, setSeriesRecPay] = useState('ALL');
+  const [seriesVouCheq, setSeriesVouCheq] = useState('V');
+  const [seriesFrom, setSeriesFrom] = useState('');
+  const [seriesTo, setSeriesTo] = useState('');
   const [loading, setLoading] = useState(false);
   const [years, setYears] = useState([]);
   const [selectedFyId, setSelectedFyId] = useState('');
@@ -49,13 +57,14 @@ const SystemUtilitiesModal = ({ isOpen, onClose }) => {
 
   useEffect(() => {
     if (!isOpen) return;
+    setTab(initialTab || 'yearClose');
     setLoading(true);
     fetchFinancialYears().then(setYears).finally(() => setLoading(false));
     setValidation(null);
     setCloseConfirmText('');
     setReopenReason('');
     setReopenConfirmText('');
-  }, [isOpen, fetchFinancialYears]);
+  }, [isOpen, initialTab, fetchFinancialYears]);
 
   const selectedFy = useMemo(
     () => years.find((y) => String(y._id || y.id) === String(selectedFyId)),
@@ -135,14 +144,29 @@ const SystemUtilitiesModal = ({ isOpen, onClose }) => {
     }
   };
 
-  const runSeriesScan = async () => {
+  const runSeriesScan = async (overrides = {}) => {
     setLoading(true);
     try {
-      setSeries(await fetchMissingSeries());
+      const mod = overrides.module ?? seriesModule;
+      const params = {
+        module: mod,
+        book: overrides.book ?? seriesBook,
+        recPay: mod === 'Cash/Bank' ? (overrides.recPay ?? seriesRecPay) : 'ALL',
+        vouOrCheq: mod === 'Cash/Bank' ? (overrides.vouOrCheq ?? seriesVouCheq) : 'V',
+        from: (overrides.from ?? seriesFrom) || undefined,
+        to: (overrides.to ?? seriesTo) || undefined,
+      };
+      setSeries(await fetchMissingSeries(params));
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (isOpen && tab === 'series' && !series) {
+      runSeriesScan();
+    }
+  }, [isOpen, tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runDuplicateScan = async () => {
     setLoading(true);
@@ -270,19 +294,135 @@ const SystemUtilitiesModal = ({ isOpen, onClose }) => {
 
             {tab === 'series' && (
               <div className="classic-erp-frame flex flex-col gap-2 text-[11px]">
-                <button type="button" className="classic-erp-btn btn-blue w-fit" onClick={runSeriesScan} disabled={loading}>Scan for Gaps</button>
+                <div className="grid grid-cols-1 md:grid-cols-6 gap-2 items-end bg-slate-50 border border-slate-200 rounded p-2">
+                  <div className="md:col-span-2 flex flex-col gap-0.5">
+                    <label className="text-[10px] font-bold text-slate-600">Select (Module):</label>
+                    <select
+                      className="classic-erp-select"
+                      value={seriesModule}
+                      onChange={(e) => { setSeriesModule(e.target.value); setSeriesBook('All'); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('.grid')?.querySelector('[data-series="book"]')?.focus(); } }}
+                    >
+                      {SERIES_MODULES.map((m) => <option key={m} value={m}>{m === 'All' ? 'All Modules' : m}</option>)}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2 flex flex-col gap-0.5">
+                    <label className="text-[10px] font-bold text-slate-600">Book:</label>
+                    <select
+                      data-series="book"
+                      className="classic-erp-select"
+                      value={seriesBook}
+                      onChange={(e) => setSeriesBook(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const next = seriesModule === 'Cash/Bank' ? 'recpay' : 'from';
+                          e.currentTarget.closest('.grid')?.querySelector(`[data-series="${next}"]`)?.focus();
+                        }
+                      }}
+                    >
+                      <option value="All">All Books</option>
+                      {(seriesModule === 'All'
+                        ? Object.values(series?.booksByModule || {}).flat()
+                        : (series?.booksByModule?.[seriesModule] || [])
+                      ).filter((v, i, a) => a.indexOf(v) === i).map((b) => (
+                        <option key={b} value={b}>{b}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {seriesModule === 'Cash/Bank' ? (
+                    <>
+                      <div className="flex flex-col gap-0.5">
+                        <label className="text-[10px] font-bold text-slate-600">Rec / Pay:</label>
+                        <select
+                          data-series="recpay"
+                          className="classic-erp-select"
+                          value={seriesRecPay}
+                          onChange={(e) => setSeriesRecPay(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('.grid')?.querySelector('[data-series="voucheq"]')?.focus(); } }}
+                        >
+                          <option value="ALL">All</option>
+                          <option value="R">R - Receipt</option>
+                          <option value="P">P - Payment</option>
+                        </select>
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        <label className="text-[10px] font-bold text-slate-600">Vou / Cheq:</label>
+                        <select
+                          data-series="voucheq"
+                          className="classic-erp-select"
+                          value={seriesVouCheq}
+                          onChange={(e) => setSeriesVouCheq(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('.grid')?.querySelector('[data-series="from"]')?.focus(); } }}
+                        >
+                          <option value="V">V - Voucher No</option>
+                          <option value="C">C - Cheque No</option>
+                        </select>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="flex flex-col gap-0.5">
+                    <label className="text-[10px] font-bold text-slate-600">From No:</label>
+                    <input
+                      data-series="from"
+                      type="number"
+                      className="classic-erp-input"
+                      placeholder="Auto"
+                      value={seriesFrom}
+                      onChange={(e) => setSeriesFrom(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('.grid')?.querySelector('[data-series="to"]')?.focus(); } }}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label className="text-[10px] font-bold text-slate-600">To No:</label>
+                    <input
+                      data-series="to"
+                      type="number"
+                      className="classic-erp-input"
+                      placeholder="Auto"
+                      value={seriesTo}
+                      onChange={(e) => setSeriesTo(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); runSeriesScan(); } }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" className="classic-erp-btn btn-blue" onClick={() => runSeriesScan()} disabled={loading}>Ok / Scan</button>
+                  </div>
+                </div>
                 {series && (
                   <>
-                    <div className="font-bold">Sales: {series.sales.gapCount} gap(s) in {series.sales.total} invoices</div>
-                    {series.sales.gaps.slice(0, 50).map((g, i) => (
-                      <div key={i} className="text-red-700">Missing {g.prefix}{g.missingNumber} (between {g.prefix}{g.betweenAfter} and {g.prefix}{g.betweenBefore})</div>
-                    ))}
-                    <div className="font-bold mt-2">Purchase: {series.purchase.gapCount} gap(s) in {series.purchase.total} bills</div>
-                    {series.purchase.gaps.slice(0, 50).map((g, i) => (
-                      <div key={i} className="text-red-700">Missing {g.prefix}{g.missingNumber} (between {g.prefix}{g.betweenAfter} and {g.prefix}{g.betweenBefore})</div>
-                    ))}
-                    {series.sales.gapCount === 0 && series.purchase.gapCount === 0 && (
-                      <div className="text-green-700 font-bold">✓ No gaps detected</div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span>Scanned {series.totalDocs ?? (series.sales.total + series.purchase.total)} entry(s) — {series.totalGaps ?? 0} missing number(s){(series.totalGaps ?? 0) > Math.min(500, (series.rows || []).length) ? ` (first ${Math.min(500, (series.rows || []).length)} shown, give From / To No to narrow)` : ''}</span>
+                    </div>
+                    {(series.rows || []).length === 0 ? (
+                      <div className="text-green-700 font-bold">✓ No missing series gaps detected</div>
+                    ) : (
+                      <div className="overflow-auto max-h-80 border border-slate-300">
+                        <table className="w-full text-[10px] border-collapse">
+                          <thead className="bg-slate-100 sticky top-0">
+                            <tr>
+                              <th className="p-1 text-left">#</th>
+                              <th className="p-1 text-left">Module</th>
+                              <th className="p-1 text-left">Book</th>
+                              <th className="p-1 text-left">Side</th>
+                              <th className="p-1 text-right">Missing No</th>
+                              <th className="p-1 text-left">Range</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {series.rows.slice(0, 500).map((g, i) => (
+                              <tr key={i} className="border-t hover:bg-amber-50">
+                                <td className="p-1">{i + 1}</td>
+                                <td className="p-1 font-bold">{g.module}</td>
+                                <td className="p-1">{g.book}</td>
+                                <td className="p-1">{g.recPay || '-'}</td>
+                                <td className="p-1 text-right font-mono font-bold text-red-700">{g.displayNo || `${g.prefix}${g.missingNumber}`}</td>
+                                <td className="p-1 text-slate-500">Between {g.prefix}{g.betweenAfter} &amp; {g.prefix}{g.betweenBefore}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                   </>
                 )}

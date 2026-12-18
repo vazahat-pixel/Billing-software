@@ -64,15 +64,17 @@ const tabbed = (form, fallbackColumns) => ({
   lists: { ListView0: 'parties', ListView1: 'items', ListView2: 'registers', ListView3: 'godowns' },
   defaults: ({ fyFrom, fyTo }) => ({
     txt_dt_from: fyFrom,
+    // the Godown screen names its From box txt_bill_dt_from (the LR one txt_dt_from)
+    ...(form.includes('Godown') ? { txt_bill_dt_from: fyFrom } : {}),
     txt_dt_to: fyTo,
     CBo_status: '1-Pending',
     Cbo_OrderBy1: 'None',
     Cbo_OrderBy2: 'None',
   }),
   toParams: (s) => ({
-    from: toIsoDate(s.txt_dt_from),
+    from: toIsoDate(s.txt_bill_dt_from ?? s.txt_dt_from),
     to: toIsoDate(s.txt_dt_to),
-    fromText: s.txt_dt_from,
+    fromText: s.txt_bill_dt_from ?? s.txt_dt_from,
     toText: s.txt_dt_to,
     status: s.CBo_status,
     orderBy1: s.Cbo_OrderBy1,

@@ -147,10 +147,15 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
       initialNoteLoadedRef.current = null;
       return;
     }
-    setBootLoading(true);
-    Promise.all([fetchParties(), fetchLedgers(), fetchSales(), fetchPurchases(), fetchNotes?.()])
+    // masters already in memory: the screen opens at once and refreshes behind
+    const st = useStore.getState();
+    setBootLoading(!(st.parties?.length && st.ledgers?.length && st.notes?.length));
+    // The note list and its masters open the screen; the bill lists (only needed by Adjust Against Bill)
+    // follow in the background — waiting on them kept imported notes hidden for a minute.
+    Promise.all([fetchParties(), fetchLedgers(), fetchNotes?.()])
       .catch(() => {})
       .finally(() => setBootLoading(false));
+    Promise.all([fetchSales(), fetchPurchases()]).catch(() => {});
     setNoteSide(initialSide);
     setNoteType(initialType);
     if (!initialNoteId) {
@@ -275,7 +280,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
     () => (notes || []).filter((n) => {
       const side = n.noteSide || (n.noteType === 'Credit' ? 'Sales' : 'Purchase');
       return side === noteSide && n.noteType === noteType;
-    }),
+    }).sort((x, y) => (new Date(x.date) - new Date(y.date)) || ((parseInt(x.vNo || x.noteNo, 10) || 0) - (parseInt(y.vNo || y.noteNo, 10) || 0))), // JSM order: date, then V.No
     [notes, noteSide, noteType]
   );
 
@@ -336,6 +341,16 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
       return no.includes(q) || no.replace(/\D/g, '').includes(q) || party.includes(q);
     });
   }, [noteList, findSearch]);
+
+  // JSM opens this screen on the last saved note of its book (not a blank one): show it once the list is in
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (!isOpen) { autoOpenedRef.current = false; return; }
+    if (autoOpenedRef.current || initialNoteId || !noteList.length) return;
+    autoOpenedRef.current = true;
+    loadNote(noteList[noteList.length - 1]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialNoteId, noteList]);
 
   const navigateToAdjacentNote = (dir) => {
     if (!noteList.length) return;

@@ -19,6 +19,8 @@ export default {
     to: toIsoDate(s.txt_dt_from),
     toText: s.txt_dt_from,
     heads: s.lst_vw2 || [],
+    // JSM: the account tick-list leaves those accounts out (A.AC_NAME NOT IN ...)
+    excludeAccounts: s.lst_vw1 || [],
     withZero: Boolean(s.chk_zero),
     withAddress: Boolean(s.Chk_WithAddress),
   }),

@@ -94,6 +94,8 @@ async function orderLines(companyId, orderType) {
         // the bill's company path (B.COPATH); bills are never cross-company here
         BILLNO_CO_PATH: '',
         STOCK_CP: Math.abs(balPcs) < 0.005 && Math.abs(balQty) < 0.005 ? 'C' : 'P',
+        // JSM's OPEN_CLOSE: 'C' when the order was closed by hand, else 'P'
+        OPEN_CLOSE: o.status === 'Closed' ? 'C' : 'P',
       });
     });
   }
@@ -105,12 +107,14 @@ function orderReport(spec) {
     const by1 = fieldOf(p.orderBy1);
     const by2 = fieldOf(p.orderBy2);
     let rows = deps.rows || await orderLines(companyId, spec.orderType);
-    rows = inDateRange(rows, 'ORD_DATE', p.from, p.to);
+    // Last Year ticked: JSM's date condition is only A.ORD_DATE <= To
+    rows = inDateRange(rows, 'ORD_DATE', p.includeLastYear ? null : p.from, p.to);
     for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
 
     const status = Number(String(p.status ?? '1').trim().split('-')[0]) || 1;
-    if (status === 1) {
-      rows = rows.filter((r) => r.STOCK_CP !== 'C' && (Math.abs(r.BAL_PCS) > 0.004 || Math.abs(r.BAL_QTY) > 0.004));
+    if (p.onlyDirectClose) rows = rows.filter((r) => r.OPEN_CLOSE === 'C');
+    else if (status === 1) {
+      rows = rows.filter((r) => r.STOCK_CP !== 'C' && (Math.abs(r.BAL_PCS) > 0.004 || Math.abs(r.BAL_QTY) > 0.004) && r.OPEN_CLOSE !== 'C');
     }
     if (status === 2) rows = rows.filter((r) => r.STOCK_CP === 'C');
 

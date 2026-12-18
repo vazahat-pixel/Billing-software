@@ -11,9 +11,9 @@ const TABS = ['Availability', 'Reserve', 'Transfer', 'Adjust', 'Ledger'];
  * Sprint 2.3 — Inventory lifecycle workspace (modal shell, no UI redesign).
  * Availability · Reservation · Transfer · Adjustment · Stock ledger
  */
-const InventoryEngineModal = ({ isOpen, onClose }) => {
+const InventoryEngineModal = ({ isOpen, onClose, initialTab }) => {
   const { inventoryLots, items, fetchInventory, fetchItems } = useStore();
-  const [tab, setTab] = useState('Availability');
+  const [tab, setTab] = useState(initialTab || 'Availability');
   const [pipeline, setPipeline] = useState(null);
   const [busy, setBusy] = useState(false);
   const [warehouses, setWarehouses] = useState([]);
@@ -83,7 +83,7 @@ const InventoryEngineModal = ({ isOpen, onClose }) => {
     fetchInventory();
     fetchItems();
     warehousesApi.list().then(setWarehouses).catch(() => setWarehouses([]));
-    setTab('Availability');
+    setTab(initialTab || 'Availability');
     refreshPipeline();
     loadLists();
   }, [isOpen, fetchInventory, fetchItems]);

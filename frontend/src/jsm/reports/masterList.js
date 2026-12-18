@@ -8,9 +8,10 @@
 export const masterAccountList = {
   form: 'Rpt_Account_ReportRpt',
   lists: { ListView0: 'accounts', lst_vw1: 'accounts' },
-  defaults: () => ({ cbo_orderby: 'Account' }),
+  // the screen's Order By is Cbo_OrderBy1 (Account, AccountHead, Broker, Station, Transport, MainGroup, ...)
+  defaults: () => ({ Cbo_OrderBy1: 'Account', Cbo_OrderByNameID: 'Account', Cbo_Status: 'Both' }),
   toParams: (s) => ({
-    orderBy: s.cbo_orderby || s.Cbo_OrderBy1 || 'Account',
+    orderBy: s.Cbo_OrderBy1 || s.cbo_orderby || 'Account',
     accounts: s.ListView0 || s.lst_vw1 || [],
     printout: s.cbo_printout,
   }),
@@ -30,9 +31,9 @@ export const masterAccountList = {
 export const masterItemList = {
   form: 'Rpt_Item_Mst_Report',
   lists: { ListView0: 'items', lst_vw1: 'items' },
-  defaults: () => ({ cbo_orderby: 'Item' }),
+  defaults: () => ({ Cbo_OrderBy1: 'Item', Cbo_OrderByNameID: 'Item' }),
   toParams: (s) => ({
-    orderBy: s.cbo_orderby || s.Cbo_OrderBy1 || 'Item',
+    orderBy: s.Cbo_OrderBy1 || s.cbo_orderby || 'Item',
     items: s.ListView0 || s.lst_vw1 || [],
     printout: s.cbo_printout,
   }),

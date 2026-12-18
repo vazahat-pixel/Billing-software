@@ -1828,7 +1828,9 @@ const useStore = create((set, get) => ({
         if (Array.isArray(params[k])) params[k] = params[k].join(',');
         if (params[k] === '' || params[k] == null) delete params[k];
       });
-      const data = await reportsApi.outstanding(params);
+      // Select All on a big party list makes a URL the live server refuses (414): send it in the body then
+      const long = new URLSearchParams(params).toString().length > 1500;
+      const data = long ? await reportsApi.outstandingPost(params) : await reportsApi.outstanding(params);
       return data || [];
     } catch (err) {
       if (isNetworkError(err) || !navigator.onLine) return runOffline();
@@ -2092,12 +2094,23 @@ const useStore = create((set, get) => ({
       const _oc = await ordersApi.create(data);
       const res = { data: { data: _oc } };
       const newOrder = res.data.data;
-      set(state => ({ orders: [newOrder, ...state.orders] }));
+      set(state => ({ orders: [...state.orders, newOrder] }));
       return newOrder;
     } catch (err) {
       console.error('Add order failed:', err);
       throw err;
     }
+  },
+
+  updateOrder: async (id, data) => {
+    const updated = await ordersApi.update(id, data);
+    set(state => ({ orders: state.orders.map((o) => (String(o._id) === String(id) ? updated : o)) }));
+    return updated;
+  },
+
+  deleteOrder: async (id) => {
+    await ordersApi.remove(id);
+    set(state => ({ orders: state.orders.filter((o) => String(o._id) !== String(id)) }));
   },
 
   // --- RETURNS ---
@@ -2336,9 +2349,9 @@ const useStore = create((set, get) => ({
   },
 
   // --- SYSTEM UTILITIES ---
-  fetchMissingSeries: async () => {
+  fetchMissingSeries: async (params) => {
     try {
-      return await utilityApi.missingSeries();
+      return await utilityApi.missingSeries(params);
     } catch (err) {
       console.error('Missing series scan failed:', err);
       return null;

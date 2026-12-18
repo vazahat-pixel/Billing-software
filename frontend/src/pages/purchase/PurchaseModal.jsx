@@ -137,7 +137,10 @@ const PurchaseModal = ({
     const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const currentBookNorm = norm(header.book);
 
+    // JSM keeps one company per year: the bill list is the current financial year's (April-March)
+    const now = new Date(); const fyStart = new Date(Date.UTC(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1, 3, 1));
     let list = all.filter((p) => {
+      if (p.date && new Date(p.date) < fyStart && all.some((x) => x.date && new Date(x.date) >= fyStart)) return false;
       if (!currentBookNorm) return true;
       if (!p.bookId) return true;
       const bNorm = norm(p.bookId);
@@ -148,7 +151,9 @@ const PurchaseModal = ({
 
     return [...list].sort((a, b) => {
       const getSeq = (p) => {
-        const raw = cleanVNo(p.vNo || p.invoiceNo);
+        // JSM's own serial of the bill in its book (SRAL_NO); "1/149" style numbers must not read as 1149
+        if (Number(p.jsmSralNo) > 0) return Number(p.jsmSralNo);
+        const raw = cleanVNo(String(p.vNo || p.invoiceNo || '').split('/')[0]);
         const n = parseInt(String(raw).replace(/\D/g, ''), 10);
         return isNaN(n) ? 0 : n;
       };
@@ -1319,6 +1324,9 @@ const PurchaseModal = ({
     if (!header.party) return toast.error('Please select a Supplier/Party first');
     const validLines = gridItems.filter(i => (i.itemId || i.desc) && (Number(i.mts || i.pcs || 0) > 0 || Number(i.rate || 0) > 0));
     if (validLines.length === 0) return toast.error('Please add at least one line item with Quantity and Rate');
+    // Item Name is compulsory on every line (as JSM): a description-only line would save with no item/stock link.
+    const noItem = gridItems.findIndex((i) => !i.itemId && (i.desc || Number(i.mts) || Number(i.pcs) || Number(i.rate)));
+    if (noItem >= 0) return toast.error(`Item Name is required on line ${noItem + 1}`);
     setSaving(true);
     try {
       const payload = {
@@ -1652,8 +1660,10 @@ const PurchaseModal = ({
     onOpenSales?.(salesData);
   };
 
+  // Admin › Dynamic Config › Feature Flags decides which of the three a company is offered
+  const nextFlag = (key) => useConfigStore.getState().isFlagEnabled(key, true);
   const nextStepActions = [
-    onOpenSales && {
+    onOpenSales && nextFlag('purchase_next_sale') && {
       key: 'sales',
       label: '1. Direct Sale Bill (from this purchase)',
       onClick: () => {
@@ -1661,7 +1671,7 @@ const PurchaseModal = ({
         handleDirectSaleBill();
       }
     },
-    onOpenMillIssue && {
+    onOpenMillIssue && nextFlag('purchase_next_mill_issue') && {
       key: 'millIssue',
       label: '2. Mill Issue (from purchased stock)',
       onClick: () => {
@@ -1674,6 +1684,8 @@ const PurchaseModal = ({
           supplierName: sName,
           partyName: sName,
           weaver: sName,
+          lrNo: saveNextActions?.invoice?.lrNo || header.lrNo || '',
+          transport: saveNextActions?.invoice?.transport || header.transport || '',
           lotCodes: (saveNextActions?.invoice?.items || [])
             .map((i) => i.lotId)
             .filter(Boolean),
@@ -1682,7 +1694,7 @@ const PurchaseModal = ({
         onOpenMillIssue(ctx);
       }
     },
-    onOpenJobIssue && {
+    onOpenJobIssue && nextFlag('purchase_next_job_issue') && {
       key: 'jobIssue',
       label: '3. Job Issue (from purchased stock)',
       onClick: () => {
@@ -1701,7 +1713,9 @@ const PurchaseModal = ({
         onOpenJobIssue(ctx);
       }
     }
-  ].filter(Boolean);
+  ].filter(Boolean)
+    // keep the 1 / 2 / 3 hot keys in step with what is shown
+    .map((a, i) => ({ ...a, label: a.label.replace(/^\d+\.\s*/, `${i + 1}. `) }));
 
   return (
     <>
@@ -1759,7 +1773,7 @@ const PurchaseModal = ({
                     <option value="">- Select Purchase to View/Edit ({bookPurchases.length} bills) -</option>
                     {bookPurchases.map(p => (
                       <option key={p._id || p.id} value={p._id || p.id}>
-                        Voucher #{p.invoiceNo || p.vNo || p.supplierInvoiceNo || ''} - {p.supplierId?.name || p.supplierName || 'Party'} (₹{Number(p.netAmount || 0).toFixed(2)})
+                        Voucher #{Number(p.jsmSralNo) > 0 ? p.jsmSralNo : (p.invoiceNo || p.vNo || p.supplierInvoiceNo || '')} - {p.supplierId?.name || p.supplierName || 'Party'} (₹{Number(p.netAmount || 0).toFixed(2)})
                       </option>
                     ))}
                   </select>

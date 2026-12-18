@@ -14,7 +14,7 @@ const Book = require('../../../models/Book');
 const Company = require('../../../models/Company');
 require('../../../models/InventoryLot');
 require('../../../models/Item');
-const { round } = require('../jcEngine');
+const { round, processBook, itemLabel } = require('../jcEngine');
 
 const isJobWork = (j) => j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
@@ -59,7 +59,6 @@ async function loadProcessStockRows(companyId, { kind = 'Mill', recTo = '' } = {
     ? new Map((await Party.find({ _id: { $in: brokerIds.filter((x) => /^[0-9a-f]{24}$/i.test(x)) } }).select('name').lean()).map((p) => [String(p._id), p.name]))
     : new Map();
   const coShort = company?.coCode || '';
-  const register = book?.name || (kind === 'Job' ? 'JOB ISSUE' : 'MILL ISSUE');
   const upTo = recTo ? dayKey(recTo) : '';
 
   const rows = [];
@@ -76,7 +75,8 @@ async function loadProcessStockRows(companyId, { kind = 'Mill', recTo = '' } = {
     const balQty = round(issQty - recGrey);
     const balPcs = issPcs - recPcs;
     const [remark1 = '', remark2 = ''] = String(j.remark || '').split(/\r?\n/);
-    const item = j.lotId?.itemId?.name || '';
+    const item = itemLabel(j.lotId?.itemId?.name);
+    const register = processBook(kind === 'Job' ? 'Job' : 'Mill', j.bookName, book);
     const mill = j.workerId?.name || '';
     const chNo = String(j.challanNo || j.jobCardNo || '');
     const challan = {
@@ -84,7 +84,7 @@ async function loadProcessStockRows(companyId, { kind = 'Mill', recTo = '' } = {
       RF: j.finish === 'R' ? 'R' : 'F', RE_FINISH: j.finish === 'R' ? 'R' : 'F',
       NCCHLN_NO: chNo, CHLN_NO: /^\d+$/.test(chNo) ? Number(chNo) : 0, CHLN_DATE: chDate,
       MILL_NAME: mill, ITEM_NAME: item, PURCHASE_PARTY: j.weaver || '', PU_BILLNO: j.purchaseBillNo || '',
-      LOT_NO: j.lotNo || j.lotId?.lotId || '', MASTER_NAME: j.masterName || '', MAINGROUP: String(j.workerId?.group || ''),
+      LOT_NO: j.lotNo || (j.jsmChallan ? '' : j.lotId?.lotId) || '', MASTER_NAME: j.masterName || '', MAINGROUP: String(j.workerId?.group || ''),
       BROKER: brokers.get(String(j.workerId?.brokerId || '')) || '', TRANSPORT: j.transport || '', REGISTER: register, BOOK: register,
       ISS_PCS: issPcs, ISS_QTY: issQty, ISS_KGS: issKgs, PU_RATE: puRate, PU_AMOUNT: round(issQty * puRate),
       REMARK_1: remark1, REMARK_2: remark2, LAST_YEAR: j.lastYear || '',

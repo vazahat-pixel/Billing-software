@@ -10,6 +10,8 @@ router.get('/sales', reportController.getSalesRegister);
 router.get('/purchases', reportController.getPurchaseRegister);
 router.get('/stock', reportController.getStockReport);
 router.get('/outstanding', reportController.getOutstanding);
+// same report, settings in the body (long Select All lists)
+router.post('/outstanding', reportController.getOutstanding);
 router.get('/outstanding/filter-options', reportController.getOutstandingFilterOptions);
 router.get('/pl', reportController.getProfitLoss);
 router.get('/jobwork', reportController.getJobWorkReport);

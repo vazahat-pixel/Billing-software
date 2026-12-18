@@ -47,6 +47,8 @@ const order = (form, fallbackColumns, lists) => ({
     fromText: s.txt_dt_from,
     toText: s.txt_dt_to,
     status: s.cbo_status,
+    includeLastYear: Boolean(s.CheckBox_LastYear),
+    onlyDirectClose: Boolean(s.CheckBox_OnlyDirectOrderClose),
     orderBy1: s.Cbo_OrderBy1,
     orderBy2: s.Cbo_OrderBy2,
     printout: s.cbo_printout,

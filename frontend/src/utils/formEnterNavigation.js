@@ -398,6 +398,8 @@ export function handleFormEnterKeyDown(e) {
 
   // The box runs its own Enter (e.g. a new City opens its master window); arrows still navigate as usual.
   if (e.target?.dataset?.enterOwn === 'true') return;
+  // a box that cannot stay blank (a bill line's item): its own Enter opens the list instead of moving on
+  if (e.target?.dataset?.mustFill === 'true') return;
 
   // Preserve normal multiline newline behavior in textarea unless explicitly configured
   if (e.target?.tagName === 'TEXTAREA' && e.target.dataset?.enterNext !== 'true') {
@@ -419,8 +421,10 @@ export function handleFormEnterKeyDown(e) {
 
   // A box that must be filled (Bill No *, Challan No *): Enter on it while it is empty stays there, as in
   // JSM — typing fast must never carry the cursor past an empty bill number.
+  // data-enter-required="positive" (a compulsory amount) also refuses 0.
   const req = e.target;
-  if (req?.dataset?.enterRequired === 'true' && !String(req.value ?? '').trim()) {
+  const rule = req?.dataset?.enterRequired;
+  if ((rule === 'true' && !String(req.value ?? '').trim()) || (rule === 'positive' && !(Number(req.value) > 0))) {
     e.preventDefault();
     e.stopPropagation();
     try {

@@ -2,6 +2,7 @@ const jsmReports = require('../services/jsmReports');
 const Party = require('../models/Party');
 const Item = require('../models/Item');
 const Book = require('../models/Book');
+const companyGroupService = require('../services/companyGroupService');
 
 /**
  * JSM fills a report screen's Party / Broker / Item / City / State / Book tick-lists from the masters,
@@ -29,8 +30,10 @@ async function fillEmptyLists(companyId, reportId, data) {
     // resolve both, so the books are taken from there, with the Book masters added.
     const { loadSalesRegisterRows, loadPurchaseRegisterRows } = require('../services/jsmReports/sources/billRegister');
     const rows = await (module === 'purchase' ? loadPurchaseRegisterRows : loadSalesRegisterRows)(companyId);
-    const masters = (await Book.find({ ...live, module }).select('name').lean()).map((b) => b.name);
-    data.registers = uniq([...rows.map((r) => r.REGISTER), ...masters]);
+    const { DEFAULT_BOOKS } = require('./bookController');
+    const masters = (await Book.find({ $or: [{ companyId }, { companyId: null }], isDeleted: { $ne: true }, module }).select('name').lean()).map((b) => b.name);
+    const defaults = (DEFAULT_BOOKS?.[module] || []).map((b) => b.name);
+    data.registers = uniq([...rows.map((r) => r.REGISTER), ...masters, ...defaults]);
   }
   return data;
 }
@@ -51,6 +54,46 @@ async function addPartyInfo(companyId, data) {
 }
 
 
+/**
+ * JSM's Company box: the report over the companies ticked there (or "All"). Only companies of the login's own
+ * group are ever read. One company runs as always; several run one by one and print company by company, under a
+ * COMPANY heading with its total and one GRAND TOTAL over all of them.
+ */
+async function pickedCompanies(req, wanted) {
+  if (!wanted || (Array.isArray(wanted) && !wanted.length)) return [];
+  const { companies } = await companyGroupService.listForUser(req.user);
+  const ids = wanted === 'all' ? null : new Set([].concat(wanted).map(String));
+  return companies.filter((c) => !ids || ids.has(String(c.id)));
+}
+
+async function runReport(req, params) {
+  const report = jsmReports.get(req.params.reportId);
+  const { companies: wanted, ...rest } = params || {};
+  const companies = await pickedCompanies(req, wanted);
+  if (!companies.length) return report.run(req.companyId, rest);
+  if (companies.length === 1) return report.run(companies[0].id, rest);
+  const rows = [];
+  let grid = null;
+  for (const c of companies) {
+    const one = await report.run(c.id, rest);
+    if (!Array.isArray(one?.rows) || one.single || one.left) {
+      const err = new Error('This report prints one company at a time. Tick one company.');
+      err.status = 400;
+      throw err;
+    }
+    grid = grid || one.grid;
+    for (const r of one.rows) rows.push({ ...r, XCOMPANY: c.name });
+  }
+  return {
+    rows,
+    grid: {
+      ...grid,
+      groupColumns: ['XCOMPANY', ...(grid?.groupColumns || [])],
+      groupDisplays: ['COMPANY', ...(grid?.groupDisplays || [])],
+    },
+  };
+}
+
 function send(res, err) {
   res.status(err.status || 500).json({ success: false, message: err.message });
 }
@@ -65,7 +108,7 @@ exports.run = async (req, res) => {
         return res.status(400).json({ success: false, message: 'Invalid report parameters' });
       }
     }
-    const data = await jsmReports.get(req.params.reportId).run(req.companyId, params);
+    const data = await runReport(req, params);
     res.json({ success: true, data });
   } catch (err) {
     send(res, err);
@@ -77,6 +120,9 @@ exports.options = async (req, res) => {
     const report = jsmReports.get(req.params.reportId);
     const raw = report.options ? await report.options(req.companyId) : {};
     const data = await addPartyInfo(req.companyId, await fillEmptyLists(req.companyId, req.params.reportId, raw));
+    if (data && typeof data === 'object' && !data.companies) {
+      data.companies = (await companyGroupService.listForUser(req.user)).companies.map((c) => ({ id: String(c.id), name: c.name, year: c.year }));
+    }
     res.json({ success: true, data });
   } catch (err) {
     send(res, err);

@@ -1,5 +1,5 @@
 /* JSM report screens (WinForms look). Namespaced: jsmf-* = parameter form, jsmg-* = Report Control grid. */
-.jsm-window { display: flex; flex-direction: column; background: #f0f0f0; }
+.jsm-window { position: relative; display: flex; flex-direction: column; background: #f0f0f0; }
 .jsm-titlebar { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 0 0 8px;
   background: #fff; border-bottom: 1px solid #aaa; font: 9pt "Segoe UI", Tahoma, sans-serif; user-select: none; }
 .jsm-error { padding: 4px 8px; background: #fde2e2; color: #900; font: 9pt Arial, sans-serif; }
@@ -98,3 +98,18 @@
 .jsmf-dgv tr:nth-child(even) td { background: #f7f7f7; }
 .jsmf-dgv tr.is-click { cursor: pointer; }
 .jsmf-dgv tr.is-click:hover td { background: #dbeafe; }
+
+/* JSM's tick-list window (Book "2-Selected", Company, Category Wise) over the parameter screen */
+.jsmp-back { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .18); }
+.jsmp-window { display: flex; flex-direction: column; width: min(520px, 96%); height: min(430px, 96%); background: #f0f0f0; border: 1px solid #0078d7;
+  outline: none; font: 9.75pt Arial, sans-serif; box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
+.jsmp-find { padding: 3px 8px; background: #fff7d6; border-bottom: 1px solid #cbd5e1; font-size: 9pt; }
+.jsmp-list { flex: 1; min-height: 0; overflow: auto; background: #fff; }
+.jsmp-list label { display: flex; align-items: center; gap: 6px; padding: 1px 6px; cursor: pointer; white-space: nowrap; }
+.jsmp-list label.is-hit { background: #0078d7; color: #fff; }
+.jsmp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.jsmp-info { max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: 8.5pt; }
+.jsmp-none { padding: 16px; color: #666; }
+.jsmp-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 8px; border-top: 1px solid #adadad; }
+.jsmp-bar span { margin-right: auto; }
+.jsmp-bar button { min-width: 78px; height: 28px; background: ghostwhite; }

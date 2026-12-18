@@ -29,7 +29,11 @@ export default function ERPCombobox({
   emptyMessage = 'No matches',
   allowClear = false,
   openOnEnter = false,
+  mustFill = false, // a box that cannot stay blank (bill line item): a blank Enter opens the list instead of moving on
   autoFocusNext = true,
+  // a box that may stay blank: nothing is highlighted until the user types or uses the arrows, so Enter just moves on
+  optional = false,
+  onEnterEmpty = null, // with optional: what a blank Enter does instead of going to the next box
   tabIndex,
   onKeyDown: onKeyDownProp = null,
   id: inputIdProp,
@@ -94,7 +98,8 @@ export default function ERPCombobox({
     const el = rootRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const width = Math.max(rect.width, 260);
+    // wide enough for a full item / party name next to its HSN and stock badge (a narrow grid cell cut names off)
+    const width = Math.min(Math.max(rect.width, 420), window.innerWidth - 16);
     const spaceBelow = window.innerHeight - rect.bottom - 8;
     const spaceAbove = rect.top - 8;
     const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
@@ -150,6 +155,11 @@ export default function ERPCombobox({
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query, onSearch, debounceMs, open]);
+
+  const idxOnOpen = () => {
+    const i = filtered.findIndex((o) => String(o.value) === String(value));
+    return i >= 0 ? i : (optional ? -1 : 0);
+  };
 
   const selectOption = (opt) => {
     if (!opt || disabled || readOnly) return;
@@ -226,13 +236,28 @@ export default function ERPCombobox({
     }
 
     if (e.key === 'Enter') {
+      if (mustFill && !open && !value) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(true);
+        setQuery('');
+        return;
+      }
       if (!open && openOnEnter) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(true);
         setQuery('');
-        const currentIdx = filtered.findIndex((o) => String(o.value) === String(value));
-        setActiveIdx(currentIdx >= 0 ? currentIdx : 0);
+        setActiveIdx(idxOnOpen());
+        return;
+      }
+      if (open && optional && activeIdx < 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        setQuery('');
+        if (onEnterEmpty) onEnterEmpty(e.target);
+        else focusNextField(e.target);
         return;
       }
       if (open && listCount > 0) {
@@ -292,6 +317,7 @@ export default function ERPCombobox({
       className="erp-combobox-dropdown"
       style={dropdownStyle}
       role="listbox"
+      onMouseDown={(ev) => ev.preventDefault()} // scrolling the list must not take the cursor out of the box
     >
       {filtered.length === 0 && !showCreate ? (
         <div className="erp-combobox-empty">{emptyMessage}</div>
@@ -305,7 +331,7 @@ export default function ERPCombobox({
               role="option"
               aria-selected={idx === activeIdx}
               className={`erp-combobox-option ${idx === activeIdx ? 'active' : ''} ${String(opt.value) === String(value) ? 'selected' : ''}`}
-              onMouseEnter={() => setActiveIdx(idx)}
+              onMouseEnter={() => { if (!optional) setActiveIdx(idx); }}
               onMouseDown={(ev) => {
                 ev.preventDefault();
                 selectOption(opt);
@@ -376,6 +402,7 @@ export default function ERPCombobox({
           data-enter-nav={enterNav}
           data-enter-skip={enterSkip || undefined}
           data-enter-order={enterOrder || undefined}
+          data-must-fill={mustFill && !value ? 'true' : undefined}
           data-autofocus={autoFocusProp}
           aria-expanded={open}
           aria-autocomplete="list"
@@ -383,14 +410,18 @@ export default function ERPCombobox({
             if (!disabled && !readOnly) {
               setOpen(true);
               setQuery('');
-              const currentIdx = filtered.findIndex((o) => String(o.value) === String(value));
-              setActiveIdx(currentIdx >= 0 ? currentIdx : 0);
+              setActiveIdx(idxOnOpen());
             }
+          }}
+          onBlur={() => {
+            // the cursor left this box by any route (Enter, a jump from code, a click): its list goes with it
+            setOpen(false);
+            setQuery('');
           }}
           onChange={(e) => {
             setQuery(e.target.value);
             setOpen(true);
-            setActiveIdx(0);
+            setActiveIdx(optional && !e.target.value ? -1 : 0);
             if (!e.target.value && allowClear) onChange?.('', null);
           }}
           onKeyDown={handleInputKeyDown}
@@ -400,6 +431,7 @@ export default function ERPCombobox({
           tabIndex={-1}
           className="erp-combobox-chevron"
           disabled={disabled || readOnly}
+          onMouseDown={(ev) => ev.preventDefault()}
           onClick={() => {
             if (disabled || readOnly) return;
             setOpen((o) => !o);

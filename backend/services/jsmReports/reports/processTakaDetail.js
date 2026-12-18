@@ -10,7 +10,7 @@ const Book = require('../../../models/Book');
 const Company = require('../../../models/Company');
 require('../../../models/InventoryLot');
 require('../../../models/Item');
-const { orderRows, inList, inDateRange, round } = require('../jcEngine');
+const { orderRows, inList, inDateRange, round, processBook, itemLabel } = require('../jcEngine');
 
 const ORDER_MAP = {
   Register: 'XREGISTER',
@@ -33,7 +33,6 @@ async function loadTakaRows(companyId) {
   ]);
 
   const coShort = company?.coCode || '';
-  const register = book?.name || 'PROCESS CHARGE';
   const rows = [];
 
   for (const j of jobs) {
@@ -45,23 +44,23 @@ async function loadTakaRows(companyId) {
       CO_SHORT: coShort,
       ENT_NO: String(j._id),
       CO_ENT_NO: `${j._id}${coShort}`,
-      BOOK: register,
+      BOOK: processBook('Mill', j.bookName, book),
       NCCHLN_NO: String(j.challanNo || j.jobCardNo || ''),
       CHLN_DATE: j.issueDate ? new Date(j.issueDate) : null,
       MILL_NAME: j.workerId?.name || '',
-      ITEM_NAME: j.lotId?.itemId?.name || '',
+      ITEM_NAME: itemLabel(j.lotId?.itemId?.name),
       ISS_PCS: Number(j.issuePcs || 0),
       ISS_QTY: round(j.issueQty || 0, 3),
-      LOT_NO: j.lotNo || j.lotId?.lotId || '',
+      LOT_NO: j.lotNo || (j.jsmChallan ? '' : j.lotId?.lotId) || '',
       REMARK_1: remark1,
       REMARK_2: remark2,
       PURCHASE_PARTY: j.weaver || '',
       STATUS: status,
       PU_KGS: round(j.issueKgs || 0, 3),
       NCBILL_NO: j.billGpNo || j.purchaseBillNo || '',
-      XREGISTER: register,
+      XREGISTER: processBook('Mill', j.bookName, book),
       XMILL_NAME: j.workerId?.name || '',
-      XITEM_NAME: j.lotId?.itemId?.name || '',
+      XITEM_NAME: itemLabel(j.lotId?.itemId?.name),
       XCO_ENT_NO: `${j._id}${coShort}`,
     };
 

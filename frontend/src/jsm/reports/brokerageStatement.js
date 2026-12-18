@@ -43,6 +43,9 @@ const statement = (side) => ({
   blueprintForm: 'A_BrokregStatment',
   apiForm: `A_BrokregStatment_${side}`,
   lists: { ListView_Broker: 'brokers', ListView_Party: 'parties', ListView_Book: 'books' },
+  // dates → Grey / Sale … book → Status → search → the boxes under the list → Screen (client, 17/12/2026)
+  enterOrder: ['txt_dt_from', 'txt_dt_to', 'ListView_Book', 'cbo_status', 'txt_find1', ['Rdbtn_Date', 'Rdbtn_Party'],
+    ['Rdbtn_OnPaid', 'Rdbtn_OnBill', 'Rdbtn_Taxable'], 'cbo_printout', 'txt_CommissionPer', 'txt_tds_onLimit', 'txt_TdsPer'],
   defaults: ({ fyFrom, fyTo }) => ({
     txt_dt_from: fyFrom,
     txt_dt_to: fyTo,

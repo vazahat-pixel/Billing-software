@@ -263,17 +263,21 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       setBootLoading(false);
     }
 
-    const existingJobs = (state.jobWorkEntries || []).filter(isJobWorkEntry);
     // opened from a ledger row: the bill on that challan, otherwise the latest bill (bill by bill, as JSM)
-    const bills = buildReceiptBills(existingJobs);
-    const wanted = initialJobId ? existingJobs.find((j) => String(j._id || j.id) === String(initialJobId)) : null;
-    const wantedBill = wanted
-      ? bills.find((b) => b.bill && (wanted.processBills || []).includes(b.bill))
-        || bills.find((b) => b.lines.some((l) => String(l.job._id || l.job.id) === String(initialJobId)))
-      : null;
-    if (wantedBill) loadBill(wantedBill);
-    else if (wanted) loadReceipt(wanted._id || wanted.id, 'View');
-    else if (bills.length) loadBill(bills[bills.length - 1]);
+    const showFirst = (entries) => {
+      const jobs = (entries || []).filter(isJobWorkEntry);
+      const bills = buildReceiptBills(jobs);
+      const wanted = initialJobId ? jobs.find((j) => String(j._id || j.id) === String(initialJobId)) : null;
+      const wantedBill = wanted
+        ? bills.find((b) => b.bill && (wanted.processBills || []).includes(b.bill))
+          || bills.find((b) => b.lines.some((l) => String(l.job._id || l.job.id) === String(initialJobId)))
+        : null;
+      if (wantedBill) loadBill(wantedBill);
+      else if (wanted) loadReceipt(wanted._id || wanted.id, 'View');
+      else if (bills.length) loadBill(bills[bills.length - 1]);
+      return Boolean(wanted || bills.length);
+    };
+    const shown = showFirst(state.jobWorkEntries);
 
     const backgroundTasks = [];
     if (!hasMasters) backgroundTasks.push(fetchParties?.());
@@ -282,21 +286,8 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
     Promise.all(backgroundTasks)
       .then(() => {
         if (cancelled) return;
-        const freshState = useStore.getState();
-        if (!list.length && (freshState.jobWorkEntries || []).some(isJobWorkEntry)) {
-          const freshList = (freshState.jobWorkEntries || [])
-            .filter(isJobWorkEntry)
-            // only challans that were actually received: a challan only issued has no receipt to show
-            .filter((j) => j.status === 'Received' || j.status === 'Partial')
-            .sort((a, b) => {
-              const numA = parseInt(String(a.billChNo || a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
-              const numB = parseInt(String(b.billChNo || b.jobCardNo || b.challanNo || '').replace(/\D/g, ''), 10);
-              if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
-              return new Date(a.receiveDate || a.issueDate || a.createdAt || 0) - new Date(b.receiveDate || b.issueDate || b.createdAt || 0);
-            });
-          const freshLatest = freshList[freshList.length - 1];
-          if (freshLatest) loadReceipt(freshLatest._id || freshLatest.id, 'View');
-        }
+        // nothing was loaded yet when the window opened
+        if (!shown) showFirst(useStore.getState().jobWorkEntries);
       })
       .catch(() => { })
       .finally(() => {
@@ -401,6 +392,14 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       return false;
     });
   }, [pendingJobs, header.partyId, parties]);
+
+  // JSM's Add / Less / Other Less: the first box is a %, the amount follows from the gross (it can still be typed over)
+  const pctOf = (v) => (/^\s*\d+(\.\d+)?\s*%?\s*$/.test(String(v || '')) ? Number.parseFloat(v) : null);
+  const setPct = (labelKey, amtKey, v) => {
+    const p = pctOf(v);
+    const gross = calcJobReceipt(lines, { ...footer, addAmt: 0, lessAmt: 0, otherLess1Amt: 0, otherLess2Amt: 0 }, header).gross;
+    setFooter({ ...footer, [labelKey]: v, ...(p !== null ? { [amtKey]: String(Math.round(gross * p) / 100) } : {}) });
+  };
 
   const calc = useMemo(() => {
     const c = calcJobReceipt(lines, footer, header);
@@ -1207,9 +1206,9 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           type="text"
                           className="classic-erp-input flex-1"
                           value={footer.addLabel}
-                          onChange={(e) => setFooter({ ...footer, addLabel: e.target.value })}
+                          onChange={(e) => setPct('addLabel', 'addAmt', e.target.value)}
                           disabled={locked}
-                          placeholder="Description"
+                          placeholder="%"
                         />
                         <input
                           type="number"
@@ -1227,7 +1226,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           type="text"
                           className="classic-erp-input flex-1"
                           value={footer.lessLabel}
-                          onChange={(e) => setFooter({ ...footer, lessLabel: e.target.value })}
+                          onChange={(e) => setPct('lessLabel', 'lessAmt', e.target.value)}
                           disabled={locked}
                         />
                         <input
@@ -1246,7 +1245,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           type="text"
                           className="classic-erp-input flex-1"
                           value={footer.otherLess1Label}
-                          onChange={(e) => setFooter({ ...footer, otherLess1Label: e.target.value })}
+                          onChange={(e) => setPct('otherLess1Label', 'otherLess1Amt', e.target.value)}
                           disabled={locked}
                         />
                         <input
@@ -1265,7 +1264,7 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                           type="text"
                           className="classic-erp-input flex-1"
                           value={footer.otherLess2Label}
-                          onChange={(e) => setFooter({ ...footer, otherLess2Label: e.target.value })}
+                          onChange={(e) => setPct('otherLess2Label', 'otherLess2Amt', e.target.value)}
                           disabled={locked}
                         />
                         <input

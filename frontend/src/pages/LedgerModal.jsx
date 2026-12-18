@@ -529,6 +529,9 @@ const LedgerModal = ({
         pickHead('');
       }
     } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent?.stopImmediatePropagation?.();
       if (listOpen) setListOpen(null);
       else onClose?.();
     }
@@ -562,6 +565,9 @@ const LedgerModal = ({
         runLedger();
       }
     } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent?.stopImmediatePropagation?.();
       if (listOpen) setListOpen(null);
       else onClose?.();
     }
@@ -713,12 +719,18 @@ const LedgerModal = ({
     setJvRow(row);
   };
 
+  const openedAtRef = useRef(0);
+  useEffect(() => { if (isOpen) openedAtRef.current = performance.now(); }, [isOpen]);
   useEffect(() => {
-    if (!isOpen || view !== 'statement' || reconOpen) return undefined;
+    if (!isOpen || view !== 'statement' || reconOpen || jvRow) return undefined;
     const onKeyDown = (e) => {
+      // the Enter that opened this ledger (on a report line) reaches here too, as the window is already up:
+      // it must not also open the ledger's first entry
+      if (e.timeStamp <= openedAtRef.current) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation?.();
         onClose?.();
         return;
       }
@@ -1369,7 +1381,7 @@ function JournalVoucherPanel({ row, onClose, onOpenSource }) {
 
   return (
     <Modal isOpen onClose={onClose} className="max-w-[680px] w-full">
-      <div className="ledger-jv" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className="ledger-jv" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.nativeEvent?.stopImmediatePropagation?.(); onClose(); } }}>
         <div className="ledger-jv-head">
           <span>Journal Voucher — {row.voucherNo || '—'}</span>
           <span className="ledger-jv-type">{voucherLabel(row.voucherType)}</span>

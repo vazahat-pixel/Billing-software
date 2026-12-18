@@ -6,6 +6,8 @@ import JsmGridReport from './JsmGridReport';
 import JsmGridReportsTwoColumn from './JsmGridReportsTwoColumn';
 import { JSM_REPORTS } from './reports';
 import { jsmReportApi } from '../api/jsmReport.api';
+import JsmPickDialog from './JsmPickDialog';
+import { picksFor, screenGrid, screenParams } from './screenPicks';
 import { toDisplayDate } from './winforms';
 import './jsm.css';
 
@@ -47,13 +49,25 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
+  // Where the user was in the result (line, scroll, closed groups, hidden columns). Opening a ledger from the
+  // report docks this window and unmounts the grid; coming back must land on the same line (JSM does).
+  const viewRef = useRef({});
+  // Print / File on the parameter screen: the result opens and goes straight to the printer / a PDF.
+  const [autoAction, setAutoAction] = useState(null);
+  // The tick-list window a combo opened (Book "2-Selected", Company, Category Wise), and the box to go on from.
+  const [pick, setPick] = useState(null);
+  const [resume, setResume] = useState(null);
+  const openedRef = useRef({}); // the screen as it opened, to tell an option the user switched off
 
   useEffect(() => {
     if (!isOpen || !config) return;
     let live = true;
     setResult(null);
     setError('');
-    setState(config.defaults(financialYear()));
+    setPick(null);
+    const first = config.defaults(financialYear());
+    openedRef.current = first;
+    setState(first);
     loadBlueprint().then((bp) => live && setBlueprint(bp));
     // Pre-populate empty arrays for all declared lists immediately so no blank gray boxes appear while loading
     const initialLists = {};
@@ -115,6 +129,31 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
     return hidden;
   })();
   const formOverrides = { ...deadTabs, ...(config.overrides ? config.overrides(state) : {}) };
+  // A two-sided statement (Balance Sheet, P&L) is one company's: its company box offers the open company only.
+  if (form && config.renderer === 'twoColumn') {
+    const box = form.controls.find((c) => /^cbo_?company$/i.test(c.name));
+    const own = (box?.runtime?.items || box?.items || []).filter((x) => /current/i.test(x)).slice(0, 1);
+    if (own.length) formOverrides[box.name] = { ...formOverrides[box.name], items: own };
+  }
+
+  // A combo was left (or an item picked in it): the window JSM opens for that choice, if any.
+  const onComboLeave = (control, value, { changed = false } = {}) => {
+    const keys = picksFor(config, control, value);
+    if (!keys.length || (!changed && state[`__picked.${control}`] === value)) return false;
+    setPick({ control, value, keys });
+    return true;
+  };
+  const pickDone = (draft) => {
+    const patch = { [`__picked.${pick.control}`]: pick.value };
+    if (draft) for (const [k, v] of Object.entries(draft)) patch[`__pick.${k}`] = v;
+    setState((s) => ({ ...s, ...patch }));
+    setPick(null);
+    setResume({ control: pick.control, at: Date.now() });
+  };
+  const pickOptions = pick ? {
+    ...rawOptions,
+    companies: (rawOptions.companies || []).map((c) => ({ id: c.id, name: c.name, info: [c.year] })),
+  } : null;
 
   // The tick-list a "Select/UnSelect All" box acts on: the one on screen. Lists sit inside tab pages
   // (only the selected page is drawn), group boxes or panels, and some are DataGridViews filled from
@@ -184,7 +223,7 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
       setBusy(true);
       setError('');
       try {
-        const res = result || await jsmReportApi.run(apiForm, config.toParams(state));
+        const res = result || await jsmReportApi.run(apiForm, screenParams(config, form, state));
         config.onExcel(res, state, companyName);
       } catch (e) {
         setError(e?.response?.data?.message || e?.message || 'Excel export failed');
@@ -193,13 +232,19 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
       }
       return;
     }
-    if (isOneOf(runButtons, name)) {
+    // "Set Column": JSM opens the report's column list; here the report opens with that list showing
+    const setColumn = /^btn_stp$/i.test(name);
+    if (setColumn || isOneOf(runButtons, name)) {
       setBusy(true);
       setError('');
       try {
-        const params = config.toParams(state, name);
+        const params = screenParams(config, form, state, setColumn ? runButtons[0] : name);
         const invoke = config.method === 'POST' ? jsmReportApi.runPost : jsmReportApi.run;
-        setResult(await invoke(apiForm, params));
+        const res = screenGrid(await invoke(apiForm, params), openedRef.current, state);
+        viewRef.current = {};
+        const low = String(name).toLowerCase();
+        setAutoAction(setColumn ? 'columns' : low === 'btn_print' ? 'print' : low === 'btn_word' ? 'pdf' : low === 'btn_zoomin_rpt' ? 'excel' : null);
+        setResult(res);
       } catch (e) {
         setError(e?.response?.data?.message || e?.message || 'Report failed');
       } finally {
@@ -243,9 +288,23 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
                 onButton={onButton}
                 busy={busy}
                 overrides={formOverrides}
+                onComboLeave={onComboLeave}
+                resume={resume}
+                enterOrder={config.enterOrder}
               />
             ) : (
               <div style={{ padding: 16 }}>Loading…</div>
+            )}
+            {pick && (
+              <JsmPickDialog
+                key={pick.keys.join()}
+                lists={pick.keys}
+                options={pickOptions}
+                value={Object.fromEntries(pick.keys.map((k) => [k, state[`__pick.${k}`] || []]))}
+                info={rawOptions?.partyInfo}
+                onDone={pickDone}
+                onCancel={() => pickDone(null)}
+              />
             )}
           </div>
         )}
@@ -264,10 +323,14 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
               <WindowControls />
             </div>
             <div style={{ flex: 1, minHeight: 0 }}>
-              {config.renderer === 'twoColumn' ? (
+              {config.renderer === 'twoColumn' || result?.single || (result?.left && result?.right) ? (
                 <JsmGridReportsTwoColumn
                   result={result}
                   companyName={companyName}
+                  companyAddress={companyAddress}
+                  view={viewRef.current}
+                  autoAction={autoAction}
+                  onAutoDone={() => setAutoAction(null)}
                   onClose={() => setResult(null)}
                   onOpenLedger={onOpenLedger}
                 />
@@ -278,8 +341,12 @@ export default function JsmReport({ formName, isOpen, onClose, companyName = '',
                   fallbackColumns={config.fallbackColumns}
                   companyName={companyName}
                   companyAddress={companyAddress}
+                  view={viewRef.current}
+                  autoAction={autoAction}
+                  onAutoDone={() => setAutoAction(null)}
                   onClose={() => setResult(null)}
                   onOpenRow={onOpenRow}
+                  onOpenLedger={onOpenLedger}
                   onExcel={config.onExcel ? (res) => { config.onExcel(res, state, companyName); return true; } : undefined}
                 />
               )}

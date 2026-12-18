@@ -79,18 +79,26 @@ function kgsStockReport(spec) {
       return { ITEM_NAME: item, OP_KGS: 0, PU_KGS, SL_KGS, SLR_KGS, PUR_KGS, ISS_KGS, REC_KGS, CL_KGS };
     });
 
+    if (p.orderBy1 === 'Category') {
+      // JSM's Order By 1 = Category groups the items on their category (GroupColumn1 = XCategory)
+      const Item = require('../../../models/Item');
+      const cat = new Map((await Item.find({ companyId }).select('name categoryLabel category group').lean())
+        .map((i) => [i.name, i.categoryLabel || i.category || i.group || '']));
+      return shape(rows.map((r) => ({ ...r, XCATEGORY: cat.get(r.ITEM_NAME) || '' })), spec, p);
+    }
     return shape(rows, spec, p);
   }
 
   function shape(rows, s, p) {
     const filtered = inList(rows, 'ITEM_NAME', p.items);
+    const byCat = p.orderBy1 === 'Category';
     return {
-      rows: orderRows(filtered, ['ITEM_NAME']),
+      rows: orderRows(filtered, byCat ? ['XCATEGORY', 'ITEM_NAME'] : ['ITEM_NAME']),
       grid: {
         layout: s.view,
         variant: 1,
-        groupColumns: [],
-        groupDisplays: [],
+        groupColumns: byCat ? ['XCATEGORY'] : [],
+        groupDisplays: byCat ? ['CATEGORY'] : [],
         captions: {},
         title: s.noun,
         period: `DATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`,

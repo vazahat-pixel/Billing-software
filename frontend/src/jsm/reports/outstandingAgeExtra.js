@@ -138,6 +138,8 @@ export const OUTSTANDING_AGE_EXTRAS = [
       onlyPartReceived: Boolean(s.CheckBox_OnlyPart),
       onlyRgPending: Boolean(s.CheckBox_WithRg),
       includeLastYear: s.CheckBox_LastYear !== false,
+      newYearBill: s.CheckBox_NewYear !== false,
+      withUnadjust: s.CheckBox_Unadjust !== false,
       printout: s.cbo_printout,
       parties: s.ListView0 || [],
       brokers: s.ListView1 || [],

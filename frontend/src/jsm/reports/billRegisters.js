@@ -28,6 +28,8 @@ function register(form, { detail }) {
     blueprintForm: form,
     apiForm: form,
     title: TITLES[form][detail ? 'detail' : 'summary'],
+    // Category Wise opens JSM's tick-list window for the lists its choice names (cbo_category_Leave)
+    categoryPicks: true,
     lists: {},
     /**
      * As JSM shows the screen: the "Summary Reports" box is there on the Summary entry only (the

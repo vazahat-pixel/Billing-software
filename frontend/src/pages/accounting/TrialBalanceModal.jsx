@@ -5,6 +5,8 @@ import useStore from '../../store/useStore';
 import { toast } from '../../store/useToastStore';
 import { ErpBusyOverlay } from '../../components/ui/loaders';
 import { downloadCsv, fmtAmt } from '../../utils/reportExport';
+import ReportPreview from '../../components/reports/ReportPreview';
+import { twoSideModel } from '../../utils/reportPrint';
 
 
 
@@ -26,6 +28,8 @@ const TrialBalanceModal = ({ isOpen, onClose }) => {
   const [data, setData] = useState(null);
 
   const [viewMode, setViewMode] = useState('list'); // 'list' | 'double'
+  const [preview, setPreview] = useState(null);
+  const companyName = useStore((s) => s.company?.name || s.user?.company?.name || '');
 
   const runReport = async (overrideTo) => {
     setLoading(true);
@@ -58,6 +62,26 @@ const TrialBalanceModal = ({ isOpen, onClose }) => {
       rows.push([g.name, 'TOTAL', g.totalDebit, g.totalCredit, '']);
     });
     downloadCsv(`trial-balance-${to}.csv`, ['Group', 'Name', 'Debit', 'Credit', 'Station'], rows);
+  };
+
+  const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
+  // what is on screen, for Preview / Save PDF / Print (A4, nothing cut off)
+  const printModel = () => {
+    const base = { company: String(companyName).toUpperCase(), title: 'Trial Balance Report', period: `PERIOD : ${dmy(from)} To ${dmy(to)}`, filename: `Trial Balance ${dmy(to).replace(/\//g, '-')}` };
+    if (viewMode === 'double') {
+      const side = (ls) => ls.map((l) => ({ type: 'detail', label: l.name, value: l.amount }));
+      return twoSideModel({ ...base,
+        left: { title: 'LIABILITIES', amountTitle: 'CREDIT', lines: [...side(creditLines), { type: 'grand', label: 'Credit Total :', value: creditTotal }] },
+        right: { title: 'ASSETS', amountTitle: 'DEBIT', lines: [...side(debitLines), { type: 'grand', label: 'Debit Total :', value: debitTotal }] } }, (v) => fmtAmt(v));
+    }
+    const lines = [];
+    data.groups.forEach((g) => {
+      lines.push({ type: 'header', cells: [g.name, '', ''] });
+      g.lines.forEach((l) => lines.push({ type: 'detail', cells: [`   ${l.name}`, l.debit ? fmtAmt(l.debit) : '', l.credit ? fmtAmt(l.credit) : ''] }));
+      lines.push({ type: 'total', cells: ['Total', fmtAmt(g.totalDebit), fmtAmt(g.totalCredit)] });
+    });
+    lines.push({ type: 'grand', cells: ['GRAND TOTAL', fmtAmt(data.grandTotalDebit), fmtAmt(data.grandTotalCredit)] });
+    return { ...base, columns: [{ caption: 'Account Name' }, { caption: 'Debit', num: true }, { caption: 'Credit', num: true }], lines };
   };
 
   const grandBalance = useMemo(() => {
@@ -135,7 +159,8 @@ const TrialBalanceModal = ({ isOpen, onClose }) => {
             </div>
             <button type="button" className="classic-erp-btn btn-blue" onClick={() => runReport()} disabled={loading}>Ok</button>
             <button type="button" className="classic-erp-btn" onClick={onClose}>Close</button>
-            <button type="button" className="classic-erp-btn ml-auto" onClick={exportCsv} disabled={!data}>PDF / CSV</button>
+            <button type="button" className="classic-erp-btn ml-auto" onClick={() => setPreview(printModel())} disabled={!data}>Preview / PDF / Print</button>
+            <button type="button" className="classic-erp-btn" onClick={exportCsv} disabled={!data}>CSV</button>
           </div>
 
           <div className="flex-1 overflow-auto min-h-0">
@@ -262,6 +287,7 @@ const TrialBalanceModal = ({ isOpen, onClose }) => {
               <span className="text-red-700 font-bold text-xs">⚠ Books don't balance — difference ₹{Math.abs(data.difference).toFixed(2)}</span>
             )}
           </div>
+          {preview && <ReportPreview model={preview} onClose={() => setPreview(null)} />}
         </div>
       )}
     </ErpWindowedModal>

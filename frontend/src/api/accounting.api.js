@@ -4,6 +4,8 @@ import { stage3Api } from './stage3.api';
 export const accountingApi = {
   listLedgers: (params) => unwrap(get('/accounting/ledgers', params)).then((d) => asArray(d, ['ledgers'])),
   createLedger: (body) => unwrap(post('/accounting/ledgers', body)),
+  /** Opening of the current year for a company imported from several JSM years: { balances: { ledgerId: signed } | null } */
+  yearOpening: () => unwrap(get('/accounting/ledgers/year-opening')),
   statement: (ledgerId, params) => unwrap(get(`/accounting/ledgers/${ledgerId}/statement`, params)),
   /** Bank reconciliation: [{ id, clearDate: 'YYYY-MM-DD' | null }] */
   setClearDates: (updates) => unwrap(put('/accounting/payments/clear-dates', { updates })),

@@ -330,10 +330,18 @@ function statementReport(spec) {
   }
 
   async function options(companyId) {
-    const rows = await loadBrokregViewRows(companyId, spec.kind);
+    const Book = require('../../../models/Book');
+    const { DEFAULT_BOOKS } = require('../../../controllers/bookController');
+    const [rows, masterBooks] = await Promise.all([
+      loadBrokregViewRows(companyId, spec.kind),
+      Book.find({ $or: [{ companyId }, { companyId: null }], module: spec.kind }).select('name').lean(),
+    ]);
     const u = (f) => [...new Set(rows.map((r) => r[f]).filter((v) => String(v ?? '').trim()))]
       .sort((a, b) => String(a).localeCompare(String(b)));
-    return { brokers: u('BROKER'), parties: u('PARTY'), books: u('BOOK') };
+    const defaults = (DEFAULT_BOOKS?.[spec.kind] || []).map((b) => String(b.name || '').trim());
+    const books = [...new Set([...u('BOOK'), ...masterBooks.map((b) => String(b.name || '').trim()), ...defaults].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+    return { brokers: u('BROKER'), parties: u('PARTY'), books };
   }
 
   return { run, options };

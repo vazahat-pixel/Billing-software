@@ -22,7 +22,7 @@ const OUT_SPEC = path.join(__dirname, '.spec-local');
 
 // Report menus whose modules exist in MERN. VAT (pre-GST), Agency, Pump, Looms and Embroidery are left out.
 const INCLUDE_TOP = new Set(['Reports', 'Others Reports']);
-const EXCLUDE = /^(Vat Reports|Agency|Agency Sales|Agency \(Sales\+Receipt\)|CommiPaid Voucher|Commission Report|Emb - Stock Report|Outstanding \(Agcy\)|Letter Pad|&Profit \/ Loss Account \(Pump\)|Cash &Pump|Old Ledger|Ledger\(Old\)|OldReport)$/;
+const EXCLUDE = /^(Vat Reports|Agency|Agency Sales|Agency \(Sales\+Receipt\)|CommiPaid Voucher|Commission Report|Emb - Stock Report|Outstanding \(Agcy\)|&Profit \/ Loss Account \(Pump\)|Cash &Pump|Old Ledger|Ledger\(Old\)|OldReport)$/;
 
 const byName = Object.fromEntries(forms.map((f) => [f.form, f]));
 const mdi = byName.JS_MdiParent;

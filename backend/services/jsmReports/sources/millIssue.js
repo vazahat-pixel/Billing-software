@@ -11,7 +11,7 @@ const Company = require('../../../models/Company');
 require('../../../models/Party');
 require('../../../models/InventoryLot');
 require('../../../models/Item');
-const { MONTHS, round, ofKind } = require('../jcEngine');
+const { MONTHS, round, ofKind, processBook, itemLabel } = require('../jcEngine');
 
 function splitRemark(remark) {
   const lines = String(remark || '').split(/\r?\n/);
@@ -27,14 +27,15 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
     Book.findOne({ companyId, module: bookModule }).sort({ createdAt: 1 }).lean(),
     Company.findById(companyId).select('name coCode').lean(),
   ]);
-  const bookName = book?.name || (bookModule === 'jobIssue' ? 'JOB ISSUE' : 'MILL ISSUE');
+  const kind = bookModule === 'jobIssue' ? 'Job' : 'Mill';
   const coShort = company?.coCode || '';
 
   // Job Issue and Mill Issue are separate registers in JSM — each report shows only its own side.
-  const mine = ofKind(jobs, bookModule === 'jobIssue' ? 'Job' : 'Mill');
+  const mine = ofKind(jobs, kind);
 
   return mine.map((j) => {
     const date = j.issueDate ? new Date(j.issueDate) : null;
+    const bookName = processBook(kind, j.bookName, book);
     const [remark1, remark2] = splitRemark(j.remark);
     const issQty = Number(j.issueQty || 0);
     const puRate = Number(j.purchaseRate || 0);
@@ -55,15 +56,12 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
       PU_PARTY: j.weaver || '',
       JOB_RATE: Number(j.jobRate || 0),
       PURPARTY: j.weaver || '',
-      ITEM: j.lotId?.itemId?.name || '',
+      ITEM: itemLabel(j.lotId?.itemId?.name),
       MONTH: date ? MONTHS[date.getUTCMonth()] : '',
       MONTH_NAME: date ? MONTHS[date.getUTCMonth()] : '',
       MONTH_NO: date ? date.getUTCMonth() + 1 : null,
       YEAR_NO: date ? date.getUTCFullYear() : null,
       RE_FINISH: 'F',
-      // JSM's PU_BILLNO: the purchase bill the issued goods came in on, blank when none. The lot
-      // names the purchase here, so the challan's bill is its lot's.
-      PU_BILLNO: j.lotId?.purchaseId ? String(j.lotId.purchaseId) : '',
       CHLN_NO: numericCh,
       CCHLN_NO: '',
       NCCHLN_NO: chNo,
@@ -74,7 +72,8 @@ async function loadMillIssueRows(companyId, bookModule = 'millIssue') {
       PU_RATE: puRate,
       // a JSM-imported challan prints its own stored figures (JSM_VW_PROCESS_ISSUE / JOBWORK_ISSUE read A.*)
       PU_AMOUNT: j.jsmChallan ? round(Number(j.jsmChallan.puAmount || 0)) : round(issQty * puRate),
-      LOT_NO: j.lotId?.lotId || '',
+      // JSM's LOT_NO is the challan's own; our stock lot's id stands in only on a challan made here without one
+      LOT_NO: j.lotNo || (j.jsmChallan ? '' : j.lotId?.lotId) || '',
       REMARK_1: remark1,
       REMARK_2: remark2,
       PU_BILLNO: j.purchaseBillNo || '',

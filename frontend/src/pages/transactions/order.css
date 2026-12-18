@@ -1,0 +1,49 @@
+/* Sales / Purchase Order — JSM form (fixed positions, as in Jsm_Winsoft.exe) */
+.jsm-order-scroll { flex: 1; min-height: 0; overflow: auto; background: #ffb6c1; }
+.jsm-order-form { position: relative; margin: 0 auto; font-size: 12px; color: #0f172a; }
+.jsm-order-form .classic-erp-input,
+.jsm-order-form .classic-erp-select { box-sizing: border-box; min-width: 0; padding: 0 4px; font-size: 12px; }
+.jsm-order-form .erp-combobox,
+.jsm-order-form .erp-combobox-control { width: 100%; height: 100%; }
+.jsm-order-form .erp-combobox-input { width: 100%; height: 22px; padding-right: 20px; }
+.jsm-order-form .is-num { text-align: right; }
+.jsm-order-form .is-center { text-align: center; }
+.jsm-order-label { position: absolute; font-weight: 600; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jsm-order-label.is-left { text-align: left; }
+.jsm-order-address { padding: 2px 5px; border: 1px solid #b6c6da; background: #eef4fb; overflow: auto; font-size: 11px; line-height: 1.35; }
+.jsm-order-grid { overflow: auto; background: #fff; border: 1px solid #7f9db9; }
+.jsm-order-grid table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.jsm-order-grid th { position: sticky; top: 0; z-index: 1; height: 22px; background: #c9daf0; border: 1px solid #9fb6d1; font-size: 11px; font-weight: 700; text-align: center; }
+.jsm-order-grid td { height: 23px; padding: 0 2px; border: 1px solid #d3dfec; }
+.jsm-order-grid td .classic-erp-input,
+.jsm-order-grid td .classic-erp-select { width: 100%; height: 21px; border: 0; background: transparent; }
+.jsm-order-grid td [data-delete-line] { border: 0; background: none; color: #b91c1c; cursor: pointer; line-height: 1; }
+.jsm-order-total { font-weight: 700; padding-left: 4px; background: #40e0d0; }
+.jsm-order-sum { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
+.jsm-order-sum.is-net { border-top: 1px solid #475569; font-size: 13px; color: #b91c1c; }
+.jsm-order-buttons { position: absolute; }
+.jsm-order-buttons > div { display: flex; gap: 4px; margin-bottom: 4px; }
+.jsm-order-buttons .classic-erp-btn { min-width: 84px; height: 26px; }
+
+/* the app-wide field size (30 px, date boxes wider) does not apply inside this fixed layout */
+.jsm-order .jsm-order-form input.classic-erp-input,
+.jsm-order .jsm-order-form select.classic-erp-select,
+.jsm-order .jsm-order-form textarea.classic-erp-input,
+.jsm-order .jsm-order-form input.erp-combobox-input {
+  min-height: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 22px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: 20px !important;
+  font-size: 12px !important;
+  border-radius: 2px !important;
+}
+.jsm-order .jsm-order-form textarea.classic-erp-input { height: 62px !important; }
+.jsm-order .jsm-order-form input[type="date"].classic-erp-input { width: 106px !important; padding: 0 2px !important; }
+.jsm-order .jsm-order-form .erp-combobox,
+.jsm-order .jsm-order-form .erp-combobox-control { min-height: 0 !important; height: 22px !important; }
+.jsm-order .jsm-order-grid td input.classic-erp-input,
+.jsm-order .jsm-order-grid td select.classic-erp-select { border: 0 !important; background: transparent !important; }
+.jsm-order .jsm-order-buttons .classic-erp-btn { min-height: 0 !important; height: 26px !important; padding: 0 10px !important; }

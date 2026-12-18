@@ -64,7 +64,7 @@ const lastPaymentDate = async (companyId, docId) => {
  * Together they equal what the posting path writes to the bill's own paidAmount.
  */
 /** GST notes adjusted against bills (JSM T_JV_GST_BILL, kept on the note as billAdjustments): amount per bill. */
-const noteAdjustmentsByBill = async (companyId, billIds, { everyNote = false } = {}) => {
+const noteAdjustmentsByBill = async (companyId, billIds, { everyNote = false, before = null } = {}) => {
   const map = {};
   if (!billIds.length) return map;
   const DebitCreditNote = require('../models/DebitCreditNote');
@@ -74,9 +74,13 @@ const noteAdjustmentsByBill = async (companyId, billIds, { everyNote = false } =
     // a note JSM's outstanding does not take off (last-year purchase / mill / job bill) stays out here too —
     // except on JSM's All-Purchase screen, whose view takes every note off (T_JV_GST_BILL SP_TYPE 1LAST)
     { $match: { 'billAdjustments.invoiceId': { $in: billIds }, ...(everyNote ? {} : { 'billAdjustments.countsInOutstanding': { $ne: false } }) } },
-    { $group: { _id: '$billAdjustments.invoiceId', amount: { $sum: { $ifNull: ['$billAdjustments.amount', 0] } } } },
+    { $group: { _id: '$billAdjustments.invoiceId', amount: { $sum: { $ifNull: ['$billAdjustments.amount', 0] } },
+      ...(before ? { earlier: { $sum: { $cond: [{ $lt: ['$date', before] }, { $ifNull: ['$billAdjustments.amount', 0] }, 0] } } } : {}) } },
   ]);
-  for (const r of rows) map[String(r._id)] = r.amount;
+  // the part made by notes dated before the report's year (asked with `before`), kept apart from the per-bill amounts
+  const earlier = {};
+  for (const r of rows) { map[String(r._id)] = r.amount; if (r.earlier) earlier[String(r._id)] = r.earlier; }
+  Object.defineProperty(map, 'earlier', { value: earlier, enumerable: false });
   return map;
 };
 
@@ -734,7 +738,7 @@ class ReportService {
         bucket.invoices.push({
           billId: d._id, billType: 'PurchaseBill', docNo: d.jsmBillNo || d.supplierInvoiceNo || d.invoiceNo, date: billDate, dueDate: null, creditDays: 0,
           total, paid, paidDate: null, goodsRtn: 0, addLess: 0, outstanding, ageDays: ageInDays, billPaidAmount: paid,
-          broker: null, station: bucket.party?.city || bucket.party?.station || '', haste: '', bookId: isProcess ? 'MILL' : 'JOB', remarks: 'Last year bill',
+          broker: null, station: bucket.party?.city || bucket.party?.station || '', haste: '', bookId: isProcess ? 'MILL' : 'JOB', remarks: 'Last year bill', lastYear: true,
         });
       }
 
@@ -753,6 +757,11 @@ class ReportService {
           state: party.state || '',
           msmeType: party.msmeType || 'None',
           gstin: party.gstin || '',
+          brokerId: party.brokerId || '',
+          mainGroupId: party.mainGroupId || '',
+          salesMan: party.salesMan || '',
+          areaName: party.areaName || '',
+          headName: party.group || '',
           totalOutstanding: partyTotal,
           totals,
           aging,
@@ -820,7 +829,7 @@ class ReportService {
     const [settlements, returns, noteAdj, noteSettlements] = await Promise.all([
       settlementsByBill(companyId, billIds),
       returnsByBill(companyId, isReceivable ? 'Sales' : 'Purchase', selectedPartyIds, invoiceNos),
-      noteAdjustmentsByBill(companyId, billIds, { everyNote: allPurchase }),
+      noteAdjustmentsByBill(companyId, billIds, { everyNote: allPurchase, before: filters.yearFrom && !Number.isNaN(Date.parse(String(filters.yearFrom).slice(0, 10))) ? new Date(String(filters.yearFrom).slice(0, 10)) : null }),
       expenseNotes.length ? settlementsByBill(companyId, expenseNotes.map((n) => n._id)) : {},
     ]);
 
@@ -907,6 +916,8 @@ class ReportService {
         addLess,
         // the part of addLess that GST notes (JV GST) adjusted — JSM's sales Age view does not take it off
         noteAdjusted: round2(Number(noteAdj[String(doc._id)] || 0)),
+        // of that, notes from an earlier year (a bill brought from an earlier year of the same company)
+        noteAdjustedEarlier: round2(Number(noteAdj.earlier?.[String(doc._id)] || 0)),
         rg: round2(s.rg),
         outstanding,
         ageDays: ageInDays,
@@ -914,6 +925,12 @@ class ReportService {
         // document itself is visible rather than hidden.
         billPaidAmount: round2(doc.paidAmount || 0),
         broker: doc.brokerId || bucket.party?.brokerId || null,
+        // last year's bill (JSM Q_TYPE 1), and one JSM closed by hand with a balance still on it (OPEN_CLOSE C)
+        lastYear: Boolean(doc.osType),
+        closedByHand: doc.jsmPend === 'C' && Math.abs(outstanding) > 0.01,
+        lrNo: doc.lrNo || '',
+        pcs: (doc.items || []).reduce((t, it) => t + Number(it.pcs || 0), 0),
+        qty: round2((doc.items || []).reduce((t, it) => t + Number(it.mts || 0), 0)),
         station: doc.station || bucket.party?.station || bucket.party?.city || '',
         transport: doc.transport || bucket.party?.transport || '',
         haste: doc.haste || '',
@@ -998,6 +1015,10 @@ class ReportService {
         msmeType: party.msmeType || 'None',
         gstin: party.gstin || '',
         mainGroupId: party.mainGroupId || '',
+        brokerId: party.brokerId || '',
+        salesMan: party.salesMan || '',
+        areaName: party.areaName || '',
+        headName: party.group || '',
         banks: party.banks || [],
         totalOutstanding: round2(partyTotal),
         // TOTAL-PARTY row of the reference report, summed from the listed bills only.
@@ -1109,11 +1130,22 @@ class ReportService {
   }
 
   async getDailyTransactions(companyId, startDate, endDate) {
+    const AccountingEntry = require('../models/AccountingEntry');
     const dateQ = buildDateQuery(startDate, endDate);
-    const [sales, purchases, vouchers] = await Promise.all([
-      Sales.find({ companyId, ...dateQ }).populate('customerId', 'name').lean(),
-      Purchase.find({ companyId, ...dateQ }).populate('supplierId', 'name').lean(),
-      PaymentVoucher.find({ companyId, status: 'Posted', ...buildDateQuery(startDate, endDate, 'date') }).lean()
+    const [sales, purchases, vouchers, notes, returns, jobs, journals] = await Promise.all([
+      Sales.find({ companyId, isDeleted: { $ne: true }, status: { $ne: 'cancelled' }, ...dateQ }).populate('customerId', 'name').lean(),
+      Purchase.find({ companyId, isDeleted: { $ne: true }, status: { $ne: 'cancelled' }, ...dateQ }).populate('supplierId', 'name').lean(),
+      PaymentVoucher.find({ companyId, isDeleted: { $ne: true }, status: 'Posted', ...dateQ }).lean(),
+      DebitCreditNote.find({ companyId, isDeleted: { $ne: true }, ...dateQ }).lean(),
+      ReturnInvoice.find({ companyId, isDeleted: { $ne: true }, status: { $ne: 'cancelled' }, ...dateQ }).populate('partyId', 'name').lean(),
+      Job.find({ companyId, isDeleted: { $ne: true }, status: { $ne: 'Cancelled' }, jsmCarried: { $ne: true }, ...buildDateQuery(startDate, endDate, 'issueDate') }).populate('workerId', 'name').lean(),
+      AccountingEntry.find({
+        companyId,
+        isDeleted: { $ne: true },
+        status: 'Posted',
+        voucherType: 'Journal',
+        ...buildDateQuery(startDate, endDate, 'entryDate'),
+      }).lean(),
     ]);
 
     const rows = [];
@@ -1144,8 +1176,54 @@ class ReportService {
       credit: v.voucherType === 'Receipt' ? v.amount : 0,
       amount: v.amount || 0
     }));
+    notes.forEach((n) => {
+      const amt = Number(n.taxableAmount ?? n.amount ?? 0);
+      rows.push({
+        date: n.date,
+        type: n.noteType || 'Note',
+        docNo: n.vNo || n.noteNo || n._id,
+        party: n.jsmCrAccount || n.partyName || n.accountHeadName || '—',
+        debit: 0,
+        credit: amt,
+        amount: amt
+      });
+    });
+    returns.forEach((rt) => {
+      const isSales = String(rt.returnType || '').toLowerCase() === 'sales';
+      const amt = Number(rt.netAmount || 0);
+      rows.push({
+        date: rt.date,
+        type: isSales ? 'Sales Return' : 'Purchase Return',
+        docNo: rt.invoiceNo || rt._id,
+        party: rt.partyId?.name || '—',
+        debit: isSales ? amt : 0,
+        credit: isSales ? 0 : amt,
+        amount: amt
+      });
+    });
+    jobs.forEach((j) => {
+      const isJob = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
+      rows.push({
+        date: j.issueDate,
+        type: isJob ? 'Job Issue' : 'Mill Issue',
+        docNo: j.challanNo || j.jobCardNo || j._id,
+        party: j.workerId?.name || '—',
+        debit: 0,
+        credit: 0,
+        amount: 0 // a challan carries metres, not rupees
+      });
+    });
+    journals.forEach((jv) => rows.push({
+      date: jv.entryDate,
+      type: 'Journal',
+      docNo: jv.entryNo || jv._id,
+      party: (jv.lines || []).map((l) => l.ledgerName).filter(Boolean).slice(0, 2).join(' / ') || 'Journal',
+      debit: Number(jv.totalDebit || 0),
+      credit: Number(jv.totalCredit || 0),
+      amount: Number(jv.totalDebit || jv.totalCredit || 0)
+    }));
 
-    return rows.sort((a, b) => new Date(b.date) - new Date(a.date));
+    return rows.sort((a, b) => new Date(a.date) - new Date(b.date) || String(a.docNo || '').localeCompare(String(b.docNo || ''), undefined, { numeric: true }));
   }
 
   async getMasterSummary(companyId) {

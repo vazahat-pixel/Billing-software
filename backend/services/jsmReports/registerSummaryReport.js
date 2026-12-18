@@ -34,6 +34,11 @@ const ORDER_FIELDS = {
   State_Code_Nm: 'STATE',
   Type: 'TYPE',
   GstRate: 'GST_RATE',
+  // the company the bill is in: one company per report here, so one group under its name
+  Company: 'COMPANY',
+  // Purchase only: JSM's SUB_BOOK is the book itself (every SCC27 bill), and the bill's ITC eligibility
+  SubBook: 'REGISTER',
+  ITC_ELIGI: 'ITC_ELIGI',
   None: null,
 };
 
@@ -41,7 +46,7 @@ const ORDER_FIELDS = {
  * Choices JSM offers that this software does not record. Asking for one is refused rather than
  * answered with a different grouping under the chosen heading.
  */
-const UNRECORDED = ['Company'];
+const UNRECORDED = [];
 
 const SUM = ['TO_PCS', 'TO_QTY', 'TO_QTY1', 'SUB_TOT', 'TAXABLE_AMT', 'NET_TOT', 'T_ADD', 'T_LESS',
   'SGST_AMT', 'CGST_AMT', 'IGST_AMT', 'TCS_AMT'];
@@ -49,6 +54,15 @@ const SUM = ['TO_PCS', 'TO_QTY', 'TO_QTY1', 'SUB_TOT', 'TAXABLE_AMT', 'NET_TOT',
 const LISTS = {
   parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', stations: 'STATION', mainGroups: 'MAINGROUP',
   hastes: 'HASTE', transports: 'TRANSPORT', salesMen: 'SALESMAN', areas: 'AREA', msmeTypes: 'MSME_TYPE',
+};
+
+/**
+ * The bill-wise list: QTY after fold less under T.QTY, and the gross amount (before Add / Less) beside the
+ * taxable one, which JSM's captured layout leaves out (owner, 16/12/2026).
+ */
+const BILL_COLUMNS = {
+  fieldMap: { TO_QTY: 'TO_QTY1' },
+  insertColumns: [{ before: ['T_ADD', 'T_LESS', 'TAXABLE_AMT'], field: 'SUB_TOT', caption: 'GROSS.AMT', kind: 'N', dec: 2, total: true, len: 14 }],
 };
 
 function fieldOf(choice, which) {
@@ -81,6 +95,11 @@ function registerSummaryReport(spec) {
 
     let rows = inDateRange(deps.rows || await spec.load(companyId), 'BILL_DATE', p.from, p.to);
     for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
+    rows = rows.filter(screenFilter(p));
+    if (by1.field === 'COMPANY' || by2.field === 'COMPANY') {
+      const name = deps.companyName ?? (await require('../../models/Company').findById(companyId).select('name').lean())?.name ?? '';
+      rows = rows.map((r) => ({ ...r, COMPANY: name }));
+    }
 
     const period = `DATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`;
     const title = `${by1.name} Wise ${spec.noun} Summary Report`;
@@ -90,7 +109,10 @@ function registerSummaryReport(spec) {
       // One row per bill, under the first Order By as the group header.
       const out = rows.map((r) => ({ ...r, _lines: undefined, ZGROUP1: by1.field ? (r[by1.field] ?? '') : '' }));
       return {
-        rows: orderRows(out, ['ZGROUP1', 'BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
+        // JSM's Order By: Date = ,XBILL_DATE,XSRAL_NO; SralNo = ,XSRAL_NO,XBILL_DATE
+        rows: orderRows(out, /^sral/i.test(String(p.billOrder || ''))
+          ? ['ZGROUP1', { field: 'SRAL_NO', dir: 'asc', numeric: true }, 'BILL_DATE']
+          : ['ZGROUP1', 'BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
         grid: {
           layout: spec.views.bills,
           variant: p.variant ? Number(p.variant) : (by1.name === 'Party' ? 4 : 3),
@@ -100,6 +122,7 @@ function registerSummaryReport(spec) {
           title,
           period,
           pageWise,
+          ...BILL_COLUMNS,
         },
       };
     }
@@ -117,8 +140,9 @@ function registerSummaryReport(spec) {
       for (const f of SUM) g[f] = round(g[f]);
       // The summary layout prints the totals under its own column names.
       g.TPCS = g.TO_PCS;
-      // JSM's register-wise layout prints the net (folded) qty TO_QTY1 under T.QTY; the other groupings print TO_QTY
-      g.TQTY = by1.name === 'Register' ? g.TO_QTY1 : g.TO_QTY;
+      // QTY after fold less (TO_QTY1) for every grouping: JSM's register-wise layout prints it, and the owner
+      // asked for it on the Month / Party summaries too (16/12/2026). TO_QTY stays on the row for Excel.
+      g.TQTY = g.TO_QTY1;
       g.BILLAMT = g.NET_TOT;
       g.GROUP1 = g.ZGROUP1;
       g.GROUP2 = g.ZGROUP2 ?? '';
@@ -144,6 +168,33 @@ function registerSummaryReport(spec) {
   }
 
   return { run, options: spec.options };
+}
+
+const OPS = {
+  '>': (a, b) => a > b, '<': (a, b) => a < b, '=': (a, b) => Math.abs(a - b) < 0.005,
+  '<=': (a, b) => a <= b + 0.005, '>=': (a, b) => a >= b - 0.005,
+};
+
+/**
+ * The screen's own conditions (Fill_String_For_Condition):
+ *   cbo_operater / txt_amount_op   A.NET_TOT <op> amount, except "= 0" which JSM reads as no condition
+ *   CheckBox_TdsOnly               A.T_TDS_AMT <> 0
+ *   Cbo_ProductType                Finish: SGC = 'F'; Gray: SGC <> 'F'; All: no condition
+ */
+function screenFilter(p) {
+  const op = String(p.amountOp ?? '').trim();
+  const amount = Number(String(p.amount ?? '').replace(/,/g, '')) || 0;
+  const byAmount = OPS[op] && !(op === '=' && amount === 0);
+  const product = String(p.productType || 'All');
+  return (r) => {
+    if (byAmount && !OPS[op](Number(r.NET_TOT || 0), amount)) return false;
+    if (p.tdsOnly && !Number(r.TDS_AMT || 0)) return false;
+    if (product !== 'All') {
+      const finish = String(r.SGC || (r._lines || []).find((l) => l.SGC)?.SGC || '').toUpperCase() === 'F';
+      if (product === 'Finish' ? !finish : finish) return false;
+    }
+    return true;
+  };
 }
 
 /**

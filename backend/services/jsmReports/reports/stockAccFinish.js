@@ -60,8 +60,78 @@ async function movements(companyId, by) {
 
 const closing = (g) => round(g.OP_STOCK + g.PURCHASE + g.SL_RTN - g.SALES - g.PU_RTN);
 
+/**
+ * "4-All": JSM's other SQL (TMP_OPSTK / TMP_OPSTK_FNL, Cry_Stk_Item_Normal_Abc.rpt). One line per item of the
+ * item master, Pcs, Qty (IT_QTY1) and Kgs side by side. OP = the master's opening plus every bill dated before
+ * the company's year start (@AsOnDate = Rpt_Ac_Dt1); PU / SL / PUR / SLR are every bill of the company, the
+ * screen's dates are not applied (JSM's SL / PU / PUR / SLR blocks carry no date). JSM's JIN / JOUT come from
+ * stock journals (I_STK_JV), which this software does not keep, so they are always 0 and not shown.
+ */
+const UNITS = { PCS: 'IT_PCS', QTY: 'IT_QTY1', KGS: 'IT_KGS' };
+const ALL_BOOKS = { PU: 1, SL: -1, SLR: 1, PUR: -1 };
+
+async function allUnits(companyId, p, deps) {
+  const yearFrom = p.yearFrom || p.from || '';
+  const items = deps.items || await require('../../../models/Item').find({ companyId, isDeleted: { $ne: true } })
+    .select('name group category categoryLabel openingQty openingPcs jsmOpening').lean();
+  const books = deps.books || await (async () => {
+    const [PU, SL, SLR, PUR] = await Promise.all([
+      src.loadPurchaseRegisterRows(companyId), src.loadSalesRegisterRows(companyId),
+      src.loadReturnRegisterRows(companyId, 'Sales'), src.loadReturnRegisterRows(companyId, 'Purchase'),
+    ]);
+    return { PU, SL, SLR, PUR };
+  })();
+  const zero = () => Object.fromEntries(Object.keys(ALL_BOOKS).concat('OP').flatMap((k) => Object.keys(UNITS).map((u) => [`${k}_${u}`, 0])));
+  const byName = new Map();
+  for (const i of items) {
+    const j = i.jsmOpening || {};
+    const row = { ITEM_NAME: i.name || '', GRIT_NAME: i.categoryLabel || i.category || i.group || '', ...zero() };
+    row.OP_PCS = Number(j.pcs ?? i.openingPcs ?? 0);
+    row.OP_QTY = Number(j.qty ?? i.openingQty ?? 0);
+    row.OP_KGS = Number(j.kgs ?? 0);
+    if (!byName.has(row.ITEM_NAME)) byName.set(row.ITEM_NAME, row);
+  }
+  for (const [book, sign] of Object.entries(ALL_BOOKS)) {
+    for (const b of books[book] || []) {
+      const early = yearFrom && b.BILL_DATE && dayKey(b.BILL_DATE) < yearFrom;
+      for (const l of b._lines || []) {
+        const row = byName.get(l.ITEM_NAME || '');
+        if (!row) continue; // JSM starts from the item master: a line whose item is not in it is not printed
+        for (const [u, f] of Object.entries(UNITS)) {
+          const v = Number(l[f] || 0);
+          row[`${book}_${u}`] += v;
+          if (early) row[`OP_${u}`] += sign * v;
+        }
+      }
+    }
+  }
+  let rows = [...byName.values()].map((r) => {
+    const o = { ...r };
+    for (const k of Object.keys(o)) if (typeof o[k] === 'number') o[k] = round(o[k]);
+    for (const u of Object.keys(UNITS)) o[`BAL_${u}`] = round(o[`OP_${u}`] + o[`PU_${u}`] - o[`SL_${u}`] - o[`PUR_${u}`] + o[`SLR_${u}`]);
+    return o;
+  });
+  rows = inList(rows, 'ITEM_NAME', p.items);
+  rows = inList(rows, 'GRIT_NAME', p.categories);
+  const byCategory = p.orderBy1 === 'Category';
+  return {
+    rows: orderRows(rows, byCategory ? ['GRIT_NAME', 'ITEM_NAME'] : ['ITEM_NAME']),
+    grid: {
+      layout: 'RUNTIME_STK_ALL_UNITS',
+      variant: 1,
+      groupColumns: byCategory ? ['GRIT_NAME'] : [],
+      groupDisplays: byCategory ? ['CATEGORY'] : [],
+      captions: {},
+      title: 'Report :Stock Summary Report',
+      period: `${p.fromText || p.from || ''}  To  ${p.toText || p.to || ''}`,
+      pageWise: false,
+    },
+  };
+}
+
 async function run(companyId, p = {}, deps = {}) {
   const by = Number(String(p.itemBy || '1').split('-')[0]) || 1;
+  if (by === 4) return allUnits(companyId, p, deps);
   if (!BILL_VALUE[by]) throw bad(`Unknown unit: ${p.itemBy}`);
   const g1Name = p.orderBy1 || 'Item';
   const g2Name = p.orderBy2 || 'None';

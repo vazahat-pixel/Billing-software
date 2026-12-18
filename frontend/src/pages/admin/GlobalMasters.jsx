@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Percent, Plus, Edit3, Trash2 } from 'lucide-react';
+import { BookOpen, Percent, Plus, Edit3, Trash2, Tag, Landmark } from 'lucide-react';
 import {
   AdminPageHeader, AdminGlassCard, AdminButton, AdminBadge, AdminToggle, AdminModal,
   AdminField, AdminInput, AdminSelect, AdminTable,
@@ -25,9 +25,18 @@ const BUILT_IN_BOOKS = {
 };
 const BUILT_IN_SLABS = 'GST 5%, GST 12%, GST 18%, GST 28%, GST FREE, GST JOBWORK, GST MILL';
 
-const blank = (kind) => (kind === 'book'
-  ? { kind, name: '', code: '', module: 'sales', isActive: true, sortOrder: 100 }
-  : { kind, name: '', igstRate: '', sgstRate: '', cgstRate: '', cessRate: '0', isActive: true, sortOrder: 100 });
+const blank = (kind) => {
+  if (kind === 'book') return { kind, name: '', code: '', module: 'sales', isActive: true, sortOrder: 100 };
+  if (kind === 'taxSlab') return { kind, name: '', igstRate: '', sgstRate: '', cgstRate: '', cessRate: '0', isActive: true, sortOrder: 100 };
+  return { kind, name: '', isActive: true, sortOrder: 100 }; // billType / bankName: a name only
+};
+/** tab key -> [button label, singular, help text] */
+const KINDS = {
+  book: ['Books', 'Book'],
+  taxSlab: ['Tax Slabs', 'Tax Slab'],
+  billType: ['Type', 'Type', 'Bill types added here appear in every company\'s bill Type list (Sales), next to the company\'s own Type master. Tax (CGST+SGST / IGST) still follows the party state.'],
+  bankName: ['Bank Name', 'Bank Name', 'Bank names added here appear in every company\'s Party Bank list (Bank / Cash vouchers), next to the banks the company already has.'],
+};
 
 const modName = (m) => (MODULES.find(([k]) => k === m) || [m, m])[1];
 
@@ -120,6 +129,12 @@ export default function GlobalMasters() {
     { key: 'a', label: 'Actions', render: actions },
   ];
 
+  const nameCols = [
+    { key: 'name', label: 'Name' },
+    { key: 'isActive', label: 'Shown', render: (r) => <AdminToggle checked={r.isActive} onChange={() => toggle(r)} /> },
+    { key: 'a', label: 'Actions', render: actions },
+  ];
+
   const set = (k, v) => setEdit((e) => {
     const next = { ...e, [k]: v };
     // IGST typed: split into SGST / CGST halves, as GST works within the state
@@ -135,12 +150,14 @@ export default function GlobalMasters() {
     <div className="space-y-5">
       <AdminPageHeader
         title="Global Masters"
-        subtitle="Books and GST tax slabs that every company sees"
-        actions={<AdminButton icon={Plus} onClick={() => setEdit(blank(tab))}>{tab === 'book' ? 'New Book' : 'New Tax Slab'}</AdminButton>}
+        subtitle="Books, GST tax slabs, bill types and bank names that every company sees"
+        actions={<AdminButton icon={Plus} onClick={() => setEdit(blank(tab))}>{`New ${KINDS[tab][1]}`}</AdminButton>}
       />
       <div style={{ display: 'flex', gap: 8 }}>
         <AdminButton variant={tab === 'book' ? 'primary' : 'ghost'} icon={BookOpen} onClick={() => setTab('book')}>Books</AdminButton>
         <AdminButton variant={tab === 'taxSlab' ? 'primary' : 'ghost'} icon={Percent} onClick={() => setTab('taxSlab')}>Tax Slabs</AdminButton>
+        <AdminButton variant={tab === 'billType' ? 'primary' : 'ghost'} icon={Tag} onClick={() => setTab('billType')}>Type</AdminButton>
+        <AdminButton variant={tab === 'bankName' ? 'primary' : 'ghost'} icon={Landmark} onClick={() => setTab('bankName')}>Bank Name</AdminButton>
       </div>
 
       <AdminGlassCard className="p-4">
@@ -151,7 +168,7 @@ export default function GlobalMasters() {
               Built-in books (always there for companies without their own): {MODULES.map(([k, l]) => `${l}: ${BUILT_IN_BOOKS[k]}`).join(' · ')}.
               A company that came from JSM shows its own JSM books plus the books added here.
             </>
-          ) : (
+          ) : KINDS[tab][2] ? KINDS[tab][2] : (
             <>
               Slabs added here appear in <b>every company&apos;s Item master GST list</b>. A slab with the same name as a built-in one
               ({BUILT_IN_SLABS}) replaces it. <AdminBadge variant="warning">Safe</AdminBadge> Changing a rate applies to items picked or re-saved
@@ -163,16 +180,16 @@ export default function GlobalMasters() {
 
       {loading ? <div style={{ padding: 16 }}>Loading…</div> : (
         <AdminTable
-          columns={tab === 'book' ? bookCols : slabCols}
+          columns={tab === 'book' ? bookCols : tab === 'taxSlab' ? slabCols : nameCols}
           rows={list.map((r) => ({ ...r, id: r._id }))}
-          emptyMessage={tab === 'book' ? 'No global books yet' : 'No global tax slabs yet'}
+          emptyMessage={`No global ${KINDS[tab][0].toLowerCase()} yet`}
         />
       )}
 
       <AdminModal
         open={Boolean(edit)}
         onClose={() => setEdit(null)}
-        title={edit?._id ? `Edit ${edit?.kind === 'book' ? 'Book' : 'Tax Slab'}` : (edit?.kind === 'book' ? 'New Book' : 'New Tax Slab')}
+        title={`${edit?._id ? 'Edit' : 'New'} ${KINDS[edit?.kind]?.[1] || ''}`}
         subtitle="Every company sees this"
       >
         {edit && (
@@ -184,14 +201,14 @@ export default function GlobalMasters() {
                 </AdminSelect>
               </AdminField>
             )}
-            <AdminField label={edit.kind === 'book' ? 'Book Name' : 'Slab Name (e.g. GST 5%)'}>
+            <AdminField label={edit.kind === 'book' ? 'Book Name' : edit.kind === 'taxSlab' ? 'Slab Name (e.g. GST 5%)' : `${KINDS[edit.kind][1]}`}>
               <AdminInput value={edit.name} onChange={(e) => set('name', e.target.value.toUpperCase())} autoFocus />
             </AdminField>
             {edit.kind === 'book' ? (
               <AdminField label="Book Code">
                 <AdminInput value={edit.code} onChange={(e) => set('code', e.target.value)} />
               </AdminField>
-            ) : (
+            ) : edit.kind !== 'taxSlab' ? null : (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <AdminField label="IGST % (total GST)"><AdminInput type="number" step="0.01" value={edit.igstRate} onChange={(e) => set('igstRate', e.target.value)} /></AdminField>
                 <AdminField label="Cess %"><AdminInput type="number" step="0.01" value={edit.cessRate} onChange={(e) => set('cessRate', e.target.value)} /></AdminField>

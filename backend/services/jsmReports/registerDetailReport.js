@@ -33,8 +33,29 @@ const GROUP_FIELDS = {
   ItemDesc: 'IT_DISC1',
   SalesMan: 'SALESMAN',
   Area: 'AREA',
+  Company: 'COMPANY',
   None: null,
 };
+
+/**
+ * The line conditions of the screen (Fill_String_For_Condition):
+ *   items                         the Item tab's ticks
+ *   txt_FromRate / txt_ToRate     A.IT_RATE >= from AND A.IT_RATE <= to, when From is not 0
+ *   txt_DesignNo                  A.IT_DISC1 = design, when filled
+ */
+function lineFilter(p) {
+  const want = Array.isArray(p.items) && p.items.length ? new Set(p.items.map((s) => String(s).trim().toUpperCase())) : null;
+  const num = (v) => Number(String(v ?? '').replace(/,/g, '')) || 0;
+  const rateFrom = num(p.rateFrom);
+  const rateTo = num(p.rateTo);
+  const design = String(p.designNo ?? '').trim().toUpperCase();
+  return (l) => {
+    if (want && !want.has(String(l.ITEM_NAME).trim().toUpperCase())) return false;
+    if (rateFrom !== 0 && (Number(l.IT_RATE || 0) < rateFrom || Number(l.IT_RATE || 0) > rateTo)) return false;
+    if (design && String(l.IT_DISC1 ?? '').trim().toUpperCase() !== design) return false;
+    return true;
+  };
+}
 
 /** Choices JSM offers that this software does not record. */
 const UNRECORDED = [];
@@ -95,6 +116,11 @@ function registerDetailReport(spec) {
     for (const [param, field] of Object.entries(LISTS)) {
       if (field !== 'ITEM_NAME') bills = inList(bills, field, p[param]);
     }
+    if (by1.field === 'COMPANY' || by2.field === 'COMPANY') {
+      const name = deps.companyName ?? (await require('../../models/Company').findById(companyId).select('name').lean())?.name ?? '';
+      bills = bills.map((b) => ({ ...b, COMPANY: name }));
+    }
+    const keepLine = lineFilter(p);
 
     const period = `DATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`;
     const title = `${by1.name} Wise ${spec.noun} Detail Report`;
@@ -104,6 +130,7 @@ function registerDetailReport(spec) {
       const out = [];
       for (const b of bills) {
         for (const l of (b._lines || [])) {
+          if (!keepLine(l)) continue;
           const row = { ...b, ...l, _lines: undefined };
           // JSM's bill-list layout reads BILL_NO / ITEM (the register rows carry NCBILL_NO / ITEM_NAME)
           row.BILL_NO = row.BILL_NO || row.NCBILL_NO || row.SRAL_NO || '';
@@ -114,7 +141,10 @@ function registerDetailReport(spec) {
         }
       }
       return {
-        rows: orderRows(out, ['ZGROUP1', 'BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
+        // Purchase's Order By: Date = BILL_DATE, SRAL_NO; SralNo = SRAL_NO, BILL_DATE
+        rows: orderRows(out, /^sral/i.test(String(p.billOrder || ''))
+          ? ['ZGROUP1', { field: 'SRAL_NO', dir: 'asc', numeric: true }, 'BILL_DATE']
+          : ['ZGROUP1', 'BILL_DATE', { field: 'SRAL_NO', dir: 'asc', numeric: true }]),
         grid: {
           layout: spec.views.bills,
           variant: 1,
@@ -135,10 +165,7 @@ function registerDetailReport(spec) {
     for (const b of bills) {
       for (const l of (b._lines || [])) {
         const merged = { ...b, ...l };
-        if (Array.isArray(p.items) && p.items.length) {
-          const want = new Set(p.items.map((s) => String(s).trim().toUpperCase()));
-          if (!want.has(String(l.ITEM_NAME).trim().toUpperCase())) continue;
-        }
+        if (!keepLine(l)) continue;
         lines.push({
           ZGROUP: by1.field ? (merged[by1.field] ?? '') : '',
           ZGROUP2: by2.field ? (merged[by2.field] ?? '') : '',

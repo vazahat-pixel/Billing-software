@@ -45,9 +45,14 @@ const COMMON = {
     to: toIsoDate(s.txt_dt_to),
     fromText: s.txt_dt_from,
     toText: s.txt_dt_to,
-    // Sales screens call the two combos Cbo_OrderBy1/2, the Purchase one Cbo_GroupBy1/2.
-    orderBy1: s.Cbo_OrderBy1 || s.Cbo_GroupBy1,
-    orderBy2: s.Cbo_OrderBy2 || s.Cbo_GroupBy2,
+    // Sales screens call the two combos Cbo_OrderBy1/2, the Purchase one Cbo_GroupBy1/2 (JSM reads only those there).
+    orderBy1: s.Cbo_GroupBy1 || s.Cbo_OrderBy1,
+    orderBy2: s.Cbo_GroupBy2 || s.Cbo_OrderBy2,
+    billOrder: s.Cbo_OrderBy,
+    amountOp: s.cbo_operater,
+    amount: s.txt_amount_op,
+    tdsOnly: Boolean(s.CheckBox_TdsOnly),
+    productType: s.Cbo_ProductType || 'All',
     summaryReports: s.CheckBox_Summary !== false,
     sort: (s.rdo_asc_sales_prt || s.rdo_asc_pur_prt) ? 'asc' : ((s.rdo_desc_sales_prt || s.rdo_desc_pur_prt) ? 'desc' : null),
     printout: s.cbo_printout,
@@ -117,6 +122,10 @@ const DETAIL_COMMON = {
     groupBy2: s.Cbo_GroupBy2 || s.Cbo_OrderBy2,
     monthWise: Boolean(s.Chk_Month),
     sortBy: s.cbo_select,
+    billOrder: s.cbo_orderby,
+    rateFrom: s.txt_FromRate,
+    rateTo: s.txt_ToRate,
+    designNo: s.txt_DesignNo,
     sort: s.rdo_asc ? 'asc' : (s.rdo_dsc ? 'desc' : null),
     summaryReports: s.CheckBox_Summary !== false,
     printout: s.cbo_printout,
@@ -151,7 +160,9 @@ const DETAIL_COMMON = {
 };
 
 export const salesRegisterDetail = { ...DETAIL_COMMON, form: 'Rpt_SalesRegisterDetailDigital_Report' };
-export const purchaseRegisterDetail = { ...DETAIL_COMMON, form: 'Rpt_PurchaseRegisterDetail_Report' };
+// JSM's Purchase ItemDetail (and the old SalesRTN one) read only Cbo_OrderBy1/2, never the Group By pair.
+const byOrderCombos = (c) => ({ ...c, toParams: (s) => ({ ...c.toParams(s), groupBy1: s.Cbo_OrderBy1, groupBy2: s.Cbo_OrderBy2 }) });
+export const purchaseRegisterDetail = byOrderCombos({ ...DETAIL_COMMON, form: 'Rpt_PurchaseRegisterDetail_Report' });
 
 REGISTER_SUMMARIES.push(salesRegisterDetail, purchaseRegisterDetail);
 
@@ -161,9 +172,9 @@ const RETURN_FORMS = [
   ['A_Gstr1_SalesReturnSummary', COMMON],
   ['A_Gstr1_PurchaseRtn_Report', COMMON],
   // JSM opens SalesReturn Summary as a bill list (Summary unticked, GroupBy 2 None), like Purchase.
-  ['Rpt_SalesRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults],
+  ['Rpt_SalesRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults, 'orderBy'],
   ['OldRpt_SalesRTNRegisterSummary_Report', COMMON],
-  ['Rpt_PurchaseRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults],
+  ['Rpt_PurchaseRtnRegisterSummary_Report', COMMON, purchaseRegisterSummary.defaults, 'orderBy'],
   ['Rpt_SalesRtnRegisterDetail_Report', DETAIL_COMMON],
   ['OldRpt_SalesRTNRegisterDetail_Report', DETAIL_COMMON],
   ['Rpt_PurchaseRtnRegisterDetail_Report', DETAIL_COMMON],
@@ -172,8 +183,8 @@ const RETURN_FORMS = [
 // ones (A_Gstr1_*) list Party, State, Type, Book, GstRate.
 const RTN_SUMMARY_LISTS = SUMMARY_TABS;
 const GSTIN_RTN_LISTS = { ListView0: 'parties', ListView3: 'books' };
-for (const [form, shape, defaults] of RETURN_FORMS) {
-  if (shape !== COMMON) { REGISTER_SUMMARIES.push({ ...shape, form }); continue; }
+for (const [form, shape, defaults, combos] of RETURN_FORMS) {
+  if (shape !== COMMON) { REGISTER_SUMMARIES.push(form.startsWith('OldRpt_') ? byOrderCombos({ ...shape, form }) : { ...shape, form }); continue; }
   const gstin = form.startsWith('A_Gstr1_');
   REGISTER_SUMMARIES.push({
     ...shape,
@@ -182,6 +193,8 @@ for (const [form, shape, defaults] of RETURN_FORMS) {
     lists: gstin ? GSTIN_RTN_LISTS : RTN_SUMMARY_LISTS,
     toParams: (st) => ({
       ...shape.toParams(st),
+      // these two Return screens read only Cbo_OrderBy1/2 (JSM never reads their Group By pair)
+      ...(combos === 'orderBy' ? { orderBy1: st.Cbo_OrderBy1, orderBy2: st.Cbo_OrderBy2 } : {}),
       // The GSTIN screens' ListView1/2 are State/Type, so none of the register tabs is read there.
       ...(gstin
         ? { ...Object.fromEntries(Object.values(SUMMARY_TABS).map((k) => [k, []])), parties: st.ListView0 || [], books: st.ListView3 || [] }
@@ -189,3 +202,30 @@ for (const [form, shape, defaults] of RETURN_FORMS) {
     }),
   });
 }
+
+/**
+ * Reports › Monthly Reports › Sales / Purchase: JSM opens the same screens with "Yes" (T_MonthWise):
+ * title "( Month )", Order By 1 = Register, Order By 2 = Month, Summary and Grand Total ticked. JSM hides the
+ * Order By panel there; it stays here so a party-wise month report (Party × Month) can be asked for too.
+ */
+const monthly = (base, form) => ({
+  ...base,
+  form: `${form}#Month`,
+  blueprintForm: form,
+  apiForm: form,
+  title: `${form.startsWith('Rpt_Sales') ? 'Sales' : 'Purchase'} Summary Report ( Month )`,
+  defaults: (ctx) => ({
+    ...base.defaults(ctx),
+    Cbo_OrderBy1: 'Register', Cbo_OrderBy2: 'Month',
+    // the Purchase screen's combos are Cbo_GroupBy1/2; the Sales one's are Cbo_OrderBy1/2 (toParams reads GroupBy first, so a
+    // GroupBy key left here would hide what the operator picks in the Sales combo, e.g. Party x Month)
+    ...(form.startsWith('Rpt_Purchase') ? { Cbo_GroupBy1: 'Register', Cbo_GroupBy2: 'Month' } : {}),
+    CheckBox_Summary: true, CheckBox_Total: true,
+  }),
+});
+export const SALES_MONTH_FORM = 'Rpt_SalesRegisterSummary_Report#Month';
+export const PURCHASE_MONTH_FORM = 'Rpt_PurchaseRegisterSummary_Report#Month';
+REGISTER_SUMMARIES.push(
+  monthly(salesRegisterSummary, 'Rpt_SalesRegisterSummary_Report'),
+  monthly(purchaseRegisterSummary, 'Rpt_PurchaseRegisterSummary_Report'),
+);

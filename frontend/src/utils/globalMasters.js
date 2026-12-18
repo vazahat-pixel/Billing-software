@@ -44,3 +44,9 @@ export const globalBooksFor = (list, moduleName) => (list || [])
 export const globalTaxSlabs = (list) => (list || [])
   .filter((g) => g.kind === 'taxSlab' && g.isActive !== false)
   .map((g) => ({ value: g.name, label: g.name, rate: Number(g.igstRate || 0), sgst: Number(g.sgstRate || 0), cgst: Number(g.cgstRate || 0), igst: Number(g.igstRate || 0), cess: Number(g.cessRate || 0), global: true }));
+
+/** Global names of one simple kind ('billType' | 'bankName'), active only, as plain strings. */
+export const globalNames = (list, kind) => (list || [])
+  .filter((g) => g.kind === kind && g.isActive !== false)
+  .map((g) => String(g.name || '').trim())
+  .filter(Boolean);

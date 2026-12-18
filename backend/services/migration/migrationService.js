@@ -155,7 +155,7 @@ function summarise(plan) {
 async function preview(run, { years } = {}) {
   if (!['uploaded', 'applied'].includes(run.status)) throw AppError.badRequest('Upload the data first');
   const pkg = await loadPackage(run.filePath);
-  const plan = buildPlan(filterYears(pkg.tables, years), { companyId: run.companyId });
+  const plan = buildPlan(filterYears(pkg.tables, years), { companyId: run.companyId, allCompanies: pkg.tables.J_COMPANY });
   const extraWarn = Array.isArray(run.header?.warnings) ? run.header.warnings : [];
   if (extraWarn.length) plan.warnings = [...extraWarn, ...plan.warnings];
   return summarise(plan);
@@ -265,7 +265,7 @@ async function apply(run, { years } = {}) {
   run.status = 'applying'; run.error = ''; run.progress = { stage: 'reading', done: 0, total: 0 }; await run.save();
   try {
     const pkg = await loadPackage(run.filePath);
-    const plan = buildPlan(filterYears(pkg.tables, years), { companyId: run.companyId });
+    const plan = buildPlan(filterYears(pkg.tables, years), { companyId: run.companyId, allCompanies: pkg.tables.J_COMPANY });
     if (plan.blockers.length) throw AppError.badRequest(plan.blockers.join(' '));
 
     // masters that already exist under the same name are reused, not duplicated
@@ -385,7 +385,8 @@ async function reconcile(run) {
   add('Count', 'Purchase bills', ec.purchases, await cnt('Purchase'));
   add('Count', 'Receipts + payments', ec.vouchers, await cnt('PaymentVoucher'));
   add('Count', 'GST notes', ec.notes, await cnt('DebitCreditNote'));
-  add('Count', 'Sales returns', ec.returns, await cnt('ReturnInvoice'));
+  add('Count', 'Sales returns', ec.returns, ec.purchaseReturns === undefined ? await cnt('ReturnInvoice') : await cnt('ReturnInvoice', { returnType: 'Sales' }));
+  if (ec.purchaseReturns !== undefined) add('Count', 'Purchase returns', ec.purchaseReturns, await cnt('ReturnInvoice', { returnType: 'Purchase' }));
   add('Total', 'Sales net amount', et.salesNet, await sumOf('Sales', 'netAmount'));
   add('Total', 'Purchase net amount', et.purchaseNet, await sumOf('Purchase', 'netAmount'));
   add('Total', 'Receipts', et.receipts, await sumOf('PaymentVoucher', 'amount', { voucherType: 'Receipt' }));

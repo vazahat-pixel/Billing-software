@@ -161,6 +161,8 @@ const DebitCreditNoteSchema = new mongoose.Schema({
   finalAmount: { type: Number, default: 0 },
 
   narration: { type: String, default: '' },
+  /** JSM's second remark line (T_JV_GST.REMARK_2). */
+  remark2: { type: String, default: undefined },
 
   accountingEntryId: { type: mongoose.Schema.Types.ObjectId, ref: 'AccountingEntry' },
   reversalEntryId: { type: mongoose.Schema.Types.ObjectId, ref: 'AccountingEntry' },

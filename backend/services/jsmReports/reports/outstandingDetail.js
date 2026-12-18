@@ -13,10 +13,13 @@
  * Nothing is recomputed — the lines are only attached to the bill they belong to.
  */
 const { orderRows, inList, inDateRange } = require('../jcEngine');
-const { loadOutstandingRows } = require('../sources/outstanding');
+const { loadOutstandingRows, screenOutstanding, keepOutstanding } = require('../sources/outstanding');
 const { loadSalesRegisterRows, loadPurchaseRegisterRows } = require('../sources/billRegister');
 
-const LISTS = { parties: 'PARTY', brokers: 'BROKER', stations: 'STATION', books: 'BOOK' };
+const LISTS = { parties: 'PARTY', brokers: 'BROKER', stations: 'STATION', books: 'BOOK', mainGroups: 'MAINGROUP' };
+// The same notes JSM's outstanding printer puts under a party / broker heading (With Address)
+const PARTY_NOTES = [{ fields: ['PARTY_ADDR1', 'PARTY_CITY'] }, { label: 'Broker Name', fields: ['BROKER', 'BROKER_MOBILE'] }];
+const BROKER_NOTES = [{ fields: ['BROKER_ADDR1', 'BROKER_MOBILE'] }];
 const BILL_TAIL = ['Q_TYPE', 'BILL_DATE', { field: 'NCBILL_NO', dir: 'asc', numeric: true }, '_billId'];
 
 /** JSM's Category Wise on these screens, the same five the Normal screen offers. */
@@ -33,25 +36,25 @@ function detailReport(spec) {
     const n = Number(String(p.category ?? '1').trim().split('-')[0]) || 1;
     const cat = CATEGORIES[n] || CATEGORIES[1];
 
-    let bills = deps.rows || await loadOutstandingRows(companyId, spec.kind, {
-      asOn: p.to,
-      billDateFrom: p.from,
-      billDateTo: p.to,
-      status: p.status === '2-Clear' ? 'Paid' : (p.status === '3-All' ? 'All' : 'Pending'),
-    });
-    for (const [param, field] of Object.entries(LISTS)) bills = inList(bills, field, p[param]);
+    // the screen's ticks, due days and lists, read the way the Normal screen reads them
+    let bills;
+    if (deps.rows) {
+      bills = deps.rows.filter(keepOutstanding(p));
+      for (const [param, field] of Object.entries(LISTS)) bills = inList(bills, field, p[param]);
+    } else bills = await screenOutstanding(companyId, [spec.kind], p, LISTS);
 
     // The item lines of the very bills listed, keyed the way both sides name a bill.
     const register = deps.register
-      || inDateRange(await spec.load(companyId), 'BILL_DATE', p.from, p.to);
+      || inDateRange(await spec.load(companyId), 'BILL_DATE', p.includeLastYear === false ? p.from : undefined, p.to);
     const linesOf = new Map();
     for (const r of register) {
       linesOf.set(`${String(r.NCBILL_NO ?? '').trim()}|${String(r.PARTY ?? '').trim()}`, r._lines || []);
     }
 
     const out = [];
-    for (const b of orderRows(bills.map((r) => ({ ...r, XGROUP: cat.key ? (r[cat.key] || '') : '' })),
-      cat.key ? ['XGROUP', cat.order2, ...BILL_TAIL].filter(Boolean) : BILL_TAIL)) {
+    const two = Boolean(cat.order2);
+    for (const b of orderRows(bills.map((r) => ({ ...r, XGROUP: cat.key ? (r[cat.key] || '') : '', XGROUP2: two ? (r[cat.order2] || '') : '' })),
+      cat.key ? ['XGROUP', two && 'XGROUP2', ...BILL_TAIL].filter(Boolean) : BILL_TAIL)) {
       const lines = linesOf.get(`${String(b.NCBILL_NO ?? '').trim()}|${String(b.PARTY ?? '').trim()}`) || [];
       if (!lines.length) { out.push({ ...b }); continue; }
       for (const l of lines) out.push({ ...b, ...l });
@@ -62,8 +65,13 @@ function detailReport(spec) {
       grid: {
         layout: spec.view,
         variant: 1,
-        groupColumns: cat.key ? ['XGROUP'] : [],
-        groupDisplays: cat.key ? [cat.caption] : [],
+        groupColumns: cat.key ? (two ? ['XGROUP', 'XGROUP2'] : ['XGROUP']) : [],
+        groupDisplays: cat.key ? (two ? [cat.caption, 'PARTY'] : [cat.caption]) : [],
+        groupNotes: p.withAddress && cat.key
+          ? (two ? { 2: PARTY_NOTES, ...(cat.key === 'BROKER' ? { 1: BROKER_NOTES } : {}) } : { 1: PARTY_NOTES })
+          : undefined,
+        ledgerBal: p.withLedgerBalance && cat.key ? { level: two ? 2 : 1, field: 'LEDGER_SIGNED' } : undefined,
+        lining: Boolean(p.lining),
         primaryDetailColumn: '_billId',
         captions: cat.key ? { GROUP2: cat.caption } : {},
         title: `Outstanding ${spec.noun} Report`,
@@ -77,7 +85,7 @@ function detailReport(spec) {
     const rows = await loadOutstandingRows(companyId, spec.kind, {});
     const u = (f) => [...new Set(rows.map((r) => r[f]).filter((v) => String(v ?? '').trim()))]
       .sort((a, b) => String(a).localeCompare(String(b)));
-    return { parties: u('PARTY'), brokers: u('BROKER'), stations: u('STATION'), books: u('BOOK') };
+    return { parties: u('PARTY'), brokers: u('BROKER'), stations: u('STATION'), books: u('BOOK'), mainGroups: u('MAINGROUP') };
   }
 
   return { run, options };

@@ -9,7 +9,7 @@ const Book = require('../../../models/Book');
 require('../../../models/Party');
 require('../../../models/InventoryLot');
 require('../../../models/Item');
-const { MONTHS, round, ofKind } = require('../jcEngine');
+const { MONTHS, round, ofKind, processBook, itemLabel, billSerial } = require('../jcEngine');
 
 async function loadMillReceiptRows(companyId, bookModule = 'millRec') {
   const [jobs, book] = await Promise.all([
@@ -20,17 +20,18 @@ async function loadMillReceiptRows(companyId, bookModule = 'millRec') {
       .lean(),
     Book.findOne({ companyId, module: bookModule }).sort({ createdAt: 1 }).lean(),
   ]);
-  const bookName = book?.name || (bookModule === 'jobRec' ? 'JOB RECEIPT' : 'MILL RECEIPT');
+  const kind = bookModule === 'jobRec' ? 'Job' : 'Mill';
 
   // Job Receipt and Mill Receipt are separate registers in JSM — each report shows only its own side.
-  const mine = ofKind(jobs, bookModule === 'jobRec' ? 'Job' : 'Mill');
+  const mine = ofKind(jobs, kind);
 
   return mine.map((j) => {
     const date = j.receiveDate ? new Date(j.receiveDate) : (j.issueDate ? new Date(j.issueDate) : null);
     const qty = Number(j.receivedQty || 0);
     const rate = Number(j.jobRate || 0);
     const amount = Number(j.processCharges || 0) || round(qty * rate);
-    const grey = j.lotId?.itemId?.name || '';
+    const bookName = processBook(kind, j.bookName, book);
+    const grey = itemLabel(j.lotId?.itemId?.name);
     return {
       CO_ENT_NO: String(j._id),
       ENT_NO: String(j._id),
@@ -41,13 +42,13 @@ async function loadMillReceiptRows(companyId, bookModule = 'millRec') {
       PARTY: j.workerId?.name || '',
       BROKER: '',
       ITEM: grey,
-      RECITEM: j.outputItemId?.name || grey,
+      RECITEM: itemLabel(j.outputItemId?.name) || grey,
       SHORT_PCS: Math.max(0, Number(j.issuePcs || 0) - Number(j.receivedPcs || 0)),
       CONS_PCS: 0,
       PLAIN_PCS: Number(j.receivedPcs || 0),
       SHORT_QTY: round(Number(j.wastage || 0)),
-      FINISHITEM: j.outputItemId?.name || grey,
-      SRAL_NO: '',
+      FINISHITEM: itemLabel(j.outputItemId?.name) || grey,
+      SRAL_NO: billSerial(j.serialNo),
       NCBILL_NO: String(j.billGpNo || j.challanNo || ''),
       BILL_DATE: date,
       // The work bill raised against this challan, if one has been — JSM's JOB_BILL_ENTNO, which
@@ -108,11 +109,11 @@ module.exports = { loadMillReceiptRows, loadReceiptGstRows, loadJobReceiptRows }
 async function loadMillReceiptLineRows(companyId, bookModule = 'millRec') {
   const base = await loadMillReceiptRows(companyId, bookModule);
   const ids = base.map((r) => r.ENT_NO);
-  const jobs = await Job.find({ _id: { $in: ids } }).select('jsmBilled receipts processBills workerId jobCardNo challanNo issueDate issuePcs issueQty lotId')
+  const jobs = await Job.find({ _id: { $in: ids } }).select('jsmBilled receipts processBills workerId jobCardNo challanNo issueDate issuePcs issueQty lotId weaver')
     .populate({ path: 'lotId', select: 'itemId', populate: { path: 'itemId', select: 'name' } }).lean();
   const Item = require('../../../models/Item');
   const itemIds = [...new Set(jobs.flatMap((j) => (j.receipts || []).map((r) => String(r.itemId || ''))).filter(Boolean))];
-  const itemName = new Map((await Item.find({ _id: { $in: itemIds } }).select('name').lean()).map((i) => [String(i._id), i.name]));
+  const itemName = new Map((await Item.find({ _id: { $in: itemIds } }).select('name').lean()).map((i) => [String(i._id), itemLabel(i.name)]));
   // the bill's header (it may sit on another challan of the same mill): worker | bill no -> processBills entry
   const allBilled = await Job.find({ companyId, jsmBilled: true, 'processBills.0': { $exists: true } }).select('workerId processBills').lean();
   const billOf = new Map();
@@ -122,17 +123,21 @@ async function loadMillReceiptLineRows(companyId, bookModule = 'millRec') {
   for (const row of base) {
     const j = byId.get(String(row.ENT_NO));
     const lines = (j?.receipts || []).filter((r) => r.recQty != null);
-    if (!j || !j.jsmBilled || !lines.length) { out.push(row); continue; }
+    // JSM's PU_PARTY: the purchase party (weaver) the grey came from, as the issue challan names it
+    if (!j || !j.jsmBilled || !lines.length) { out.push({ ...row, PU_PARTY: j?.weaver || '' }); continue; }
     lines.forEach((r, i) => {
       const b = billOf.get(`${j.workerId}|${r.billNo}`) || {};
       const date = r.date ? new Date(r.date) : row.BILL_DATE;
       const job = bookModule === 'jobRec';
       out.push({
         ...row,
-        CO_ENT_NO: `${row.CO_ENT_NO}-${i}`, ENT_NO: `${row.ENT_NO}-${i}`,
+        CO_ENT_NO: `${row.CO_ENT_NO}-${i}`, ENT_NO: `${row.ENT_NO}-${i}`, PU_PARTY: j.weaver || '',
         NCBILL_NO: String(r.billNo || ''), SRAL_NO: String(r.serialNo || ''), BILL_DATE: date,
         MONTH: date ? MONTHS[date.getUTCMonth()] : '',
-        FINISHITEM: itemName.get(String(r.itemId)) || row.FINISHITEM, RECITEM: itemName.get(String(r.itemId)) || row.RECITEM,
+        FINISHITEM: itemName.get(String(r.itemId)) ?? row.FINISHITEM,
+        // JSM's job work RECITEM is the line's GP_CODE item alone: blank when the line names none
+        RECITEM: job && r.gpCode === 0 ? '' : (itemName.get(String(r.itemId)) ?? row.RECITEM),
+        ...(b.jsm?.bookName ? { BOOK: b.jsm.bookName, REGISTER: b.jsm.bookName } : {}),
         // line figures
         REC_PCS: Number((job ? r.gpPcs : r.itPcs) || 0), GP_PCS: Number(r.gpPcs || 0), SND_QTY: round(Number(r.sndQty || 0)), SND_PCS: Number(r.itPcs || 0),
         REC_QTY: round(Number(r.recQty || 0)), SH_TG: round(Number(r.shTg || 0)), SHORT_QTY: round(Number(r.shortOnly || 0)),
@@ -141,10 +146,11 @@ async function loadMillReceiptLineRows(companyId, bookModule = 'millRec') {
         CONS_PCS: Number(r.consPcs || 0), CONS_QTY: round(Number(r.consQty || 0)),
         IT_RATE: Number(r.rate || 0), IT_AMOUNT: round(Number(r.amount || 0)),
         // JSM's own line keys, read by the cutting screens (I_MILL_IT.SR_NO / LOTNO / CUT_PEND)
-        SR_NO: r.srNo ?? null, LOTNO: r.lotNo ?? '', CUT_PEND: r.cutPend ?? null, _workerId: String(j.workerId || ''),
+        SR_NO: r.srNo ?? null, LOTNO: r.lotNo ?? '', _gpCode: r.gpCode, CUT_PEND: r.cutPend ?? null, _workerId: String(j.workerId || ''),
         // the bill's header, on every line (JSM's view joins it in)
         TAXABLE_AMT: round(Number(b.taxable || 0)), SGST_AMT: round(Number(b.sgst || 0)), CGST_AMT: round(Number(b.cgst || 0)), IGST_AMT: round(Number(b.igst || 0)),
-        NET_TOT: round(Number(b.netAmount || 0)), TDS_AMT: round(Number(b.tdsAmount || 0)), FNL_AMT: round(Number(b.netAmount || 0) - Number(b.tdsAmount || 0)),
+        NET_TOT: round(Number(b.netAmount || 0)), TDS_AMT: round(Number(b.tdsAmount || 0)),
+        TDS_PER: b.jsm?.tdsPer != null ? round(Number(b.jsm.tdsPer)) : (Number(b.taxable) ? round((Number(b.tdsAmount || 0) / Number(b.taxable)) * 100) : 0), FNL_AMT: round(Number(b.netAmount || 0) - Number(b.tdsAmount || 0)),
       });
     });
   }

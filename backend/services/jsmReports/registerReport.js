@@ -38,7 +38,7 @@ const ALL_CATEGORIES = {
 };
 
 const SUM = ['TO_PCS', 'TO_QTY', 'SUB_TOT', 'T_ADD', 'T_LESS', 'TAXABLE_AMT', 'GST_AMT', 'NET_TOT'];
-const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', stations: 'STATION' };
+const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', stations: 'STATION', mainGroups: 'MAINGROUP' };
 
 /**
  * @param {object} spec
@@ -250,6 +250,7 @@ function registerReport(spec) {
       brokers: u((r) => [r.BROKER]),
       books: u((r) => [r.REGISTER]),
       stations: u((r) => [r.STATION]),
+      mainGroups: u((r) => [r.MAINGROUP]),
       items: u((r) => (r._lines || []).map((l) => l.ITEM_NAME)),
     };
   }

@@ -90,7 +90,27 @@ async function foldSystemIntoBooks(companyId, balances, { from, to }) {
   return balances;
 }
 
+/**
+ * Several JSM years imported into one company: each later year has an opening entry (JSM-YEAROPEN-…) that closes the year
+ * before. A P&L head's opening for a period is then its balance as that year opened (JSM's OP_BAL of the year: OPENING STOCK,
+ * the rest nil), not the first year's master opening. Null when the company has no such entry on or before "from".
+ */
+async function yearOpenings(companyId, from) {
+  if (!from || !/^[0-9a-f]{24}$/i.test(String(companyId))) return null;
+  const AccountingEntry = require('../../models/AccountingEntry');
+  const fromDay = new Date(`${String(from instanceof Date ? from.toISOString() : from).slice(0, 10)}T00:00:00.000Z`);
+  if (Number.isNaN(+fromDay)) return null;
+  const yo = await AccountingEntry.findOne({ companyId, entryNo: ledgerEngine.YEAR_OPENING_NO, entryDate: { $lte: fromDay }, isReversed: { $ne: true } })
+    .sort({ entryDate: -1 }).select('entryDate').lean();
+  if (!yo) return null;
+  const start = new Date(yo.entryDate); const dayBefore = new Date(start.getTime() - 86400000).toISOString().slice(0, 10);
+  const rows = await ledgerEngine.computeBalances(companyId, { asOn: dayBefore, includeOpening: true, openingOf: start });
+  return new Map(rows.map((b) => [String(b.ledgerId), Number(b.signedBalance || 0)]));
+}
+
 async function jsmProfitAndLoss(companyId, { from, to } = {}) {
+  const carried = await yearOpenings(companyId, from);
+  const openingOf = (ledger) => (carried ? Number(carried.get(String(ledger._id)) || 0) : Number(ledgerEngine.signedOpening(ledger) || 0));
   const balances = await foldSystemIntoBooks(
     companyId,
     await ledgerEngine.computeBalances(companyId, { asOn: to, from, includeOpening: false }),
@@ -99,7 +119,7 @@ async function jsmProfitAndLoss(companyId, { from, to } = {}) {
   const rows = balances
     .filter((b) => b.ledger.group === 'Income' || b.ledger.group === 'Expenses')
     .map((b) => {
-      const signed = Number(b.signedBalance || 0) + Number(ledgerEngine.signedOpening(b.ledger) || 0); // Dr +
+      const signed = Number(b.signedBalance || 0) + openingOf(b.ledger); // Dr +
       return {
         ledger: b.ledger,
         signed: round2(signed),
@@ -128,4 +148,4 @@ async function jsmProfitAndLoss(companyId, { from, to } = {}) {
   };
 }
 
-module.exports = { jsmProfitAndLoss, isTrading };
+module.exports = { jsmProfitAndLoss, isTrading, yearOpenings };

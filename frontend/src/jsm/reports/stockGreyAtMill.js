@@ -6,6 +6,8 @@ import { toIsoDate } from '../winforms.js';
  */
 export default {
   form: 'Rpt_Jsm_Stock_Grey_At_Mill',
+  // Category Wise opens JSM's tick-list window for the lists its choice names (cbo_category_Leave)
+  categoryPicks: true,
   lists: {},
   runButtons: ['btn_screen', 'btn_print'],
   defaults: ({ fyFrom, fyTo }) => ({

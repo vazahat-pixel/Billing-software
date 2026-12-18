@@ -28,6 +28,16 @@ const OrderSchema = new mongoose.Schema({
     default: Date.now
   },
   expectedDate: { type: Date, default: null },
+  dueDays: { type: Number, default: 0 },
+  dueDate: { type: Date, default: null },
+  brokerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', default: null },
+  brokerName: { type: String, default: '' },
+  deliveryPartyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', default: null },
+  deliveryName: { type: String, default: '' },
+  haste: { type: String, default: '' },
+  city: { type: String, default: '' },
+  gstType: { type: String, default: '' },
+  lastYear: { type: String, default: '' },
   indentId: { type: mongoose.Schema.Types.ObjectId, ref: 'PurchaseIndent', default: null },
   quotationId: { type: mongoose.Schema.Types.ObjectId, ref: 'SupplierQuotation', default: null },
   salesQuotationId: { type: mongoose.Schema.Types.ObjectId, ref: 'SalesQuotation', default: null },
@@ -36,6 +46,14 @@ const OrderSchema = new mongoose.Schema({
   creditDays: { type: Number, default: 0 },
   transport: { type: String, default: '' },
   remarks: { type: String, default: '' },
+  remarks2: { type: String, default: '' },
+  detail: { type: String, default: '' },
+  grossAmount: { type: Number, default: 0 },
+  totalAdd: { type: Number, default: 0 },
+  totalLess: { type: Number, default: 0 },
+  roundOff: { type: Number, default: 0 },
+  /** The Add / Less / Cst / Vat lines as typed, so an order reopens the way it was saved */
+  addLess: [{ _id: false, key: String, sign: { type: String, default: '+' }, per: { type: Number, default: 0 }, amount: { type: Number, default: 0 } }],
   items: [{
     itemId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -43,9 +61,14 @@ const OrderSchema = new mongoose.Schema({
       required: true
     },
     lotId: { type: mongoose.Schema.Types.ObjectId, ref: 'InventoryLot', default: null },
+    design: { type: String, default: '' },
+    fold: { type: Number, default: 0 },
+    cut: { type: Number, default: 0 },
     pcs: { type: Number, default: 0 },
     mts: { type: Number, default: 0 },
+    kgs: { type: Number, default: 0 },
     rate: { type: Number, default: 0 },
+    unit: { type: String, default: 'Mts' },
     amount: { type: Number, default: 0 },
     /** Cumulative GRN accepted qty against this PO line */
     receivedMts: { type: Number, default: 0 },

@@ -32,6 +32,12 @@ test('toParams reads A/B/C and the date range', () => {
   assert.equal(p.withZero, true);
 });
 
+test('the tick list is the account heads, sent as heads', () => {
+  assert.equal(trialBalance.lists.lst_vw1, 'heads');
+  assert.deepEqual(trialBalance.toParams({ lst_vw1: ['SUNDRY DEBTORS'] }).heads, ['SUNDRY DEBTORS']);
+  assert.ok(trialBalance.runButtons.includes('Btn_Zoomin_Rpt'));
+});
+
 test('defaults to Current / Single / GroupWise, as the owner\'s own JSM had it', () => {
   const d = trialBalance.defaults({ fyFrom: '01/04/2026', fyTo: '31/03/2027' });
   assert.equal(d.Rdbtn_Current, true);

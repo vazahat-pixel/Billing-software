@@ -38,6 +38,7 @@ const ItemSchema = new mongoose.Schema({
   jsmOpening: {
     qty: Number, pcs: Number, kgs: Number, greyQty: Number, greyPcs: Number, greyKgs: Number,
     millQty: Number, millPcs: Number, millKgs: Number, itemCode: Number,
+    asOf: Date, // several JSM years imported: these openings stand at the last year's start
   },
   openingQty: { type: Number, default: 0 },
   openingRate: { type: Number, default: 0 },

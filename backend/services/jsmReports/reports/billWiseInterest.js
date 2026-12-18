@@ -51,7 +51,7 @@ async function paidInterestByBill(companyId) {
 /** The last-year ('Opening Bill') documents among the given bill ids, by id. */
 async function openingBillsById(kind, companyId, ids) {
   const modelName = { sales: 'Sales', purchase: 'Purchase' }[kind];
-  const want = [...new Set((ids || []).filter(Boolean).map(String))];
+  const want = [...new Set((ids || []).filter(Boolean).map(String))].filter((x) => /^[0-9a-f]{24}$/i.test(x)); // an unadjusted entry has no bill id
   if (!modelName || !want.length) return new Map();
   const Model = require(`../../../models/${modelName}`);
   // whole documents: openingPaid is stored by the JSM import but is not a schema path

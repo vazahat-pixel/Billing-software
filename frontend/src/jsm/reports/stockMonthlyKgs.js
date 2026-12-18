@@ -30,4 +30,17 @@ const stock = (key, kgs) => ({
 
 export const STOCK_MTS_FORM = 'Rpt_Stk_Meter_TanusKgs';
 export const STOCK_KGS_FORM = 'Rpt_Stk_Meter_TanusKgs#Kgs';
-export const STOCK_METER_REPORTS = [stock(STOCK_MTS_FORM, false), stock(STOCK_KGS_FORM, true)];
+/** JSM's Stock Mts Reports screen itself (Rpt_Stk_Meter): A = All / Grey / Grey In Mill / Finish / Job / NI. */
+const meter = {
+  ...stock('Rpt_Stk_Meter', false),
+  blueprintForm: 'Rpt_Stk_Meter',
+  defaults: ({ fyTo }) => ({ txt_dt_to: fyTo, Rdbtn_ALL: true, Grp2_Landscape: true, Checked_JobWork: true, Radio_Mts: true, txt_per: '0.00', txt_per1: '0.00' }),
+  toParams: (s) => ({
+    to: toIsoDate(s.txt_dt_to),
+    toText: s.txt_dt_to,
+    kgs: false,
+    section: s.Rdbtn_Job ? '5' : s.Rdbtn_Finish ? '4' : s.Rdbtn_GreyMill ? '3' : s.Rdbtn_GreyShop ? '2' : '1',
+  }),
+};
+export const STOCK_METER_FORM = 'Rpt_Stk_Meter';
+export const STOCK_METER_REPORTS = [stock(STOCK_MTS_FORM, false), stock(STOCK_KGS_FORM, true), meter];

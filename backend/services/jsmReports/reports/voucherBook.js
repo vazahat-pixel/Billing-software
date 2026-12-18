@@ -18,8 +18,11 @@ const KINDS = {
   CN: { label: 'Credit Note' },
 };
 
+/** JSM's combo items Journal / Debit Note / Credit Note set its V_TYPE JV / DN / CN (cbo_bk_type_LostFocus). */
+const BY_TEXT = { JOURNAL: 'JV', 'DEBIT NOTE': 'DN', 'CREDIT NOTE': 'CN' };
 function kindOf(raw) {
-  const k = String(raw ?? 'JV').trim().toUpperCase();
+  const t = String(raw ?? 'JV').trim().toUpperCase();
+  const k = BY_TEXT[t] || t;
   if (!KINDS[k]) {
     const err = new Error(`Unknown voucher type: ${raw}`);
     err.status = 400;
@@ -90,8 +93,10 @@ async function run(companyId, p = {}, deps = {}) {
       ? await journalLines(companyId, p.from, p.to)
       : await noteLines(companyId, kind, p.from, p.to));
 
-  const period = `DATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`;
-  const title = `${KINDS[kind].label} Book`;
+  // JSM: "REPORT : <combo text> Report" and "PERIOD : From <from> To <to>"
+  const period = `PERIOD : From ${p.fromText || p.from || ''} To ${p.toText || p.to || ''}`;
+  const shown = { JV: 'Journal', DN: 'Debit Note', CN: 'Credit Note' }[kind];
+  const title = `${shown} Report`;
 
   if (summary) {
     const grouped = groupBy(rows.map((r) => ({ ...r, J_NAME: r.J_NAME || '' })), ['J_NAME'], { sum: ['AMOUNT'] });
@@ -104,7 +109,7 @@ async function run(companyId, p = {}, deps = {}) {
         groupColumns: [],
         groupDisplays: [],
         captions: {},
-        title: `${title} [Summary]`,
+        title,
         period,
         pageWise: false,
       },
