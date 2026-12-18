@@ -108,8 +108,9 @@ test.describe('JSM Cash/Bank Report on a real database', () => {
     assert.equal(r.grid.layout, 'JSM_VW_CASHBANK_DTLVNO');
   });
 
-  test('refuses Y-Summary (not captured)', async () => {
+  test('Y-Summary is the X-Detail print without its posting lines (JSM RPT_DETAIL = N)', async () => {
     const report = jsmReports.get('Rpt_cashbank1');
-    await assert.rejects(() => report.run(String(ids.companyId), { accounts: ['CASH BOOK'], variant: 'summary' }), /not captured/);
+    const r = await report.run(String(ids.companyId), { accounts: ['CASH BOOK'], variant: 'summary' });
+    assert.deepEqual(r.rows.map((x) => x.DESCRIPTION), ['Opening Balance :', 'Closing Balance :']);
   });
 });

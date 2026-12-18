@@ -51,7 +51,7 @@ const PURCHASE_CATEGORIES = {
   5: SALES_CATEGORIES[5],
 };
 
-const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', items: 'ITEM_NAME' };
+const LISTS = { parties: 'PARTY', brokers: 'BROKER', books: 'REGISTER', items: 'ITEM_NAME', stations: 'STATION' };
 
 /** The levels above are named as JSM names them; this is where its name differs from ours. */
 const FIELD = { BOOK: 'REGISTER' };
@@ -129,7 +129,9 @@ function itemWiseSummaryReport({ side, view, categories, noun }) {
     }
 
     return {
-      rows: orderRows(grouped, groupKeys),
+      // JSM's Order By: 1-Name = GROUP1, GROUP2; 2-Value = GROUP1, IT_AMOUNT DESC
+      rows: orderRows(grouped, !monthWise && /^2/.test(String(p.orderBy || '')) && groupKeys.length
+        ? [groupKeys[0], { field: 'IT_AMOUNT', dir: 'desc' }] : groupKeys),
       grid: {
         layout: view,
         variant: category,
@@ -151,7 +153,9 @@ function itemWiseSummaryReport({ side, view, categories, noun }) {
     return {
       parties: u((r) => [r.PARTY]),
       brokers: u((r) => [r.BROKER]),
-      books: u((r) => [r.BOOK]),
+      // the book list filters REGISTER, so it offers the registers' names
+      books: u((r) => [r.REGISTER || r.BOOK]),
+      stations: u((r) => [r.STATION]),
       items: u((r) => r._lines.map((l) => l.ITEM_NAME)),
     };
   }

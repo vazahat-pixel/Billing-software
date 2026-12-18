@@ -115,6 +115,7 @@ export const FORM_HANDLERS = {
   Rpt_Cash_Bank_Finance_Report: { id: 'final-cb-finance', external: 'jsmReport', jsmForm: 'Rpt_Cash_Bank_Finance_Report' },
   Rpt_Jsm_Ledger_os_Diff_Check: { id: 'final-diff-year', external: 'jsmGstr1', jsmForm: 'Rpt_Jsm_Ledger_os_Diff_Check' },
   Rpt_Group_Balance: { id: 'final-group', external: 'jsmReport', jsmForm: 'Rpt_Group_Balance' },
+  Rpt_Letter_Pad: { id: 'letter-pad', external: 'jsmGstr1', jsmForm: 'Rpt_Letter_Pad' },
 
   // Sales / Purchase Summary — the screens on the main menu path, which group on two Order By
   // combos rather than a Category Wise.
@@ -252,6 +253,8 @@ export const PATH_HANDLERS = {
     { id: 'master-envelope', external: 'jsmReport', jsmForm: 'Rpt_Account_List_Print_Envelope' },
   'Others Reports > Master List > Label Printing':
     { id: 'master-label', external: 'jsmReport', jsmForm: 'Rpt_Account_List_Print_Label' },
+  'Reports > Fas Reports > Ledger Interest':
+    { id: 'fas-interest', external: 'jsmReport', jsmForm: 'A_AccountLedgerDoubleSide_Interest' },
   'Reports > Fas Reports > Confirmation':
     { id: 'fas-confirm', external: 'jsmReport', jsmForm: 'A_AccountLedgerDoubleSide_Confirmation' },
   'Reports > Purchase > Purchase Bill > Detail':
@@ -266,8 +269,15 @@ export const PATH_HANDLERS = {
     { id: 'fas-cashbook-cash', external: 'jsmReport', jsmForm: 'Rpt_cashbank1' },
   'Reports > Tds Reports > Party Wise Monthly Report':
     { id: 'tds-monthly', external: 'jsmReport', jsmForm: 'Rpt_Tds2_Prty_Mnth_Wise#Month' },
+  'Reports > Monthly Reports > Sales':
+    { id: 'monthly-sales', external: 'jsmReport', jsmForm: 'Rpt_SalesRegisterSummary_Report#Month' },
+  'Reports > Monthly Reports > Purchase':
+    { id: 'monthly-purchase', external: 'jsmReport', jsmForm: 'Rpt_PurchaseRegisterSummary_Report#Month' },
   'Reports > Tds Reports > Tds Register':
     { id: 'tds-reg', external: 'jsmReport', jsmForm: 'Rpt_TdsReports' },
+  // JSM's Stock Mts Reports opens its own Rpt_Stk_Meter screen (Fold.Mts Wise, 6-NI, With JobWork), not the Kgs one
+  'Reports > Inv Stock Ledger > Stock Mts Reports':
+    { id: 'stock-mts', external: 'jsmReport', jsmForm: 'Rpt_Stk_Meter' },
   'Reports > Inv Stock Ledger > Stock Mts Reports(Kgs)':
     { id: 'stock-mts-kgs', external: 'jsmReport', jsmForm: 'Rpt_Stk_Meter_TanusKgs#Kgs' },
   'Reports > Tcs Reports > Tcs Purchase Register':

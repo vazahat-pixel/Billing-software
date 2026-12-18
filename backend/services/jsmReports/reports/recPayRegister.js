@@ -64,9 +64,14 @@ function recPayReport(spec) {
       billDateFrom: p.from, billDateTo: p.to, status: 'All',
     });
     for (const [param, field] of Object.entries(LISTS)) bills = inList(bills, field, p[param]);
+    // JSM's A radios (Outstanding_String): 1 pend = 'P' (balance left), 2 pend = 'C' (cleared), 3 all
+    const pend = String(p.pend || 'A').toUpperCase()[0];
+    if (pend === 'P') bills = bills.filter((b) => Math.abs(Number(b.TOT_BALANCE || 0)) > 0.005);
+    else if (pend === 'C') bills = bills.filter((b) => Math.abs(Number(b.TOT_BALANCE || 0)) <= 0.005);
 
+    // the receipts counted are those dated within the screen's Receipt Date boxes (a.rec_date >= / <=)
     const settled = deps.settlements
-      || (spec.voucherType ? await settlementsByBill(companyId, spec.voucherType, p.from, p.to) : new Map());
+      || (spec.voucherType ? await settlementsByBill(companyId, spec.voucherType, p.recFrom || p.from, p.recTo || p.to) : new Map());
 
     const out = [];
     for (const b of bills) {

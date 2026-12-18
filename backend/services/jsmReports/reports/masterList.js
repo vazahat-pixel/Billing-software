@@ -18,6 +18,10 @@ const ACCOUNT_ORDER = {
   MainGroup: 'MAINGROUP',
   Broker: 'BROKER',
   Area: 'AREA_NAME',
+  Transport: 'TRANSPORT',
+  SalesMan: 'SALESMAN',
+  State: 'STATE',
+  Msme_Type: 'MSME_TYPE',
 };
 const ITEM_ORDER = { Item: 'ITEM', Category: 'CATEGORY', Unit: 'UNIT' };
 
@@ -40,38 +44,51 @@ async function accountRows(companyId) {
 
   const [parties, ledgers] = await Promise.all([
     Party.find({ companyId: masterCompanyId })
-      .select('name group city state address1 address2 pincode gstin panNo mobile phone email brokerId msmeType msmeNo')
+      .select('name group mainGroupId city state address pincode gstin pan mobile email brokerId transport areaName msmeType udyamAadhar salesMan')
       .lean(),
     LedgerMaster.find({ companyId, isActive: true, linkedPartyId: { $in: [null, undefined] } })
-      .select('name group accountType').lean(),
+      .select('name group jsmHead jsmIdxCd accountType isSystemLedger openingBalance').lean(),
   ]);
+  const brokerIds = [...new Set(parties.map((x) => String(x.brokerId || '')).filter((x) => /^[0-9a-f]{24}$/i.test(x)))];
+  const brokerName = new Map(brokerIds.length ? (await Party.find({ _id: { $in: brokerIds } }).select('name').lean()).map((b) => [String(b._id), b.name]) : []);
+  const mainName = new Map(parties.map((x) => [String(x._id), x.name]));
+  // JSM has no accounts of its own making: a ledger this software set up is listed only once an entry uses it
+  const AccountingEntry = require('../../../models/AccountingEntry');
+  const system = ledgers.filter((l) => l.isSystemLedger && l.jsmIdxCd == null && !l.jsmHead && !Number(l.openingBalance));
+  const used = new Set((system.length ? await AccountingEntry.distinct('lines.ledgerId', { companyId, 'lines.ledgerId': { $in: system.map((l) => l._id) } }) : []).map(String));
+  const hidden = new Set(system.map((l) => String(l._id)).filter((id) => !used.has(id)));
+  // one account, one line: a bank kept both as a party and as its ledger is the same account
+  const partyNames = new Set(parties.map((x) => String(x.name || '').trim().toUpperCase()));
 
   const rows = parties.map((p) => ({
     ACCOUNT: p.name || '',
-    ACCOUNTHEAD: p.group || '',
-    ADDRESS: [p.address1, p.address2].filter(Boolean).join(', '),
-    PHONENO: p.mobile || p.phone || '',
+    // an imported party's group is JSM's whole chain ("CREDITORS FOR JOBWORK > SUNDRY CREDITORS"); JSM prints its own head
+    ACCOUNTHEAD: String(p.group || '').split(' > ')[0],
+    ADDRESS: p.address || '',
+    PHONENO: p.mobile || '',
     PINCODE: p.pincode || '',
     STATION: p.city || '',
     STATE: p.state || '',
     GSTIN_NO: p.gstin || '',
-    PAN_NO: p.panNo || '',
+    PAN_NO: p.pan || '',
     EMAIL: p.email || '',
-    MAINGROUP: p.group || '',
+    MAINGROUP: mainName.get(String(p.mainGroupId || '')) || p.mainGroupId || '',
     MSME_TYPE: p.msmeType || '',
-    MSME_NO: p.msmeNo || '',
-    BROKER: '',
-    AREA_NAME: '',
-    TRANSPORT: '',
+    MSME_NO: p.udyamAadhar || '',
+    BROKER: brokerName.get(String(p.brokerId || '')) || '',
+    AREA_NAME: p.areaName || '',
+    SALESMAN: p.salesMan || '',
+    TRANSPORT: p.transport || '',
   }));
 
   for (const l of ledgers) {
+    if (hidden.has(String(l._id)) || partyNames.has(String(l.name || '').trim().toUpperCase())) continue;
     rows.push({
       ACCOUNT: l.name || '',
-      ACCOUNTHEAD: l.group || '',
+      ACCOUNTHEAD: l.jsmHead || l.group || '',
       ADDRESS: '', PHONENO: '', PINCODE: '', STATION: '', STATE: '',
-      GSTIN_NO: '', PAN_NO: '', EMAIL: '', MAINGROUP: l.group || '',
-      MSME_TYPE: '', MSME_NO: '', BROKER: '', AREA_NAME: '', TRANSPORT: '',
+      GSTIN_NO: '', PAN_NO: '', EMAIL: '', MAINGROUP: '',
+      MSME_TYPE: '', MSME_NO: '', BROKER: '', AREA_NAME: '', SALESMAN: '', TRANSPORT: '',
     });
   }
   return rows;

@@ -15,6 +15,7 @@ import { peekBillNo } from '../../utils/nextBillNo';
 import useErpBookKeys from '../../hooks/useErpBookKeys';
 import ErpFindOverlay from '../../components/erp/ErpFindOverlay';
 import { focusNextField } from '../../utils/formEnterNavigation';
+import { useGlobalMasters, globalNames } from '../../utils/globalMasters';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
@@ -201,11 +202,13 @@ const CashBankBookModal = ({
     [parties, header.partyId]
   );
 
+  const cleanBank = (s) => (/^[0\s.]*$/.test(String(s ?? '')) ? '' : String(s).trim());
+  const globalMasterList = useGlobalMasters();
   const partyBankOptions = useMemo(() => {
     const names = new Map();
     // 1. Selected party's own configured banks (highest priority)
     (selectedParty?.banks || []).forEach((b) => {
-      const name = String(b.name || b.bankName || '').trim();
+      const name = cleanBank(b.name || b.bankName);
       if (!name) return;
       names.set(name.toUpperCase(), {
         value: name,
@@ -227,6 +230,11 @@ const CashBankBookModal = ({
         });
       }
     });
+    // 2b. Bank names the admin keeps for every company (Admin › Global Masters › Bank Name)
+    globalNames(globalMasterList, 'bankName').forEach((name) => {
+      const upper = name.toUpperCase();
+      if (!names.has(upper)) names.set(upper, { value: name, label: name, meta: 'Global' });
+    });
     // 3. Banks from all parties across the company
     (parties || []).forEach((p) => {
       (p.banks || []).forEach((b) => {
@@ -244,7 +252,7 @@ const CashBankBookModal = ({
     });
     // 4. Banks from previous PaymentVouchers across the company
     (vouchers || []).forEach((v) => {
-      const name = String(v.partyBank || '').trim();
+      const name = cleanBank(v.partyBank);
       if (!name) return;
       const upper = name.toUpperCase();
       if (!names.has(upper)) {
@@ -263,7 +271,7 @@ const CashBankBookModal = ({
       if (!a.isPartyOwn && b.isPartyOwn) return 1;
       return a.label.localeCompare(b.label);
     });
-  }, [selectedParty, partyBankSubMasters, parties, vouchers, header.partyBank]);
+  }, [selectedParty, partyBankSubMasters, parties, vouchers, header.partyBank, globalMasterList]);
 
   /**
    * Only genuine Cash/Bank ledgers may be picked. cashBook()/bankBook() select purely on
@@ -312,8 +320,21 @@ const CashBankBookModal = ({
   const noBookLedger = !bootLoading && bankCashLedgers.length === 0;
 
   const partyOptions = useMemo(
-    () => parties.map((p) => ({ value: p._id || p.id, label: p.name })),
-    [parties]
+    () => {
+      // JSM lets a bank / cash voucher go to any account (salary, expense, loan...): those ledgers have no
+      // party behind them and are listed by their ledger id, which is what the voucher stores — without them
+      // a recalled voucher showed the raw id in the Party box.
+      const own = new Set(bankCashLedgers.map((l) => String(l._id || l.id)));
+      const accounts = (ledgers || [])
+        .filter((l) => !l.linkedPartyId && l.isActive !== false && !own.has(String(l._id || l.id)))
+        .map((l) => ({ value: String(l._id || l.id), label: l.name }));
+      const seen = new Set(parties.map((p) => String(p.name || '').trim().toUpperCase()));
+      return [
+        ...parties.map((p) => ({ value: p._id || p.id, label: p.name })),
+        ...accounts.filter((a) => !seen.has(String(a.label || '').trim().toUpperCase())),
+      ];
+    },
+    [parties, ledgers, bankCashLedgers]
   );
 
   /** Every bill of the selected party, open or not — the party-ownership check needs all of them. */
@@ -648,6 +669,10 @@ const CashBankBookModal = ({
   // Enter chain starts on Voucher No, then walks forward through the header.
   useEffect(() => {
     if (!isOpen || locked || bootLoading) return;
+    // the ledgers finished loading while the user was already typing: leave the cursor where it is
+    const active = document.activeElement;
+    // (also inside the bill picker, which sits outside this window)
+    if (active && active !== voucherNoRef.current && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
     voucherNoRef.current?.focus();
     voucherNoRef.current?.select?.();
   }, [isOpen, locked, bootLoading]);
@@ -660,10 +685,15 @@ const CashBankBookModal = ({
   }, [header.partyId, header.accBill]);
 
   const handlePartyChange = (val) => {
-    const party = parties.find((p) => String(p._id || p.id) === String(val));
-    const defaultBank = party?.banks?.[0]?.name || '';
-    setHeader((h) => ({ ...h, partyId: val, partyBank: defaultBank }));
+    // P.Bank stays blank: the user picks one from its list only when wanted (client, 17/12/2026)
+    setHeader((h) => ({ ...h, partyId: val, partyBank: String(h.partyId) === String(val) ? h.partyBank : '' }));
   };
+
+  /** What of the Amount is still free for row `idx` (everything the other rows have not adjusted). */
+  const unallocatedFor = (idx) => Math.max(0, round2(
+    (Number(header.amount) || 0) - billRows.reduce((s, r, i) => (i === idx ? s : s + (Number(r.adjust) || 0)), 0)
+  ));
+  const focusFooter = () => document.querySelector('.cash-bank-footer-grid input')?.focus();
 
   /** BillNo Entry — click, Enter, Space, or F4 on a row's BillNo cell opens the bill picker. */
   const openBillLookup = (idx) => {
@@ -674,6 +704,11 @@ const CashBankBookModal = ({
     }
     if (String(header.accBill || 'B').toUpperCase() === 'A') {
       notifyWarning('Acc/Bill is "A" (on-account) — no bill selection needed. Switch to "B" to pick a bill.');
+      return;
+    }
+    if (Number(header.amount) > 0 && unallocatedFor(idx) <= 0) {
+      notifyWarning('The full Amount is already adjusted against the bills above.');
+      focusFooter();
       return;
     }
     setBillLookupTargetIdx(idx);
@@ -758,7 +793,16 @@ const CashBankBookModal = ({
         netOs: round2(Math.max(0, inv.osAmt - adjust)),
       };
     });
-    setBillRows(dedupLines(newRows));
+    // one line per bill, even if the same bill came twice; bills already in the grid stay, the line the picker was
+    // opened on is replaced
+    const picked = newRows.filter((r, i) => newRows.findIndex((x) => String(x.invoiceId) === String(r.invoiceId)) === i);
+    setBillRows((prev) => {
+      const at = billLookupTargetIdx != null ? billLookupTargetIdx : prev.length;
+      const keep = (r) => (r.invoiceId || r.billNo) && !picked.some((x) => String(x.invoiceId) === String(r.invoiceId));
+      const before = prev.slice(0, at).filter(keep);
+      pendingFocusAdjustRef.current = before.length + picked.length - 1; // the last bill brought in
+      return [...before, ...picked, ...prev.slice(at + 1).filter(keep)];
+    });
 
     const totalAllocated = round2(allocations.reduce((sum, item) => sum + (Number(item.allocatedAmt) || 0), 0));
     const currentAmt = Number(header.amount) || 0;
@@ -770,6 +814,11 @@ const CashBankBookModal = ({
 
   const advanceToNextBillRow = (currentIdx) => {
     const nextIdx = currentIdx + 1;
+    // the whole Amount is adjusted and no bill is left below: on to the boxes under the grid
+    if (Number(header.amount) > 0 && unallocatedFor(-1) <= 0 && !billRows.slice(nextIdx).some((r) => r.billNo || r.invoiceId)) {
+      focusFooter();
+      return;
+    }
     if (nextIdx < billRows.length) {
       // The next bill is already on screen (bills loaded): go to it now. (Returning the same rows
       // from setBillRows does not re-render, so the focus effect never ran and Enter fell back to
@@ -788,6 +837,14 @@ const CashBankBookModal = ({
 
   const closeBillLookup = () => {
     setBillLookupOpen(false);
+    // the cursor goes back to the bill box it came from (Enter there then moves on), never lost on the page
+    const back = billLookupTargetIdx;
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body && a.isConnected) return;
+      const el = billNoRefs.current[back];
+      if (el) { el.focus(); el.select?.(); }
+    }, 120);
     if (advanceLookupRef.current) {
       advanceLookupRef.current = false;
       return;
@@ -936,7 +993,8 @@ const CashBankBookModal = ({
       chequeNo: v.chequeNo || '',
       chequeDate: v.chequeDate ? new Date(v.chequeDate).toISOString().split('T')[0] : (v.date ? new Date(v.date).toISOString().split('T')[0] : todayISO()),
       clearDate: v.clearDate ? new Date(v.clearDate).toISOString().split('T')[0] : (v.date ? new Date(v.date).toISOString().split('T')[0] : todayISO()),
-      partyBank: v.partyBank || '',
+      // JSM stores "0" for no party bank: show it empty
+      partyBank: cleanBank(v.partyBank),
       partyId: resolvedPartyId,
       amount: v.amount || 0,
       accBill: v.accBill || 'B',
@@ -982,6 +1040,7 @@ const CashBankBookModal = ({
   };
 
   const handleNew = () => {
+    recentBootRef.current = true; // the last voucher, if still loading, must not come over this new entry
     resetNew();
     setTimeout(() => {
       voucherNoRef.current?.focus();
@@ -1437,6 +1496,7 @@ const CashBankBookModal = ({
                           createLabel="P.Bank"
                           emptyMessage="Type bank name & press Enter to add"
                           allowClear
+                          optional
                         />
                         {!locked && (
                           <button
@@ -1509,7 +1569,17 @@ const CashBankBookModal = ({
                 <div className="cash-bank-row cash-bank-row--pack">
                   <div className="classic-erp-field cb-f-amt">
                     <span className="classic-erp-label">Amount:</span>
-                    <input type="number" className="classic-erp-input text-right font-bold" value={header.amount} onChange={setH('amount')} disabled={locked} />
+                    <input
+                      type="number"
+                      className="classic-erp-input text-right font-bold"
+                      value={header.amount}
+                      onChange={setH('amount')}
+                      disabled={locked}
+                      required
+                      // Amount is compulsory: Enter does not move on while it is blank or 0 (client, 16/12/2026)
+                      data-enter-required="positive"
+                      data-enter-required-message={`Please enter the ${voucherType === 'Payment' ? 'Payment' : 'Receipt'} Amount`}
+                    />
                   </div>
                   <div className="classic-erp-field cb-f-acc">
                     <span className="classic-erp-label">Acc/Bill:</span>
@@ -1951,7 +2021,7 @@ const CashBankBookModal = ({
         onClose={closeBillLookup}
         invoices={billLookupInvoices}
         partyName={selectedParty?.name || ''}
-        receiptAmount={Number(header.amount) || 0}
+        receiptAmount={unallocatedFor(billLookupTargetIdx)}
         onSelect={handleBillSelect}
         onSelectMulti={handleMultiBillSelect}
       />

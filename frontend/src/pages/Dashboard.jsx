@@ -123,6 +123,7 @@ const JsmTdsAddressScreen = lazy(() => import('../jsm/JsmTdsAddressScreen'));
 const JsmImportBankScreen = lazy(() => import('../jsm/JsmImportBankScreen'));
 const JsmEwayBulkScreen = lazy(() => import('../jsm/JsmEwayBulkScreen'));
 const JsmGstr2Screen = lazy(() => import('../jsm/JsmGstr2Screen'));
+const JsmLetterPadScreen = lazy(() => import('../jsm/JsmLetterPadScreen'));
 const GstinJsmReport = lazy(() => import('./gst/GstinJsmReport'));
 const Gstr1Modal = lazy(() => import('./gst/Gstr1JsmReport'));
 const Gst2bMatchingModal = lazy(() => import('./gst/GstModals').then((m) => ({ default: m.Gst2bMatchingModal })));
@@ -1304,6 +1305,17 @@ const Dashboard = () => {
          { label: 'Tds Entry', action: () => setModals(prev => ({ ...prev, tdsEntry: true })) },
          { label: 'Sales Return', action: () => openReturn('Sales') },
          { label: 'Purchase Return', action: () => openReturn('Purchase') },
+         // JSM: after the returns — Purchase Order, Sales Order (Order / Challan / Order Report), Stock Tansfer (Jv)
+         { label: 'Purchase Order', action: () => openOrder('Purchase'), separatorBefore: true },
+         {
+            label: 'Sales Order',
+            children: [
+               { label: 'Order', action: () => openOrder('Sales') },
+               { label: 'Challan', action: () => setModals(prev => ({ ...prev, salesEngine: true, salesEngineTab: 'Challan' })) },
+               { label: 'Order Report', action: () => setJsmReportForm('Rpt_Sales_Order_Detail_Report') },
+            ],
+         },
+         { label: 'Stock Tansfer (Jv)', action: () => setModals(prev => ({ ...prev, inventoryEngine: true, inventoryEngineTab: 'Transfer' })) },
       ],
       Inventory: [
          { label: 'Issue', key: 'millIssue' },
@@ -1343,8 +1355,8 @@ const Dashboard = () => {
       ],
       Advanced: [
          { label: 'Purchase Order / GRN', action: () => setModals(prev => ({ ...prev, purchaseEngine: true })) },
-         { label: 'Sales Order / Challan', action: () => setModals(prev => ({ ...prev, salesEngine: true })) },
-         { label: 'Inventory Engine', action: () => setModals(prev => ({ ...prev, inventoryEngine: true })) },
+         { label: 'Sales Order / Challan', action: () => setModals(prev => ({ ...prev, salesEngine: true, salesEngineTab: null })) },
+         { label: 'Inventory Engine', action: () => setModals(prev => ({ ...prev, inventoryEngine: true, inventoryEngineTab: null })) },
          { label: 'Production Engine', action: () => setModals(prev => ({ ...prev, productionEngine: true })) },
          { label: 'Business Automation', action: () => setModals(prev => ({ ...prev, automationEngine: true })) },
          { label: 'Enterprise Platform', action: () => setModals(prev => ({ ...prev, enterprisePlatform: true })) },
@@ -1364,10 +1376,10 @@ const Dashboard = () => {
                }
             },
          },
-         { label: 'Closing / UnClosing Year', action: () => setModals(prev => ({ ...prev, systemUtilities: true })) },
-         { label: 'New A/c. Year ( Manual )', action: () => setModals(prev => ({ ...prev, systemUtilities: true })) },
-         { label: 'MisMatch Data Scanner', action: () => setModals(prev => ({ ...prev, systemUtilities: true })) },
-         { label: 'Missing Series', action: () => setModals(prev => ({ ...prev, systemUtilities: true })) },
+         { label: 'Closing / UnClosing Year', action: () => setModals(prev => ({ ...prev, systemUtilities: true, utilitiesTab: 'yearClose' })) },
+         { label: 'New A/c. Year ( Manual )', action: () => setModals(prev => ({ ...prev, systemUtilities: true, utilitiesTab: 'newYear' })) },
+         { label: 'MisMatch Data Scanner', action: () => setModals(prev => ({ ...prev, systemUtilities: true, utilitiesTab: 'mismatch' })) },
+         { label: 'Missing Series', action: () => setJsmReportForm('Stp_Missing_Sl_Cb_Entry') },
          { label: 'Update Main Account Master', action: () => toggleModal('accountMaster', true) },
          { label: 'Gst Updation', action: () => toggleModal('caDashboard', true) },
          { label: 'Data Import & Migration Assistant', action: () => setModals(prev => ({ ...prev, dataImport: true, dataImportEntity: 'auto' })) },
@@ -2656,6 +2668,7 @@ const Dashboard = () => {
          {modals.systemUtilities && (
             <SystemUtilitiesModal
                isOpen={modals.systemUtilities}
+               initialTab={modals.utilitiesTab || 'yearClose'}
                onClose={() => setModals(prev => ({ ...prev, systemUtilities: false }))}
             />
          )}
@@ -2888,6 +2901,7 @@ const Dashboard = () => {
             {modals.inventoryEngine && (
                <InventoryEngineModal
                   isOpen
+                  initialTab={modals.inventoryEngineTab}
                   onClose={() => setModals(prev => ({ ...prev, inventoryEngine: false }))}
                />
             )}
@@ -2901,6 +2915,7 @@ const Dashboard = () => {
             {modals.salesEngine && (
                <SalesEngineModal
                   isOpen
+                  initialTab={modals.salesEngineTab}
                   onClose={() => setModals(prev => ({ ...prev, salesEngine: false }))}
                />
             )}
@@ -3011,6 +3026,16 @@ const Dashboard = () => {
                   ? <JsmEwayBulkScreen isOpen onClose={() => setJsmGstr1Form(null)} />
                   : jsmGstr1Form === 'Rpt_Jsm_GSTR2_AllExcel'
                   ? <JsmGstr2Screen isOpen onClose={() => setJsmGstr1Form(null)} />
+                  : jsmGstr1Form === 'Rpt_Letter_Pad'
+                  ? (
+                    <JsmLetterPadScreen
+                      isOpen
+                      onClose={() => setJsmGstr1Form(null)}
+                      companyName={user?.companyName || user?.company?.name || companySettings?.legalName || companyMeta?.name || ''}
+                      companyAddress={[companySettings?.address, companySettings?.address2, companySettings?.city].map((s) => String(s || '').trim()).filter(Boolean).join(', ')}
+                      companyPhone={companySettings?.phone || ''}
+                    />
+                  )
                   : <JsmGstr1Screen formName={jsmGstr1Form} isOpen onClose={() => setJsmGstr1Form(null)} onOpenInvoice={onOpenGstr1Invoice} />}
             </Suspense>
          )}

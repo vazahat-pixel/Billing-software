@@ -64,8 +64,9 @@ for (const [key, form, noun, nounFirst] of KINDS) {
           canonical(rows, tieKey, shown),
           canonical(s.expected, tieKey, shown)
         );
-        // JSM's 1-Normal selects '' AS JS_GROUP — a flat list, so no group header column.
-        assert.deepEqual(grid.groupColumns, s.category === 1 ? [] : ['XGROUP']);
+        // JSM's 1-Normal selects '' AS JS_GROUP — a flat list, so no group header column; Broker / City / Main Group
+        // put the party under it (JS_DETAIL = PARTY, "Party Name")
+        assert.deepEqual(grid.groupColumns, s.category === 1 ? [] : (s.category === 2 ? ['XGROUP'] : ['XGROUP', 'XGROUP2']));
       });
     }
 

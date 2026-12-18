@@ -106,7 +106,11 @@ exports.saveBillConfig = async (req, res) => {
 
 exports.listFeatureFlags = async (req, res) => {
   try {
-    const list = await FeatureFlag.find({ companyId: req.params.id, deletedAt: null });
+    const stored = await FeatureFlag.find({ companyId: req.params.id, deletedAt: null }).lean();
+    // every default flag is listed (on unless saved off), so a new switch shows up without a re-seed
+    const have = new Set(stored.map((f) => f.flagKey));
+    const { DEFAULT_FEATURE_FLAGS } = require('../config/defaultConfigs');
+    const list = [...stored, ...DEFAULT_FEATURE_FLAGS.filter((d) => !have.has(d.flagKey))];
     res.json({ success: true, data: list });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

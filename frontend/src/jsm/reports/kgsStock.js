@@ -26,6 +26,7 @@ const kgs = (form) => ({
     fromText: s.txt_dt_from,
     toText: s.txt_dt_to,
     items: s.ListView0 || s.lst_vw1 || [],
+    orderBy1: s.Cbo_OrderBy1,
   }),
   fallbackColumns: { JSM_VW_KGS_STOCK: COLUMNS },
 });

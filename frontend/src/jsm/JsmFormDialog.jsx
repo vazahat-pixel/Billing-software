@@ -16,6 +16,8 @@ const RADIO_TYPES = /^(Js1_RadioButton|RadioButton)$/;
 const BUTTON_TYPES = /^(Js1_Button|Button)$/;
 const SKIP_TYPES = /ColumnHeader|DataGridView.+Column|.+Column$|ToolTip|ErrorProvider|Timer|ImageList|BindingSource/;
 
+const FROM_DATE = /(from|frm|fdate|fdt|_fr$|_f$|dt_?fr|start)/i;
+
 function Caption({ text }) {
   const { text: t, index } = accel(text);
   if (index < 0) return t;
@@ -48,14 +50,12 @@ function boxStyle(c, extra = {}) {
 }
 
 export default function JsmFormDialog({
-  form, state, onChange, lists = {}, listInfo = {}, onButton, overrides = {}, busy = false, grids = {},
+  form, state, onChange, lists = {}, listInfo = {}, onButton, overrides = {}, busy = false, grids = {}, onComboLeave, resume, enterOrder,
 }) {
   const [search, setSearch] = useState('');
   const [focusList, setFocusList] = useState(null);
   const [activeRow, setActiveRow] = useState(0);
   const rootRef = useRef(null);
-  // a name was searched and ticked in this list: the next Enter goes straight down to OK / Screen
-  const tickedBySearch = useRef(false);
 
   const controls = useMemo(
     () => (form?.controls || []).filter((c) => !SKIP_TYPES.test(c.type)),
@@ -69,6 +69,17 @@ export default function JsmFormDialog({
       }
     }
     for (const k of Object.keys(map)) map[k].sort((a, b) => (a.tab ?? 0) - (b.tab ?? 0));
+    return map;
+  }, [form]);
+  // JSM's own order for Enter (it sends {TAB}): each box's TabIndex inside its parents' TabIndex
+  const tabPath = useMemo(() => {
+    const byName = new Map((form?.controls || []).map((c) => [c.name, c]));
+    const map = {};
+    for (const c of form?.controls || []) {
+      const path = [];
+      for (let cur = c, guard = 0; cur && guard < 20; cur = byName.get(cur.parent), guard += 1) path.unshift(cur.tab ?? 0);
+      map[c.name] = path;
+    }
     return map;
   }, [form]);
   const childrenOf = useMemo(() => {
@@ -105,9 +116,21 @@ export default function JsmFormDialog({
 
   // The Enter chain, as in JSM: every field in screen order, a radio group as ONE stop (its selected
   // button), no side buttons (the small "T" test button etc.), and finally the run button (OK / Screen).
+  const isGroupCombo = (el) => el.tagName === 'SELECT' && /^cbo_?(?:(?:group|order)_?by_?\d*|(?:group|orderby))$/i.test(el.dataset.ctl || '');
   const enterChain = () => {
     const all = getFocusableControls();
     const seen = new Set();
+    const ctlOf = (el) => el.dataset.field || el.dataset.list || el.dataset.ctl || el.dataset.radio || '';
+    const byTab = (a, b) => {
+      const p = tabPath[ctlOf(a)];
+      const q = tabPath[ctlOf(b)];
+      if (!p || !q) return 0;
+      for (let i = 0; i < Math.max(p.length, q.length); i += 1) {
+        const d = (p[i] ?? -1) - (q[i] ?? -1);
+        if (d) return d;
+      }
+      return 0;
+    };
     const fields = all.filter((el) => {
       if (el.tagName === 'BUTTON') return false;
       // option boxes are not Enter stops (Space ticks, arrows walk them, Tab reaches them): Enter goes
@@ -124,11 +147,31 @@ export default function JsmFormDialog({
       }
       return true;
     });
+    if (fields.every((el) => tabPath[ctlOf(el)])) fields.sort(byTab);
+    // the cursor opens in the From date, so From and To are the first two stops wherever JSM numbers them
+    const dates = fields.filter((el) => el.dataset.date);
+    if (dates.length > 1) {
+      const from = dates.find((el) => FROM_DATE.test(ctlOf(el))) || dates[0];
+      const to = dates.find((el) => el !== from && ctlOf(el) === ctlOf(from).replace(/from/i, (m) => (m === 'From' ? 'To' : 'to')));
+      const head = [from, to].filter(Boolean);
+      if (to && fields.indexOf(from) > 0) fields.splice(0, fields.length, ...head, ...fields.filter((el) => !head.includes(el)));
+    }
     // a radio that was not the representative still has to find its group's stop
     // The account / party list is the last stop: after picking accounts there, Enter goes straight to
     // OK — never on through the option boxes, combos and filters drawn below the list.
     const lastList = fields.map((el) => el.classList.contains('jsmf-listview')).lastIndexOf(true);
-    if (lastList > -1) fields.splice(lastList + 1);
+    // Only the Group By boxes still come after the list (1 → 2 → 3 → OK), and a screen may name its own order.
+    if (lastList > -1) {
+      const groups = fields.filter(isGroupCombo).sort((a, b) => ctlOf(a).toLowerCase().localeCompare(ctlOf(b).toLowerCase()));
+      fields.splice(0, fields.length, ...fields.slice(0, lastList + 1).filter((el) => !groups.includes(el)), ...groups);
+    }
+    if (enterOrder?.length) {
+      const own = enterOrder.map((n) => [].concat(n).map((x) => {
+        const el = rootRef.current.querySelector(`[data-field="${x}"], [data-list="${x}"], [data-ctl="${x}"], [data-radio="${x}"]`);
+        return el && el.type === 'radio' && !el.checked ? null : el;
+      }).find(Boolean)).filter((el) => el && !el.disabled);
+      fields.splice(0, fields.length, ...own);
+    }
     const repOf = (el) => (el.type === 'radio'
       ? fields.find((x) => x.type === 'radio' && x.name === el.name) || el
       : el);
@@ -154,7 +197,7 @@ export default function JsmFormDialog({
       // the first stop of the Enter chain — on a screen whose account list is drawn above every box
       // (Master List) that is the list itself, otherwise the boxes after it would skip it straight to Ok
       // JSM opens every dated screen with the cursor in the From date, whatever the box order.
-      const fromDate = focusables.find((el) => el.dataset?.date && !el.disabled && /(from|frm|fdate|fdt|_fr$|_f$|dt_?fr|start)/i.test(el.dataset.ctl || ''));
+      const fromDate = focusables.find((el) => el.dataset?.date && !el.disabled && FROM_DATE.test(el.dataset.field || ''));
       if (fromDate) { fromDate.focus(); try { fromDate.select(); } catch { /* ignore */ } return; }
       const first = enterChain().fields[0];
       if (first?.classList?.contains('jsmf-listview')) { first.focus(); return; }
@@ -183,7 +226,14 @@ export default function JsmFormDialog({
   // JSM moves to next field on Enter. Up/Down moves vertically.
   const onEnterNext = (e) => {
     if (e.target.tagName === 'BUTTON') return;
-    if (openPickerOnEnter(e)) return; // a combo: Enter opens its list first, as in JSM
+    // a combo: Enter opens its list first, as in JSM; the Group By boxes after a list are walked one Enter each
+    if (!(isGroupCombo(e.target) && rootRef.current?.querySelector('.jsmf-listview')) && openPickerOnEnter(e)) return;
+    // leaving a combo whose choice has a tick-list window of its own opens that window
+    if (e.key === 'Enter' && !e.shiftKey && e.target.tagName === 'SELECT' && onComboLeave?.(e.target.dataset.ctl, e.target.value)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
@@ -208,6 +258,28 @@ export default function JsmFormDialog({
     }
   };
 
+  // back from a tick-list window: on to the box after the combo that opened it
+  useEffect(() => {
+    if (!resume?.control) return undefined;
+    const t = setTimeout(() => {
+      const el = rootRef.current?.querySelector(`[data-ctl="${resume.control}"]`);
+      const { fields, run } = enterChain();
+      const i = fields.indexOf(el);
+      (i > -1 && fields[i + 1] ? fields[i + 1] : (run || el))?.focus();
+    }, 30);
+    return () => clearTimeout(t);
+  }, [resume]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a Find box drawn over a tab control (Brokerage Statement) searches the list of the tab that is open
+  const activeTabList = (c) => {
+    if (form.controls.some((k) => k.type === 'ListView' && k.parent === c.parent && (k.y ?? 0) >= (c.y ?? 0))) return null;
+    const tabs = form.controls.find((k) => k.type === 'TabControl' && k.parent === c.parent && (k.y ?? 0) >= (c.y ?? 0));
+    if (!tabs) return null;
+    const pages = (childrenOf[tabs.name] || []).filter((k) => k.type === 'TabPage' && isVisible(k)).sort(pageOrder);
+    const page = state[`${tabs.name}.__tab`] || pages[0]?.name;
+    return form.controls.find((k) => k.type === 'ListView' && k.parent === page) || null;
+  };
+
   const renderListView = (c) => {
     const rows = lists[c.name] || [];
     const ticked = new Set(state[c.name] || []);
@@ -224,9 +296,10 @@ export default function JsmFormDialog({
       <div
         key={c.name}
         className="jsmf-listview"
+        data-list={c.name}
         tabIndex={0}
         style={boxStyle(c, { overflow: 'auto' })}
-        onFocus={() => { if (focusList !== c.name) tickedBySearch.current = false; setFocusList(c.name); }}
+        onFocus={() => setFocusList(c.name)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -259,29 +332,24 @@ export default function JsmFormDialog({
           } else if (e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
-            // a name typed: Enter ticks the highlighted match and clears the search for the next name;
-            // nothing matching keeps the cursor here so the search can be corrected
+            // a name typed: Enter ticks the highlighted match and goes on (Group By 1 → 2 → 3 → OK; Space ticks
+            // more names); nothing matching keeps the cursor here so the search can be corrected
             if (search) {
-              if (shown.length > 0 && curIndex >= 0 && curIndex < shown.length) {
-                const name = shown[curIndex];
-                const next = new Set(ticked);
-                if (next.has(name)) next.delete(name); else next.add(name);
-                set(c.name, [...next]);
-                setSearch('');
-                setActiveRow(0);
-                tickedBySearch.current = true;
-              }
-              return;
+              if (!(curIndex >= 0 && curIndex < shown.length)) return;
+              const name = shown[curIndex];
+              if (!ticked.has(name)) set(c.name, [...ticked, name]);
+              setSearch('');
+              setActiveRow(0);
             }
             const { fields, run } = enterChain();
-            const i = fields.indexOf(e.currentTarget);
+            let i = fields.indexOf(e.currentTarget);
+            if (i === -1) {
+              // On screens whose enterOrder lands on txt_find1 above a tabbed ListView (Brokreg Statment),
+              // pressing Enter inside the list still advances past txt_find1 to the footer controls.
+              i = fields.findIndex((el) => el.dataset?.field && /^txt_find\d*$/i.test(el.dataset.field));
+            }
             if (e.shiftKey) {
               if (i > 0 && fields[i - 1]) fields[i - 1].focus();
-              return;
-            }
-            if (tickedBySearch.current && run) {
-              tickedBySearch.current = false;
-              run.focus();
               return;
             }
             if (i > -1 && fields[i + 1]) fields[i + 1].focus();
@@ -422,6 +490,57 @@ export default function JsmFormDialog({
         />
       );
     }
+    // JSM's Find box (txt_find1 / txt_find2) sits over a tick-list: typing there finds in that list,
+    // Enter ticks the highlighted name and clears the box for the next one, Down goes into the list.
+    const tabList = /^txt_find\d*$/i.test(c.name) ? activeTabList(c) : null;
+    const findList = tabList || (/^txt_find\d*$/i.test(c.name)
+      ? form.controls
+        .filter((k) => (k.type === 'ListView' || /DataGridView$/.test(k.type)) && k.parent === c.parent && (k.y ?? 0) >= (c.y ?? 0))
+        .sort((a, b) => (Math.abs((a.x ?? 0) - (c.x ?? 0)) + (a.y - c.y)) - (Math.abs((b.x ?? 0) - (c.x ?? 0)) + (b.y - c.y)))[0]
+      : null);
+    if (findList && Array.isArray(lists[findList.name])) {
+      const rows = lists[findList.name];
+      const q = focusList === findList.name ? search : '';
+      const shownRows = q ? rows.filter((r) => String(r).toUpperCase().includes(q.toUpperCase())) : rows;
+      return (
+        <input
+          key={c.name}
+          className="jsmf-input"
+          style={boxStyle(c)}
+          value={q}
+          data-field={c.name}
+          data-enter-nav="off"
+          placeholder="Find…"
+          disabled={disabled}
+          onChange={(e) => { setFocusList(findList.name); setSearch(e.target.value); setActiveRow(0); }}
+          onKeyDown={(e) => {
+            const listEl = rootRef.current?.querySelector(`[data-list="${findList.name}"]`);
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              if (q && shownRows.length) {
+                const name = shownRows[Math.min(Math.max(0, activeRow), shownRows.length - 1)];
+                const ticked = state[findList.name] || [];
+                if (!ticked.includes(name)) set(findList.name, [...ticked, name]);
+                setSearch('');
+                setActiveRow(0);
+              }
+              if (!q || shownRows.length) onEnterNext(e);
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (q) setActiveRow((r) => Math.min(shownRows.length - 1, r + 1));
+              else listEl?.focus();
+            } else if (e.key === 'ArrowUp' && q) {
+              e.preventDefault();
+              setActiveRow((r) => Math.max(0, r - 1));
+            } else if (e.key === 'Escape' && q) {
+              e.preventDefault();
+              e.stopPropagation();
+              setSearch('');
+            }
+          }}
+        />
+      );
+    }
     if (INPUT_TYPES.test(c.type)) {
       const isDate = /MaskDate|Masked/.test(c.type);
       return (
@@ -432,7 +551,8 @@ export default function JsmFormDialog({
           value={state[c.name] ?? ''}
           data-field={c.name}
           data-date={isDate ? '1' : undefined}
-          placeholder={isDate ? 'dd/mm/yyyy' : undefined}
+          list={overrides[c.name]?.list}
+          placeholder={overrides[c.name]?.placeholder ?? (isDate ? 'dd/mm/yyyy' : undefined)}
           maxLength={isDate ? 10 : undefined}
           disabled={disabled}
           onKeyDown={onEnterNext}
@@ -489,6 +609,7 @@ export default function JsmFormDialog({
         return (
           <select
             key={c.name}
+            data-ctl={c.name}
             className="jsmf-combo"
             style={boxStyle(c)}
             value={picked ? `__m:${picked.key}` : cur}
@@ -514,6 +635,7 @@ export default function JsmFormDialog({
       return (
         <select
           key={c.name}
+          data-ctl={c.name}
           className="jsmf-combo"
           style={boxStyle(c)}
           value={state[c.name] ?? items[0] ?? ''}
@@ -532,6 +654,7 @@ export default function JsmFormDialog({
           <input
             type={radio ? 'radio' : 'checkbox'}
             name={radio ? `radio-${c.parent}` : undefined}
+            data-radio={radio ? c.name : undefined}
             checked={Boolean(state[c.name])}
             disabled={disabled}
             onKeyDown={(e) => {
@@ -681,7 +804,9 @@ export default function JsmFormDialog({
       onChange={(e) => {
         // an item picked from a combo's list (opened by Enter): on to the next box
         const el = e.target;
-        if (!pickedFromList(el)) return;
+        const byEnter = pickedFromList(el);
+        if (el.tagName === 'SELECT' && el.dataset.ctl && onComboLeave?.(el.dataset.ctl, el.value, { changed: true })) return;
+        if (!byEnter) return;
         setTimeout(() => {
           const { fields, run } = enterChain();
           const i = fields.indexOf(el);

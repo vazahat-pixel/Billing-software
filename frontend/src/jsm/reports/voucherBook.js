@@ -11,7 +11,7 @@ export default {
   defaults: ({ fyFrom, fyTo }) => ({
     txt_dt_from: fyFrom,
     txt_dt_to: fyTo,
-    cbo_bk_type: 'JV',
+    cbo_bk_type: 'Journal',
     Rdbtn_C1: true,
   }),
   toParams: (s) => ({
@@ -19,7 +19,7 @@ export default {
     to: toIsoDate(s.txt_dt_to),
     fromText: s.txt_dt_from,
     toText: s.txt_dt_to,
-    voucherType: s.cbo_bk_type || 'JV',
+    voucherType: s.cbo_bk_type || 'Journal',
     summary: Boolean(s.Rdbtn_C2),
   }),
   fallbackColumns: {

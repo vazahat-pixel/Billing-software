@@ -40,12 +40,14 @@ async function cheqRows(companyId, p) {
   // JSM_VW_CHEQ_IN_HAND: a receipt cheque whose drawee bank is in the bank master (INNER JOIN MST_DRAW_BANK)
   // and that no payment of the SAME book has paid out under the same cheque number (LEFT JOIN … IS NULL)
   const bookOf = (v) => String(v.bankLedgerId?._id || v.bankLedgerId || v.bookName || '');
+  // JSM keeps each financial year in its own company, so only a payment of the same year (April–March) pays a cheque out
+  const fyOf = (v) => { const d = v.date ? new Date(v.date) : null; return d && !Number.isNaN(+d) ? d.getUTCFullYear() - (d.getUTCMonth() < 3 ? 1 : 0) : ''; };
   const paidOut = new Set((await PaymentVoucher.find({
     companyId, status: 'Posted', voucherType: 'Payment', chequeNo: { $in: [...new Set(vouchers.map((v) => v.chequeNo))] },
-  }).select('bankLedgerId bookName chequeNo').lean()).map((v) => `${bookOf(v)}|${String(v.chequeNo).trim()}`));
+  }).select('bankLedgerId bookName chequeNo date').lean()).map((v) => `${bookOf(v)}|${String(v.chequeNo).trim()}|${fyOf(v)}`));
 
   return vouchers
-    .filter((v) => !v.clearDate && String(v.partyBank || '').trim() && !paidOut.has(`${bookOf(v)}|${String(v.chequeNo).trim()}`))
+    .filter((v) => !v.clearDate && String(v.partyBank || '').trim() && !paidOut.has(`${bookOf(v)}|${String(v.chequeNo).trim()}|${fyOf(v)}`))
     .map((v) => ({
       ENT_NO: String(v._id),
       BOOK: v.bookName || v.bankLedgerId?.name || '',

@@ -6,6 +6,9 @@ import { focusNextField } from '../../utils/formEnterNavigation';
 import AccountMasterModal from '../masters/AccountMasterModal';
 import ErpWindowedModal from '../../components/erp/ErpWindowedModal';
 import useStore from '../../store/useStore';
+
+// JSM's Lot No is the challan's own (I_MILL_CH.LOT_NO): this software's internal stock-lot codes (OPN-29, LOT-12) are not shown as one
+const jsmLotLabel = (v) => (/^(OPN|LOT)-\d+/.test(String(v || '')) ? '' : String(v || ''));
 import { notifySuccess, notifyError, notifyWarning } from '../../utils/notify';
 import { erpConfirmDeleteLine } from '../../utils/confirm';
 import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
@@ -76,8 +79,18 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       updateJobReceive,
       fetchInventory,
       items,
-      fetchItems
+      fetchItems,
+      purchases,
    } = useStore();
+   // a challan without its own LR No shows its purchase bill's (Pu.BillNo), as the Mill Issue screen fills it
+   const lrOfPurchase = React.useMemo(() => {
+      const m = new Map();
+      for (const p of purchases || []) {
+         const lr = String(p.lrNo || '').trim(); if (!lr) continue;
+         for (const k of [p.supplierInvoiceNo, p.invoiceNo, p.billNo]) if (k) m.set(String(k).trim().toUpperCase(), lr);
+      }
+      return m;
+   }, [purchases]);
 
    const [activeTab, setActiveTab] = useState('Mill Receive');
    const [saving, setSaving] = useState(false);
@@ -247,7 +260,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          return {
             id: `line-${j._id || Math.random().toString(36).slice(2, 7)}`,
             jobId: j._id || j.id,
-            lotNo: j.lotId?.lotId || '',
+            lotNo: jsmLotLabel(j.lotId?.lotId),
             chlnNo: j.challanNo || j.jobCardNo || '',
             itemName: j.lotId?.itemId?.name || j.lotId?.itemName || j.itemName || '',
             cp: 'C',
@@ -349,7 +362,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          id: `bill-${b.key}-${i}`,
          srNo: i + 1,
          jobId: j._id || j.id,
-         lotNo: r.lotNo || j.lotId?.lotId || '',
+         lotNo: r.lotNo || jsmLotLabel(j.lotId?.lotId),
          chlnNo: j.challanNo || j.jobCardNo || '',
          itemName: j.lotId?.itemId?.name || j.lotId?.itemName || j.itemName || '',
          finishItem: itemName(r.itemId) || j.outputItemId?.name || '',
@@ -714,7 +727,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
             ''
          ).trim();
 
-         if (workerIdStr && workerIdStr === targetId) return true;
+         if (workerIdStr) return workerIdStr === targetId; // linked to a party: the id decides, never a look-alike name
 
          const workerName = String(
             j.workerId?.name || j.workerName || j.partyName || j.weaver || ''
@@ -737,7 +750,10 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const associatedLots = useMemo(() => {
       const targetLine = lookupTargetIdx != null ? lines[lookupTargetIdx] : null;
       const excludeId = targetLine?.jobId ? String(targetLine.jobId) : null;
-      const pool = partyPendingJobs.length > 0 ? partyPendingJobs : pendingJobs;
+      // only the chosen party's challans (JSM); falling back to every party listed other mills' old bills
+      const pool = (selectedJobPartyId ? partyPendingJobs : pendingJobs)
+         .slice()
+         .sort((x, y) => new Date(x.issueDate || 0) - new Date(y.issueDate || 0) || String(x.challanNo || '').localeCompare(String(y.challanNo || ''), undefined, { numeric: true }));
       const available = pool.filter(
          j => !usedJobIds.has(String(j._id)) || String(j._id) === excludeId
       );
@@ -886,7 +902,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
          next[idx] = {
             ...next[idx],
             jobId: job._id,
-            lotNo: job.lotId?.lotId || '',
+            lotNo: job.lotNo || jsmLotLabel(job.lotId?.lotId),
             chlnNo: job.challanNo || job.jobCardNo || '',
             itemName: job.lotId?.itemId?.name || job.lotId?.itemName || job.itemName || '',
             cp: 'C',
@@ -1847,7 +1863,6 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                                 value={line.chlnNo}
                                                 placeholder="Chln…"
                                                 onChange={(e) => setLineField(idx, 'chlnNo', e.target.value)}
-                                                onKeyDown={(e) => handleChallanKeyDown(e, idx)}
                                              />
                                           </td>
                                           <td className="border-r border-slate-300 p-0.5">
@@ -2508,12 +2523,12 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                         ref={dropdownRef}
                         tabIndex={0}
                         onKeyDown={handleDropdownKeyDown}
-                        className="w-[780px] max-w-[95vw] bg-[#d4d0c8] border-2 border-white border-r-[#808080] border-b-[#808080] shadow-md flex flex-col font-mono text-[11px] outline-none"
+                        className="w-[1100px] max-w-[95vw] bg-[#d4d0c8] border-2 border-white border-r-[#808080] border-b-[#808080] shadow-md flex flex-col font-mono text-[11px] outline-none"
                      >
 
                         {/* Dialog Header */}
                         <div className="bg-[#858178] px-2 py-1 text-white font-bold flex justify-between items-center select-none">
-                           <span>Select Challan [ Associated Mill Issues ]</span>
+                           <span>Pending Challans [ Mill Issue ]</span>
                            <button
                               type="button"
                               onClick={() => setShowLotDropdown(false)}
@@ -2532,21 +2547,23 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                               <table className="w-full text-left border-collapse text-[11px]">
                                  <thead>
                                     <tr className="bg-[#e2e8f0] border-b border-[#808080] text-slate-800 font-bold">
-                                       <th className="p-1 border-r border-[#808080]">Challan No</th>
-                                       <th className="p-1 border-r border-[#808080]">Lot Number</th>
-                                       <th className="p-1 border-r border-[#808080]">Item Name</th>
-                                       <th className="p-1 border-r border-[#808080] text-right">Issued (Mts / Pcs)</th>
-                                       <th className="p-1 border-r border-[#808080] text-right">Received (Mts / Pcs)</th>
-                                       <th className="p-1 text-right">Pending Balance (Mts / Pcs)</th>
+                                       {['LotNo', 'Ch.No', 'Ch.Date', 'ItemName', 'Pcs', 'Qty', 'Kgs', 'LrNo', 'Ramark1', 'Job Rate', 'PuRate', 'PuBillNo'].map((h) => (
+                                          <th key={h} className={`p-1 border-r border-[#808080] ${['Pcs', 'Qty', 'Kgs', 'Job Rate', 'PuRate'].includes(h) ? 'text-right' : ''}`}>{h}</th>
+                                       ))}
                                     </tr>
                                  </thead>
                                  <tbody>
                                     {associatedLots.length > 0 ? (
                                        associatedLots.map((job, i) => {
+                                          // JSM Mill Receipt picker: one row per pending challan, Pcs / Qty = what is still to come back
                                           const pending = jobPending(job);
                                           const recQty = Number(job.receivedGreyQty ?? job.receivedQty ?? 0);
                                           const recPcs = Number(job.receivedGreyPcs ?? job.receivedPcs ?? 0);
                                           const isPartialRec = recQty > 0 || recPcs > 0;
+                                          const d = job.issueDate || job.createdAt;
+                                          const dt = d ? new Date(d).toLocaleDateString('en-GB') : '';
+                                          const sel = i === dropdownSelectIdx;
+                                          const td = 'p-1.5 border-r border-slate-200';
                                           return (
                                              <tr
                                                 key={job._id}
@@ -2556,38 +2573,27 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                                    setDropdownSelectIdx(i);
                                                    dropdownSelectIdxRef.current = i;
                                                 }}
-                                                className={`border-b border-slate-200 cursor-pointer ${i === dropdownSelectIdx ? 'bg-blue-600 text-white font-bold' : 'hover:bg-sky-100 text-slate-900'}`}
+                                                title={isPartialRec ? `Partly received: ${recQty.toFixed(2)} / ${recPcs} pcs of ${Number(job.issueQty || 0).toFixed(2)} / ${job.issuePcs || 0}` : undefined}
+                                                className={`border-b border-slate-200 cursor-pointer ${sel ? 'bg-blue-600 text-white font-bold' : 'hover:bg-sky-100 text-slate-900'}`}
                                              >
-                                                <td className={`p-1.5 border-r border-slate-200 font-bold ${i === dropdownSelectIdx ? 'text-white' : 'text-blue-900'}`}>
-                                                   <div className="flex items-center gap-1">
-                                                      <span>{job.challanNo || job.jobCardNo}</span>
-                                                      {isPartialRec && (
-                                                         <span className={`px-1 py-0.2 text-[9px] rounded font-bold uppercase ${i === dropdownSelectIdx ? 'bg-amber-300 text-amber-950' : 'bg-amber-100 text-amber-800 border border-amber-300'}`}>
-                                                            Partial
-                                                         </span>
-                                                      )}
-                                                   </div>
-                                                </td>
-                                                <td className="p-1.5 border-r border-slate-200">{job.lotId?.lotId || job.lotId || 'N/A'}</td>
-                                                <td className="p-1.5 border-r border-slate-200 uppercase font-sans">{job.lotId?.itemId?.name || job.lotId?.itemName || job.itemName || 'N/A'}</td>
-                                                <td className="p-1.5 border-r border-slate-200 text-right font-mono">
-                                                   <div>{Number(job.issueQty || 0).toFixed(2)} Mts</div>
-                                                   <div className={`text-[10px] ${i === dropdownSelectIdx ? 'text-blue-100' : 'text-slate-500'}`}>({job.issuePcs || 0} Pcs)</div>
-                                                </td>
-                                                <td className="p-1.5 border-r border-slate-200 text-right font-mono">
-                                                   <div>{recQty.toFixed(2)} Mts</div>
-                                                   <div className={`text-[10px] ${i === dropdownSelectIdx ? 'text-blue-100' : 'text-slate-500'}`}>({recPcs} Pcs)</div>
-                                                </td>
-                                                <td className={`p-1.5 text-right font-bold font-mono ${i === dropdownSelectIdx ? 'text-white' : 'text-emerald-700'}`}>
-                                                   <div>{pending.qty.toFixed(2)} Mts</div>
-                                                   <div className={`text-[10px] ${i === dropdownSelectIdx ? 'text-emerald-200' : 'text-emerald-600'}`}>({pending.pcs} Pcs)</div>
-                                                </td>
+                                                <td className={td}>{job.lotNo || (/^(OPN|LOT)-\d+/.test(String(job.lotId?.lotId || '')) ? '' : job.lotId?.lotId) || ''}</td>
+                                                <td className={`${td} font-bold text-right`}>{job.challanNo || job.jobCardNo}</td>
+                                                <td className={td}>{dt}</td>
+                                                <td className={`${td} uppercase`}>{job.lotId?.itemId?.name || job.lotId?.itemName || job.itemName || ''}</td>
+                                                <td className={`${td} text-right font-mono`}>{pending.pcs}</td>
+                                                <td className={`${td} text-right font-mono`}>{pending.qty.toFixed(3)}</td>
+                                                <td className={`${td} text-right font-mono`}>{Number(job.issueKgs || 0).toFixed(3)}</td>
+                                                <td className={td}>{job.lrNo || lrOfPurchase.get(String(job.purchaseBillNo || '').trim().toUpperCase()) || ''}</td>
+                                                <td className={td}>{job.remark || ''}</td>
+                                                <td className={`${td} text-right font-mono`}>{Number(job.jobRate || 0) || 0}</td>
+                                                <td className={`${td} text-right font-mono`}>{Number(job.purchaseRate || 0) || ''}</td>
+                                                <td className="p-1.5">{job.purchaseBillNo || ''}</td>
                                              </tr>
                                           );
                                        })
                                     ) : (
                                        <tr>
-                                          <td colSpan="6" className="p-4 text-center text-slate-400 italic">No associated lots found.</td>
+                                          <td colSpan="12" className="p-4 text-center text-slate-400 italic">No pending challan for this party.</td>
                                        </tr>
                                     )}
                                  </tbody>

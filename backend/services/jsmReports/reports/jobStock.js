@@ -9,7 +9,7 @@
  * (Pcs / Qty / Kgs) that picks the column set, and tabs Party / Broker / Item / Book / Range.
  */
 const { loadJobworkStockRows } = require('../sources/jobworkStock');
-const { orderRows, inList, inDateRange } = require('../jcEngine');
+const { orderRows, inList, inDateRange, uniqueKeys } = require('../jcEngine');
 
 const ORDER1 = ['Register', 'Party', 'Broker', 'Item', 'Range'];
 const ORDER2 = ['None', 'Party', 'Broker', 'Item', 'Range'];
@@ -21,7 +21,6 @@ const VARIANT_PCS = { Register: 1, Party: 2, Broker: 2, Item: 2, Range: 2 };
 const X_COLUMN = { Register: 'XREGISTER', Party: 'XPARTY', Broker: 'XBROKER', Item: 'XITEM', Range: 'XRANGE' };
 const X_SOURCE = { XREGISTER: 'REGISTER', XPARTY: 'PARTY', XBROKER: 'BROKER', XITEM: 'ITEM', XRANGE: 'RANGE' };
 const LISTS = { parties: 'PARTY', brokers: 'BROKER', items: 'ITEM', books: 'REGISTER', ranges: 'RANGE' };
-const DUPLICATE_ORDER = 'A column has been specified more than once in the order by list. Columns in the order by list must be unique.';
 
 const pick = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
 
@@ -45,12 +44,8 @@ async function run(companyId, p = {}, deps = {}) {
 
   for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
 
-  const xs = [X_COLUMN[o1], o2 === 'None' ? null : X_COLUMN[o2]].filter(Boolean);
-  if (new Set(xs.map((x) => X_SOURCE[x])).size !== xs.length) {
-    const err = new Error(DUPLICATE_ORDER);
-    err.status = 400;
-    throw err;
-  }
+  // the same column twice (JSM's SQL refuses it) is grouped on once
+  const xs = uniqueKeys([X_COLUMN[o1], o2 === 'None' ? null : X_COLUMN[o2]], X_SOURCE);
 
   const withX = rows.map((r) => {
     const out = { ...r };
@@ -66,7 +61,7 @@ async function run(companyId, p = {}, deps = {}) {
       layout: 'JSM_VW_JOBWORK_STOCK_REPORT',
       variant: unit === 'Pcs' ? (VARIANT_PCS[o1] || 2) : 6,
       groupColumns: xs,
-      groupDisplays: [o1, o2].filter((o) => o && o !== 'None').map((o) => o.toUpperCase()),
+      groupDisplays: [o1, o2].filter((o) => o && o !== 'None').map((o) => o.toUpperCase()).slice(0, xs.length),
       primaryDetailColumn: 'XCO_ENT_NO',
       title: `${o1} Wise JobWork Stock Report`,
       period: `ISSUE DATE : FROM ${p.includeLastYear ? '(Including Last Year)' : (p.fromText || p.from || '')}  TO  ${p.toText || p.to || ''}`,

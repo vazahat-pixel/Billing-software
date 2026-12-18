@@ -77,7 +77,7 @@ function cellText(col, value) {
 }
 
 /**
- * @returns {Array<{type:'header'|'total'|'detail'|'grand', level?:number, cells:string[], style?:object}>}
+ * @returns {Array<{type:'header'|'note'|'total'|'detail'|'grand', level?:number, cells:string[], style?:object}>}
  */
 export function buildGridLines(rows, columns, grid) {
   const groups = (grid.groupColumns || []).slice(0, 3);
@@ -86,6 +86,23 @@ export function buildGridLines(rows, columns, grid) {
   const primary = grid.primaryDetailColumn || 'XNOTHING';
   const n = columns.length;
   const lines = [];
+  // JSM prints the party's address, city and broker under its group heading, and its ledger balance beside the name
+  // ("Party Name : X  L.Bal. 1200.00 DR"). Reports ask for them with groupNotes { level: [{ label, fields }] } and
+  // ledgerBal { level, field }.
+  const balanceOf = (level, row) => {
+    if (grid.ledgerBal?.level !== level) return '';
+    const v = Number(row[grid.ledgerBal.field] || 0);
+    return `   L.Bal. ${Math.abs(v).toFixed(2)}${v ? (v > 0 ? ' DR' : ' CR') : ''}`;
+  };
+  const addNotes = (level, row) => {
+    for (const note of grid.groupNotes?.[level] || []) {
+      const text = note.fields.map((f) => String(row[f] ?? '').trim()).filter(Boolean).join(' , ');
+      if (!text) continue;
+      const cells = new Array(n).fill('');
+      cells[0] = `${note.label ? `${note.label} : ` : '      '}${text}`;
+      lines.push({ type: 'note', level, cells });
+    }
+  };
   const blank = () => new Array(n).fill('');
   const acc = [new Array(n).fill(0), new Array(n).fill(0), new Array(n).fill(0), new Array(n).fill(0)];
   const counts = [0, 0];
@@ -133,7 +150,7 @@ export function buildGridLines(rows, columns, grid) {
         totalLine(`${displays[1] || ''}-TOTAL`, acc[2], 0, { background: 'white', fontWeight: 700 }, 2);
         acc[2] = new Array(n).fill(0);
       }
-      if (t1 !== prev[0]) {
+      if (groups[0] !== undefined && t1 !== prev[0]) {
         totalLine(`${displays[0] || ''}-TOTAL`, acc[1], counts[0], { background: 'white', fontWeight: 700 }, 1);
         acc[1] = new Array(n).fill(0);
         counts[0] = 0;
@@ -145,8 +162,9 @@ export function buildGridLines(rows, columns, grid) {
       if (t1 !== prev[0]) {
         prev[0] = t1;
         const cells = blank();
-        cells[0] = `${displays[0] || ''} - ${t1}`;
+        cells[0] = `${grid.plainHeads ? t1 : `${displays[0] || ''} - ${t1}`}${balanceOf(1, row)}`;
         lines.push({ type: 'header', level: 1, cells, style: { background: 'wheat', fontWeight: 700 } });
+        addNotes(1, row);
       }
     }
     if (groups[1]) {
@@ -154,8 +172,9 @@ export function buildGridLines(rows, columns, grid) {
       if (open2) {
         prev[1] = t2;
         const cells = blank();
-        cells[0] = `${displays[1] || ''} - ${t2}`;
+        cells[0] = `${displays[1] || ''} - ${t2}${balanceOf(2, row)}`;
         lines.push({ type: 'header', level: 2, cells, firstCellStyle: { background: 'beige' } });
+        addNotes(2, row);
         open2 = false;
       }
     }
@@ -179,6 +198,7 @@ export function buildGridLines(rows, columns, grid) {
     lines.push({ type: 'detail', cells, row });
     columns.forEach((c, i) => {
       if (c.kind !== 'N' || !c.total) return;
+      if (row.__noTotal) return; // a summary row of the report itself (a ledger's CLOSING BALANCE): shown, not added again
       if ((c.mode === 'S' && first === 1) || c.mode === 'D') {
         const v = Number(row[c.field] || 0);
         for (let k = 0; k < 4; k += 1) acc[k][i] += v;
@@ -189,12 +209,28 @@ export function buildGridLines(rows, columns, grid) {
   if (rows.length) {
     if (groups[2]) totalLine(`${displays[2] || ''}-TOTAL`, acc[3], 0, { background: 'aqua', fontWeight: 700 }, 3);
     if (groups[1]) totalLine(`${displays[1] || ''}-TOTAL`, acc[2], 0, { background: 'peachpuff', fontWeight: 700 }, 2);
-    totalLine(`${displays[0] || ''}-TOTAL`, acc[1], counts[0], { color: 'green' }, 1);
+    // a report with no group column has no group total line (only GRAND TOTAL)
+    if (groups[0] !== undefined) totalLine(`${displays[0] || ''}-TOTAL`, acc[1], counts[0], { color: 'green' }, 1);
     totalLine('GRAND TOTAL', acc[0], counts[1], { fontWeight: 700 }, 0, 'grand');
   } else {
     // JSM still draws the group total and GRAND TOTAL lines (all zero) on an empty report.
     if (groups[0] !== undefined) totalLine(`${displays[0] || ''}-TOTAL`, acc[1], 0, { color: 'green' }, 1);
     totalLine('GRAND TOTAL', acc[0], 0, { fontWeight: 700 }, 0, 'grand');
   }
-  return lines;
+  // Trial Balance (Single, no group total) prints its heads without a total line under each one, and a
+  // Diff.Amt line under the grand total when the two sides differ.
+  const out = lines.filter((l) => !(grid.hideGroupTotals && l.type === 'total') && !(grid.hideGrandTotal && l.type === 'grand'));
+  // "Linning Party Total" / "Linning Per Record": a rule above and below each total, and under every line
+  if (grid.lining) for (const l of out) if (l.type === 'total' || l.type === 'grand') l.style = { ...l.style, borderTop: '1.5px solid #000', borderBottom: '1.5px solid #000' };
+  if (grid.recordLines) for (const l of out) if (l.type === 'detail') l.style = { ...l.style, borderBottom: '1px solid #000' };
+  for (const f of grid.footerLines || []) {
+    const cells = blank();
+    cells[0] = f.label;
+    columns.forEach((c, i) => {
+      const v = f.values?.[c.field];
+      if (i && v !== undefined && v !== null && v !== '') cells[i] = formatNumber(v, c.dec ?? 2);
+    });
+    out.push({ type: 'grand', cells, style: { fontWeight: 700, color: '#b91c1c' } });
+  }
+  return out;
 }

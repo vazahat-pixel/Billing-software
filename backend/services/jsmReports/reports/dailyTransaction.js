@@ -24,7 +24,7 @@
  * REC_QTY stay at zero here as they do in JSM: they belong to the challan half of the view it
  * shares, and a cash voucher carries no quantity.
  */
-const { orderRows, inList, inDateRange, groupBy, round, MONTHS } = require('../jcEngine');
+const { orderRows, inList, inDateRange, groupBy, round, MONTHS, processBook } = require('../jcEngine');
 
 /** The Order By choices and the column each one gathers on. */
 const GROUP_FIELDS = {
@@ -52,19 +52,19 @@ function fieldOf(choice, fallback) {
   return { name, field: GROUP_FIELDS[name] };
 }
 
-/** dd/MM/yyyy, the week of the year and the quarter — JSM's DateWise, Weekly and Quaterly. */
+/** dd/MM/yyyy, the week by its Monday ("06-Apr"; JSM's DATEDIFF counts a Sunday into the next week) and the year's quarter ("1st" = Apr-Jun). */
 function dateParts(value) {
   const blank = { DATEWISE: '', WEEKLY: '', QUATERLY: '', MONTH_NAME: '', YEAR_NO: 0, MONTH_NO: 0 };
   if (!value) return blank;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return blank;
   const p = (n) => String(n).padStart(2, '0');
-  const firstOfYear = Date.UTC(d.getUTCFullYear(), 0, 1);
-  const week = Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - firstOfYear) / 604800000) + 1;
+  const monday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1 - (d.getUTCDay() || 0)));
   return {
     DATEWISE: `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`,
-    WEEKLY: `Week ${week}`,
-    QUATERLY: `Q${Math.floor(d.getUTCMonth() / 3) + 1}`,
+    WEEKLY: `${p(monday.getUTCDate())}-${MONTHS[monday.getUTCMonth()].slice(0, 3)}`,
+    QUATERLY: ['4th', '1st', '2nd', '3rd'][Math.floor(d.getUTCMonth() / 3)],
+    __WEEK: monday.getTime(),
     MONTH_NAME: MONTHS[d.getUTCMonth()],
     YEAR_NO: d.getUTCFullYear(),
     MONTH_NO: d.getUTCMonth() + 1,
@@ -76,6 +76,7 @@ function dateParts(value) {
  *   SALES (CR = net, ISS_QTY = TO_QTY1), PURCHASE (DR = net, REC_QTY = TO_QTY1), PROCESS_REC / WORK_REC (mill and job
  *   work bills: DR = net, REC_QTY = TO_REC_QTY), PROCESS_ISS / WORKS_ISS (challans: ISS_QTY only), CASHBANK_REC
  *   (CR = amount), CASHBANK_PAID (DR = amount), JVENTRY (GST journals: CR = the DR_AMOUNT, book = DR account, party = CR account).
+ *   Return bills (T_SL_RETU / T_PU_RETU) are not in JSM's view, so they are not listed here.
  */
 async function transactionRows(companyId, p) {
   const src = require('../sources/billRegister');
@@ -90,33 +91,34 @@ async function transactionRows(companyId, p) {
   const [sales, purchases, millBills, jobBills, vouchers, challans, notes, books] = await Promise.all([
     src.loadSalesRegisterRows(companyId), src.loadPurchaseRegisterRows(companyId),
     loadMillReceiptSummaryRows(companyId, 'millRec'), loadMillReceiptSummaryRows(companyId, 'jobRec'),
-    PaymentVoucher.find({ companyId, status: 'Posted' }).select('voucherNo date voucherType partyName amount bookName partyBank narration remark2 chequeNo').lean(),
-    Job.find({ companyId, status: { $ne: 'Cancelled' }, jsmCarried: { $ne: true } }).select('workKind processType challanNo jobCardNo issueDate issueQty workerId remark').populate('workerId', 'name').lean(),
-    DebitCreditNote.find({ companyId, isDeleted: { $ne: true } }).select('vNo noteNo date taxableAmount amount partyName accountHeadName jsmDrAccount jsmCrAccount narration').lean(),
+    PaymentVoucher.find({ companyId, status: 'Posted' }).select('voucherNo jsmSralNo date voucherType partyName amount bookName partyBank narration remark2 chequeNo').lean(),
+    Job.find({ companyId, status: { $ne: 'Cancelled' }, jsmCarried: { $ne: true } }).select('workKind processType challanNo jobCardNo issueDate issueQty workerId remark bookName').populate('workerId', 'name').lean(),
+    DebitCreditNote.find({ companyId, isDeleted: { $ne: true } }).select('vNo noteNo date taxableAmount amount partyName accountHeadName jsmDrAccount jsmCrAccount narration remark2').lean(),
     Book.find({ companyId, module: { $in: ['millIssue', 'jobIssue'] } }).select('name module').lean(),
   ]);
-  const bookOf = (m, fb) => books.find((x) => x.module === m)?.name || fb;
+  const bookOf = (j, job) => processBook(job ? 'Job' : 'Mill', j.bookName, books.find((x) => x.module === (job ? 'jobIssue' : 'millIssue')));
   const rows = [];
   const push = (o) => { if (inside(o.BILL_DATE)) rows.push({ CR_AMOUNT: 0, DR_AMOUNT: 0, ISS_QTY: 0, REC_QTY: 0, PARTY_BANK: '', CHQ_NO: '', REMARK_1: '', REMARK_2: '', ...o, ...dateParts(o.BILL_DATE) }); };
-  for (const b of sales) push({ TYPE: 'SALES', BILL_DATE: b.BILL_DATE, SRAL_NO: b.NCBILL_NO || b.SRAL_NO, BOOK: b.BOOK, AC_NAME: b.PARTY, CR_AMOUNT: round(b.NET_TOT), ISS_QTY: round(b.TO_QTY1 ?? b.TO_QTY) });
+  for (const b of sales) push({ TYPE: 'SALES', BILL_DATE: b.BILL_DATE, SRAL_NO: b.NCBILL_NO || b.SRAL_NO, BOOK: b.BOOK, AC_NAME: b.PARTY, CR_AMOUNT: round(b.NET_TOT), ISS_QTY: round(b.TO_QTY1 ?? b.TO_QTY), REMARK_1: b.REMARK_1 || '', REMARK_2: b.REMARK_2 || '' });
   for (const b of purchases) push({ TYPE: 'PURCHASE', BILL_DATE: b.BILL_DATE, SRAL_NO: b.SRAL_NO, BOOK: b.BOOK, AC_NAME: b.PARTY, DR_AMOUNT: round(b.NET_TOT), REC_QTY: round(b.TO_QTY1 ?? b.TO_QTY) });
   for (const [list, type] of [[millBills, 'PROCESS_REC'], [jobBills, 'WORK_REC']]) {
-    for (const b of list) push({ TYPE: type, BILL_DATE: b.BILL_DATE, SRAL_NO: b.NCBILL_NO, BOOK: b.BOOK, AC_NAME: b.MILL || b.PARTY, DR_AMOUNT: round(b.NET_TOT), REC_QTY: round(b.TO_REC_QTY) });
+    for (const b of list) push({ TYPE: type, BILL_DATE: b.BILL_DATE, SRAL_NO: b.SRAL_NO || b.NCBILL_NO, BOOK: b.BOOK, AC_NAME: b.MILL || b.PARTY, DR_AMOUNT: round(b.NET_TOT), REC_QTY: round(b.TO_REC_QTY) });
   }
   for (const j of challans) {
     const job = j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work');
-    push({ TYPE: job ? 'WORKS_ISS' : 'PROCESS_ISS', BILL_DATE: j.issueDate, SRAL_NO: j.challanNo || j.jobCardNo, BOOK: job ? bookOf('jobIssue', 'JOB ISSUE') : bookOf('millIssue', 'MILL ISSUE'),
-      AC_NAME: j.workerId?.name || '', ISS_QTY: round(j.issueQty) });
+    const [remark1 = '', remark2 = ''] = String(j.remark || '').split(/\r?\n/);
+    push({ TYPE: job ? 'WORKS_ISS' : 'PROCESS_ISS', BILL_DATE: j.issueDate, SRAL_NO: j.challanNo || j.jobCardNo, BOOK: bookOf(j, job),
+      AC_NAME: j.workerId?.name || '', ISS_QTY: round(j.issueQty), REMARK_1: remark1, REMARK_2: remark2 });
   }
   for (const v of vouchers) {
     const amount = round(Number(v.amount || 0));
     const rec = v.voucherType === 'Receipt';
-    push({ TYPE: rec ? 'CASHBANK_REC' : 'CASHBANK_PAID', BILL_DATE: v.date, SRAL_NO: v.voucherNo || '', BOOK: v.bookName || '', AC_NAME: v.partyName || '',
+    push({ TYPE: rec ? 'CASHBANK_REC' : 'CASHBANK_PAID', BILL_DATE: v.date, SRAL_NO: v.jsmSralNo && String(v.voucherNo).startsWith(`${v.jsmSralNo}/`) ? v.jsmSralNo : (v.voucherNo || ''), BOOK: v.bookName || '', AC_NAME: v.partyName || '',
       PARTY_BANK: v.partyBank || '', CHQ_NO: v.chequeNo || '', CR_AMOUNT: rec ? amount : 0, DR_AMOUNT: rec ? 0 : amount, REMARK_1: v.narration || '', REMARK_2: v.remark2 || '' });
   }
   for (const n of notes) {
     push({ TYPE: 'JVENTRY', BILL_DATE: n.date, SRAL_NO: n.vNo || n.noteNo, BOOK: n.jsmDrAccount || n.accountHeadName || '', AC_NAME: n.jsmCrAccount || n.partyName || '',
-      CR_AMOUNT: round(n.taxableAmount ?? n.amount), REMARK_1: n.narration || '' });
+      CR_AMOUNT: round(n.taxableAmount ?? n.amount), REMARK_1: n.narration || '', REMARK_2: n.remark2 || '' });
   }
   return rows;
 }
@@ -190,13 +192,13 @@ async function run(companyId, p = {}, deps = {}) {
   }
 
   const keys = ['ZGROUP1', by2.field ? 'ZGROUP2' : null].filter(Boolean);
-  const grouped = groupBy(levelled, keys, { sum: SUM, max: ['YEAR_NO', 'MONTH_NO'] });
+  const grouped = groupBy(levelled, keys, { sum: SUM, max: ['YEAR_NO', 'MONTH_NO', '__WEEK'] });
   for (const g of grouped) for (const f of SUM) g[f] = round(g[f]);
 
   return {
     // A month or a date gathers in calendar order; everything else in its own name's order.
     rows: orderRows(grouped, ['Month', 'DateWise', 'Quaterly', 'Weekly'].includes(by1.name)
-      ? [{ field: 'YEAR_NO', dir: 'asc', numeric: true }, { field: 'MONTH_NO', dir: 'asc', numeric: true }, ...keys]
+      ? [{ field: 'YEAR_NO', dir: 'asc', numeric: true }, { field: 'MONTH_NO', dir: 'asc', numeric: true }, ...(by1.name === 'Weekly' ? [{ field: '__WEEK', dir: 'asc', numeric: true }] : []), ...keys]
       : keys),
     grid: {
       layout: 'JSM_VW_DAILY_TRANS_SUMMARY',
@@ -218,4 +220,4 @@ async function options(companyId) {
   return { parties: u('AC_NAME'), books: u('BOOK'), types: u('TYPE') };
 }
 
-module.exports = { run, options };
+module.exports = { run, options, dateParts };

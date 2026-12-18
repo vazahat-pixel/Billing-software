@@ -51,11 +51,18 @@ async function run(companyId, p = {}, deps = {}) {
   rows = inList(rows, 'ITEM_NAME', p.items);
   rows = inList(rows, 'GRIT_NAME', p.categories);
 
-  const keys = byCategory ? ['GRIT_NAME'] : ['ITEM_NAME'];
+  const keys = byCategory ? (p.summary ? ['GRIT_NAME', 'ITEM_NAME'] : ['GRIT_NAME']) : ['ITEM_NAME'];
   if (!p.summary) keys.push('__day');
   const grouped = groupBy(rows, keys, { sum: FIELDS }, (first) => ({ ITEM_NAME: first.ITEM_NAME, GRIT_NAME: first.GRIT_NAME }))
     .map((g) => {
-      const o = { ITEM_NAME: byCategory ? g.GRIT_NAME : g.ITEM_NAME, GRIT_NAME: g.GRIT_NAME, BILLDATE: p.summary ? null : g.__day };
+      const displayItem = byCategory && !p.summary ? g.GRIT_NAME : g.ITEM_NAME;
+      const o = {
+        ITEM_NAME: displayItem,
+        GRIT_NAME: g.GRIT_NAME,
+        BILLDATE: p.summary ? null : g.__day,
+        GROUP1: p.summary ? (byCategory ? g.GRIT_NAME : '') : displayItem,
+        GROUP2: p.summary ? g.ITEM_NAME : String(g.__day || '').slice(0, 10).split('-').reverse().join('/'),
+      };
       for (const f of FIELDS) o[f] = round(g[f] || 0);
       o.ML_NET_QTY = 0; // JSM_VW_STOCK_DETAIL_MILL: CASE ... THEN 0 ELSE 0 — always 0
       o.CL_QTY = closing(o);
@@ -64,14 +71,17 @@ async function run(companyId, p = {}, deps = {}) {
     .filter((r) => !p.summary || FIELDS.some((f) => r[f] !== 0) || r.CL_QTY !== 0);
 
   const noun = byCategory ? 'Category' : 'Item';
+  const groupColumns = p.summary ? (byCategory ? ['GROUP1'] : []) : ['GROUP1'];
+  const groupDisplays = p.summary ? (byCategory ? ['CATEGORY'] : []) : [byCategory ? 'CATEGORY' : 'ITEM NAME'];
+  const order = byCategory ? ['GRIT_NAME', 'ITEM_NAME', ...(p.summary ? [] : ['BILLDATE'])] : ['ITEM_NAME', ...(p.summary ? [] : ['BILLDATE'])];
   return {
-    rows: orderRows(grouped, ['ITEM_NAME', ...(p.summary ? [] : ['BILLDATE'])]),
+    rows: orderRows(grouped, order),
     grid: {
       layout: 'JSM_VW_STOCK_MILL',
       variant: p.summary ? (byCategory ? 2 : 1) : 3,
-      groupColumns: p.summary ? [] : ['ITEM_NAME'],
-      groupDisplays: p.summary ? [] : [byCategory ? 'GRIT_NAME' : 'ITEM_NAME'],
-      captions: {},
+      groupColumns,
+      groupDisplays,
+      captions: { GROUP2: p.summary ? 'ITEM NAME' : 'B.DATE' },
       title: p.summary ? `${noun} Wise Grey At Mill Stock Reports` : `${noun} + Date Wise Grey At Mill Stock Reports`,
       period: `PERIOD : From ${p.fromText || p.from || ''}  To  ${p.toText || p.to || ''}`,
       pageWise: false,
@@ -79,8 +89,14 @@ async function run(companyId, p = {}, deps = {}) {
   };
 }
 
-async function options() {
-  return {};
+async function options(companyId, deps = {}) {
+  const Item = deps.Item || require('../../../models/Item');
+  const items = await Item.find({ companyId }).select('name category categoryLabel group').lean();
+  const u = (vals) => [...new Set(vals.filter((v) => String(v ?? '').trim()))].sort((a, b) => String(a).localeCompare(String(b)));
+  return {
+    items: u(items.map((i) => i.name)),
+    categories: u(items.map((i) => i.categoryLabel || i.category || i.group)),
+  };
 }
 
 module.exports = { run, options };

@@ -16,6 +16,22 @@ function isBlank(v) {
 }
 
 /** SQL Server default collation (Latin1_General_CI_AS): case-insensitive, NULL first, trailing spaces ignored. */
+/** "7/98" < "17/98" < "133": runs of digits compare as numbers, the rest as text. */
+function naturalCompare(a, b) {
+  const ra = a.match(/\d+|\D+/g) || [];
+  const rb = b.match(/\d+|\D+/g) || [];
+  for (let i = 0; i < Math.min(ra.length, rb.length); i += 1) {
+    const x = ra[i]; const y = rb[i];
+    const dx = /^\d/.test(x); const dy = /^\d/.test(y);
+    if (dx && dy) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d;
+      if (x.length !== y.length) return x.length - y.length; // "07" after "7"
+    } else if (x !== y) return x < y ? -1 : 1;
+  }
+  return ra.length - rb.length;
+}
+
 function sqlCompare(a, b) {
   const an = a === null || a === undefined;
   const bn = b === null || b === undefined;
@@ -26,6 +42,9 @@ function sqlCompare(a, b) {
   const sb = String(b).replace(/\s+$/, '');
   const ua = sa.toUpperCase();
   const ub = sb.toUpperCase();
+  // numbers held as text (bill / serial / challan no "7", "17/98", "133GST") go in number order, not
+  // character order: 7 before 17 before 133 (the owner wants every report ascending)
+  if (/^\d/.test(ua) && /^\d/.test(ub)) return naturalCompare(ua, ub);
   if (ua < ub) return -1;
   if (ua > ub) return 1;
   return 0;
@@ -105,6 +124,18 @@ function dayKey(v) {
  * GROUP BY groupFields with SUM / AVG / MAX aggregates.
  * AVG follows SQL: mean of the non-null values in the group.
  */
+/** ORDER BY keys with a column named twice kept once (Register + Register, DateWise over a date tie-break). */
+function uniqueKeys(keys, source = {}) {
+  const seen = new Set();
+  return keys.filter(Boolean).filter((k) => {
+    const f = typeof k === 'string' ? k : k.field;
+    const base = source[f] || f;
+    if (seen.has(base)) return false;
+    seen.add(base);
+    return true;
+  });
+}
+
 function groupBy(rows, groupFields, { sum = [], avg = [], max = [] } = {}, select = () => ({})) {
   const groups = new Map();
   for (const r of rows) {
@@ -141,7 +172,20 @@ const isJobWork = (j) => j.workKind === 'Job' || (!j.workKind && j.processType =
 /** Keep only the challans belonging to one side. kind: 'Job' | 'Mill'. */
 const ofKind = (jobs, kind) => jobs.filter((j) => (kind === 'Job' ? isJobWork(j) : !isJobWork(j)));
 
+/**
+ * JSM keeps one book for a mill's challans and bills (PROCESS CHARGE) and one for job work (JOBWORK BOOK). A challan
+ * or bill prints the book it was entered in; the company's own Book record, then JSM's name, stand in when none is kept.
+ */
+const JSM_BOOK = { Mill: 'PROCESS CHARGE', Job: 'JOBWORK BOOK' };
+const processBook = (kind, own, book) => String(own || '').trim() || book?.name || JSM_BOOK[kind];
+
+/** The item a challan shows. JSM leaves it blank when the challan names none; the import holds such challans under "(NO ITEM)". */
+const itemLabel = (name) => (/^\(NO ITEM\)/i.test(String(name || '').trim()) ? '' : (name || ''));
+
+/** JSM's SRAL_NO of a mill / job work bill: what the import kept, else the receipt's own serial. */
+const billSerial = (...values) => String(values.find((v) => String(v ?? '').trim() && String(v).trim() !== '0') ?? '').trim();
+
 module.exports = {
-  MONTHS, round, isBlank, sqlCompare, orderRows, inList, inDateRange, dayKey, groupBy, monthName,
-  isJobWork, ofKind,
+  uniqueKeys, MONTHS, round, isBlank, sqlCompare, orderRows, inList, inDateRange, dayKey, groupBy, monthName,
+  isJobWork, ofKind, JSM_BOOK, processBook, itemLabel, billSerial,
 };

@@ -148,7 +148,7 @@ test('TDS party / monthly report: party groups, month order by number, summary t
   const party = await rpt.run('507f1f77bcf86cd799439011', { ...base, mode: 'P' }, { rows });
   assert.deepEqual(party.rows.map((r) => r.PARTY), ['A', 'A', 'B']);
   const month = await rpt.run('507f1f77bcf86cd799439011', { ...base, mode: 'M', summary: true }, { rows });
-  assert.deepEqual(month.rows.map((r) => [r.MONTH, r.TDS_AMT]), [['July', 10], ['August', 2]]);
+  assert.deepEqual(month.rows.map((r) => [r.MONTH, r.TDS_AMT]), [['July - 2026', 10], ['August - 2026', 2]]);
   const heads = await rpt.run('507f1f77bcf86cd799439011', { ...base, mode: 'P', byHead: true, accounts: ['194C'] }, { rows });
   assert.equal(heads.rows.length, 3);
 });

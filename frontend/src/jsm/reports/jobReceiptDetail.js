@@ -1,4 +1,5 @@
 import { detailConfig } from './detailConfig';
+import { RECEIPT_SUM_COLUMNS, receiptExtras } from './processReceiptDetail';
 
 /** JSM Reports › JobWork Reports › Receipt Detail (Rpt_JobWork_Receipt_Detail). */
 const base = detailConfig({
@@ -8,4 +9,8 @@ const base = detailConfig({
   },
   defaults: { cbo_unit: 'Pcs' },
 });
-export default { ...base, toParams: (s) => ({ ...base.toParams(s), unit: s.cbo_unit }) };
+export default {
+  ...base,
+  fallbackColumns: { JSM_VW_JOBWORK_RECEIPT_SUM_REPORT: RECEIPT_SUM_COLUMNS },
+  toParams: (s) => ({ ...base.toParams(s), unit: s.cbo_unit, ...receiptExtras(s) }),
+};

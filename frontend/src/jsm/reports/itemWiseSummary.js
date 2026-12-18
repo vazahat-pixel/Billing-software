@@ -8,6 +8,8 @@ import { toIsoDate } from '../winforms.js';
 function itemWiseConfig(form) {
   return {
     form,
+    // Category Wise opens JSM's tick-list window for the lists its choice names (cbo_category_Leave)
+    categoryPicks: true,
     lists: { ListView0: 'parties', ListView1: 'brokers', ListView2: 'books', ListView3: 'items' },
     defaults: ({ fyFrom, fyTo }) => ({
       txt_bill_dt_from: fyFrom,
@@ -24,6 +26,7 @@ function itemWiseConfig(form) {
       to: toIsoDate(s.txt_bill_dt_to),
       fromText: s.txt_bill_dt_from,
       toText: s.txt_bill_dt_to,
+      orderBy: s.cbo_OrderBy,
       category: s.cbo_category,
       monthWise: Boolean(s.CheckBox_Month),
       printout: s.cbo_printout,

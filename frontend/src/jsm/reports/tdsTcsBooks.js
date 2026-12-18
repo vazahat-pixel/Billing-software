@@ -88,7 +88,7 @@ const tdsPartyMonth = (key, mode) => ({
   form: key,
   blueprintForm: 'Rpt_Tds2_Prty_Mnth_Wise',
   apiForm: 'Rpt_Tds2_Prty_Mnth_Wise',
-  title: mode === 'M' ? 'Month Wise Report' : 'Party Wise Report',
+  title: mode === 'M' ? 'Party Wise Monthly Report' : 'Party Wise Report',
   lists: {},
   dynamicLists: (s, o) => ({ lst_vw1: s.Rdbtn_A2 ? (o.heads || []) : (o.parties || []) }),
   runButtons: ['btn_screen', 'btn_print', 'btn_word'],

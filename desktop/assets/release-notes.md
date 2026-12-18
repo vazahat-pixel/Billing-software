@@ -1,3 +1,12 @@
+- v1.0.30:
+  - Import several JSM years at once: accounts renumbered by JSM are matched by name, last-year bills and challans are not imported twice, each year opens with JSM's own opening balances (year closing), purchase returns come in.
+  - Trial Balance, Balance Sheet, P&L, ledgers, outstanding, age, registers, GSTR-1/3B, cash/bank and stock match JSM on a 4-year import.
+  - Ledger Interest and Confirmation of Account print as JSM's typed page; ledger grand total no longer counts the closing balance twice.
+  - Stock Mts Report opens JSM's own screen and matches Finish Stock; mill stock closing fixed.
+  - TDS Entry and Debit/Credit Note open on the last saved entry, TDS shows Serial No and REF as JSM.
+  - Purchase screen lists every bill of the book with JSM's serial numbers (it showed only the latest 100).
+  - Sales: a line cannot move on without an item. Job Receive: Add / Less / Other Less take a % as JSM.
+  - Monthly Sales by party, Opening Balance of the current year, Missing Series, Debtors outstanding unadjusted entries, Mill Receipt Lot No / LR No.
 - v1.0.29:
   - Full Excel Migration: bring a whole company from Tally, Busy, Marg or any software with one Excel template. A wrong or unclear row stops the import and shows the sheet and row.
   - Report dates follow the year chosen with Change Year (F2), as JSM: From is its first day, To is today, or the last day of a finished year.

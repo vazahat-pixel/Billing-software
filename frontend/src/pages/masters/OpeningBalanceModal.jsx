@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Modal from '../../components/ui/Modal';
 import useStore from '../../store/useStore';
+import { stage3Api } from '../../api/stage3.api';
+import { accountingApi } from '../../api/accounting.api';
 import { notifySuccess, notifyError, notifyWarning } from '../../utils/notify';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -9,41 +11,61 @@ const drCr = (t) => (String(t || '').toUpperCase().startsWith('C') ? 'Cr' : 'Dr'
 /**
  * JSM Tran_Op_Bal: every account in one grid — GROUP, AC CODE, AC ID, ACCOUNT, STATION, OP.BAL,
  * DR/CR — with DEBIT / CREDIT / DIFF totals, so the opening balances can be checked to tally
- * before work starts. Saves only the rows that changed (party openingBalance / openingBalanceType).
+ * before work starts. Saves only the rows that changed.
  */
-const OpeningBalanceModal = ({ isOpen, onClose, readOnly = false }) => {
-  const { parties, fetchParties, updateParty } = useStore();
+const OpeningBalanceModal = ({ isOpen, onClose, readOnly: readOnlyProp = false }) => {
+  const { parties, fetchParties, updateParty, ledgers, fetchLedgers } = useStore();
   const [edits, setEdits] = useState({});
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [saving, setSaving] = useState(false);
+  // company imported from several JSM years: each account's opening of the current year (JSM's OP_BAL of that year)
+  const [yearOpen, setYearOpen] = useState(null);
+  const readOnly = readOnlyProp || Boolean(yearOpen); // that opening comes from JSM's year closing: shown here, not edited
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let live = true;
+    setYearOpen(null);
+    accountingApi.yearOpening().then((d) => { if (live) setYearOpen(d?.balances || null); }).catch(() => {});
+    return () => { live = false; };
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
       fetchParties();
+      fetchLedgers();
       setEdits({});
       setSearch('');
       setGroupFilter('');
     }
-  }, [isOpen, fetchParties]);
+  }, [isOpen, fetchParties, fetchLedgers]);
 
-  const rows = useMemo(() => (parties || [])
-    .map((p) => {
-      const id = String(p._id || p.id);
-      const e = edits[id] || {};
-      return {
-        id,
-        group: p.group || '',
-        acCode: p.accd ?? '',
-        acId: p.connectedCode || '',
-        name: p.name || '',
-        station: p.city || '',
-        opBal: e.opBal ?? String(p.openingBalance ?? 0),
-        opType: e.opType ?? drCr(p.openingBalanceType),
-        changed: !!edits[id],
-      };
-    })
-    .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name)), [parties, edits]);
+  // JSM keeps the opening balance on every account (MST_AC_MAST.OP_BAL), not only parties: Cash,
+  // GST, capital and loan accounts carry openings too. So the grid is built from the ledger master
+  // (one per account, party ledgers linked by linkedPartyId) — otherwise DEBIT/CREDIT never tally.
+  const rows = useMemo(() => {
+    const partyById = new Map((parties || []).map((p) => [String(p._id || p.id), p]));
+    return (ledgers || [])
+      .filter((l) => !l.isDeleted && (l.code || Number(l.openingBalance) || l.linkedPartyId))
+      .map((l) => {
+        const id = String(l._id || l.id);
+        const p = l.linkedPartyId ? partyById.get(String(l.linkedPartyId)) : null;
+        const e = edits[id] || {};
+        return {
+          id,
+          partyId: p ? String(p._id || p.id) : null,
+          group: l.jsmHead || l.subGroup || p?.group || l.group || '',
+          acCode: l.code ?? p?.accd ?? '',
+          acId: p?.connectedCode || '',
+          name: l.name || p?.name || '',
+          station: p?.city || '',
+          opBal: e.opBal ?? (yearOpen ? String(Math.abs(Number(yearOpen[id]) || 0)) : String(l.openingBalance ?? 0)),
+          opType: e.opType ?? (yearOpen ? ((Number(yearOpen[id]) || 0) < 0 ? 'Cr' : 'Dr') : drCr(l.openingBalanceType)),
+          changed: !!edits[id],
+        };
+      })
+      .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+  }, [ledgers, parties, edits, yearOpen]);
 
   const groups = useMemo(() => [...new Set(rows.map((r) => r.group).filter(Boolean))].sort(), [rows]);
   const q = search.trim().toLowerCase();
@@ -70,12 +92,16 @@ const OpeningBalanceModal = ({ isOpen, onClose, readOnly = false }) => {
       for (const id of changedIds) {
         const r = rows.find((x) => x.id === id);
         if (!r) continue;
-        await updateParty(id, { openingBalance: Number(r.opBal) || 0, openingBalanceType: r.opType });
+        const body = { openingBalance: Number(r.opBal) || 0, openingBalanceType: r.opType };
+        // Party accounts: save on the party (it keeps its linked ledger in step). Other accounts: the ledger itself.
+        if (r.partyId) await updateParty(r.partyId, body);
+        else await stage3Api.coaUpdateLedger(id, body);
         done += 1;
       }
       notifySuccess(`Opening balance saved for ${done} account${done === 1 ? '' : 's'}`);
       setEdits({});
       fetchParties();
+      fetchLedgers();
     } catch (err) {
       notifyError(err, `Saved ${done} of ${changedIds.length}; the rest failed`);
     } finally {
@@ -188,6 +214,7 @@ const OpeningBalanceModal = ({ isOpen, onClose, readOnly = false }) => {
             </span>
           </div>
           <div className="flex gap-2">
+            {yearOpen && <span className="text-[11px] text-slate-600 self-center">Opening of the current year, as JSM closed the year before (several years imported)</span>}
             {changedIds.length > 0 && <span className="text-[11px] text-amber-700 self-center">{changedIds.length} changed</span>}
             {!readOnly && (
               <button type="button" className="classic-erp-btn btn-blue font-bold" data-action="save" data-enter-save="true" onClick={handleSave} disabled={saving || !changedIds.length}>

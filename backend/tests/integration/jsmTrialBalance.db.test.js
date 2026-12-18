@@ -74,8 +74,40 @@ test.describe('JSM Trial Balance on a real database', () => {
     assert.ok(byHead['BANK BALANCE']?.includes('HDFC BANK'));
   });
 
-  test('refuses an uncaptured B/C layout rather than guessing it', async () => {
+  test('1-Double: credit balances under LIABILITIES, debit balances under ASSETS, totals agree', async () => {
     const report = jsmReports.get('Rpt_Trail_Bal_101');
-    await assert.rejects(() => report.run(String(ids.companyId), { format: '1', orderBy: '1' }), /not captured/);
+    const r = await report.run(String(ids.companyId), { to: '2027-03-31', format: '1', orderBy: '2' });
+    assert.equal(r.left.title, 'LIABILITIES');
+    assert.equal(r.right.title, 'ASSETS');
+    const names = (side) => side.lines.filter((l) => l.type === 'detail').map((l) => l.label);
+    assert.deepEqual(names(r.left), ['ANIL BROKER', 'LALA SUPPLIER', 'SHREE VASUDEV']);
+    assert.deepEqual(names(r.right), ['HDFC BANK', 'MAHESH TEX']);
+    const grand = (side) => side.lines.find((l) => l.type === 'grand').value;
+    assert.equal(grand(r.left), 6000);
+    assert.equal(grand(r.right), 6000);
+  });
+
+  test('5-Double Group: each head with its total', async () => {
+    const report = jsmReports.get('Rpt_Trail_Bal_101');
+    const r = await report.run(String(ids.companyId), { to: '2027-03-31', format: '5' });
+    assert.ok(r.right.lines.some((l) => l.type === 'header' && l.label === 'SUNDRY DEBTORS'));
+    assert.ok(r.right.lines.some((l) => l.type === 'total' && l.group === 'SUNDRY DEBTORS' && l.value === 4000));
+  });
+
+  test('4-Summary: opening, period debit/credit and closing per account', async () => {
+    const report = jsmReports.get('Rpt_Trail_Bal_101');
+    const r = await report.run(String(ids.companyId), { from: '2026-04-01', to: '2027-03-31', format: '4' });
+    assert.equal(r.grid.layout, 'JSM_VW_TR_BAL_SUMMARY');
+    const cust = r.rows.find((x) => x.AC_NAME === 'MAHESH TEX');
+    assert.equal(cust.TR_DEBIT, 4000);
+    assert.equal(cust.CL_DR, 4000);
+  });
+
+  test('the head tick list keeps only the ticked heads', async () => {
+    const report = jsmReports.get('Rpt_Trail_Bal_101');
+    const r = await report.run(String(ids.companyId), { to: '2027-03-31', format: '2', heads: ['SUNDRY DEBTORS'] });
+    assert.deepEqual(r.rows.map((x) => x.AC_NAME), ['MAHESH TEX']);
+    const opts = await report.options(String(ids.companyId));
+    assert.ok(opts.heads.includes('SUNDRY DEBTORS'));
   });
 });

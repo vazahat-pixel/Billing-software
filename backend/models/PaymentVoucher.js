@@ -7,6 +7,8 @@ const PaymentVoucherSchema = new mongoose.Schema({
     required: true,
     index: true
   },
+  /** JSM import: the voucher's own JSM serial, when voucherNo had to be made unique ("1/10"); shown by the Daily Transaction report. */
+  jsmSralNo: { type: String, default: undefined },
   voucherNo: {
     type: String,
     required: true

@@ -12,6 +12,8 @@ const write = requirePermission('accounting', 'create');
 // Ledger Routes
 router.post('/ledgers', write, accountingController.createLedger);
 router.get('/ledgers', read, accountingController.listLedgers);
+// the opening of the current year of a company imported from several JSM years (null for any other company)
+router.get('/ledgers/year-opening', read, accountingController.yearOpening);
 router.get('/ledgers/:id/statement', read, accountingController.getLedgerStatement);
 
 // Payment & Receipt Voucher Routes

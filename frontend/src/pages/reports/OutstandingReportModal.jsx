@@ -7,6 +7,7 @@ import { downloadCsv, fmtAmt, fmtDate } from '../../utils/reportExport';
 import { ErpBusyOverlay } from '../../components/ui/loaders';
 import { openWhatsAppShare } from '../../utils/invoiceHelpers';
 import { monthOptions } from '../../jsm/JsmMonthPicker';
+import { findNextCell, tableCells } from '../../utils/reportFind';
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 const todayDMY = () => {
@@ -220,6 +221,25 @@ const OutstandingReportModal = ({
   const [colSetOpen, setColSetOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const findRef = useRef(null);
+  // JSM's Find box: Enter puts the cursor on the next cell (downwards) that has the text; nothing is filtered out
+  const resultTableRef = useRef(null);
+  const findHit = useRef(null);
+  const [findMsg, setFindMsg] = useState('');
+  const markHit = (cell) => {
+    document.querySelectorAll('.jsm-find-hit').forEach((el) => el.classList.remove('jsm-find-hit'));
+    if (cell) { cell.classList.add('jsm-find-hit'); cell.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  };
+  const findNextInResult = () => {
+    const body = resultTableRef.current?.tBodies?.[0];
+    const next = findNextCell(tableCells(body), findQuery, findHit.current);
+    findHit.current = next;
+    if (!next) { markHit(null); setFindMsg('Not found below — Enter searches again from the top'); return; }
+    setFindMsg('');
+    const tr = body.rows[next.row];
+    markHit(tr?.cells?.[next.col]);
+    const billIdx = Array.from(document.querySelectorAll('.jsm-bill-data-row')).indexOf(tr);
+    if (billIdx >= 0) setSelectedResultIdx(billIdx);
+  };
   const tableRef = useRef(null);
   const searchRef = useRef(null);
 
@@ -401,20 +421,32 @@ const OutstandingReportModal = ({
 
   /* ── Keyboard: list → Ok, JSM style ── */
   const okRef = useRef(null);
-  // Enter on the list / its search box: with something typed it ticks the highlighted row (and clears the
-  // search for the next name); with nothing typed the cursor goes to Ok, where Enter runs the report.
+  const groupRefs = [useRef(null), useRef(null), useRef(null)];
+  // Enter on the list / its search box: with something typed it ticks the highlighted row; either way the cursor
+  // goes on to GroupBy 1 → 2 → 3 → Ok (client, 17/12/2026). Space ticks more names without leaving the list.
   const listEnter = () => {
     if (quickFilter.trim()) {
       const row = activeList[focusedRowIndex];
       if (!row) return; // nothing matches: stay and let the user correct the search
-      toggleRow(rk(row));
+      if (!selected[activeTab]?.has(rk(row))) toggleRow(rk(row));
       setQuickFilter('');
       setFocusedRowIndex(0);
-      searchRef.current?.focus();
-      return;
     }
-    okRef.current?.focus();
+    (groupRefs[0].current || okRef.current)?.focus();
   };
+  // GroupBy 1 → 2 → 3 → Ok, one Enter each; ↑ / ↓ change the choice.
+  const groupNext = (i) => (groupRefs[i + 1]?.current || okRef.current)?.focus();
+  const groupKeyProps = (i) => ({
+    ref: groupRefs[i],
+    'data-enter-nav': 'off',
+    onKeyDown: (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey) (groupRefs[i - 1]?.current || searchRef.current)?.focus();
+      else groupNext(i);
+    },
+  });
   // ← / → on the list (or on an empty search box) move between the Party / Broker / Station … tabs
   const switchTab = (dir) => {
     const i = TABS.findIndex((t) => t.key === activeTab);
@@ -567,7 +599,6 @@ const OutstandingReportModal = ({
     const empty = { groups: new Map(), grand: { billAmt: 0, paidAmt: 0, goodsRtn: 0, addLess: 0, balance: 0 }, count: 0 };
     if (!rows) return empty;
     const dims = [groupBy1, groupBy2, groupBy3].filter((d) => d && d !== 'None');
-    const q = findQuery.trim().toLowerCase();
 
     const flat = [];
     for (const party of rows) {
@@ -586,10 +617,6 @@ const OutstandingReportModal = ({
           balance: Number(inv.outstanding || inv.balance || 0),
           days: Number(inv.ageDays || inv.days || 0),
         };
-        if (q) {
-          const hay = [rec.co, rec.billNo, rec.billAmt, rec.balance, rec.days, party.partyName, party.name].join(' ').toLowerCase();
-          if (!hay.includes(q)) continue;
-        }
         flat.push(rec);
       }
     }
@@ -607,6 +634,16 @@ const OutstandingReportModal = ({
       }
     }
 
+    // JSM: `order by <group>, A.PARTY, A.Q_TYPE, A.BILL_DATE, A.BILL_NO …` — under each heading last year's bills
+    // first, then this year's, then the unadjusted entries; each by date, then bill number (7 before 17).
+    const fyStart = fyStartISO();
+    const day = (r) => { const d = r.billDate ? new Date(r.billDate) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : ''; };
+    const qType = (r) => (r.unadjusted ? 3 : (day(r) && day(r) < fyStart ? 1 : 2));
+    const byJsm = (a, b) => String(a.party?.partyName || a.party?.name || '').localeCompare(String(b.party?.partyName || b.party?.name || ''))
+      || (qType(a) - qType(b))
+      || day(a).localeCompare(day(b))
+      || String(a.billNo).localeCompare(String(b.billNo), undefined, { numeric: true, sensitivity: 'base' });
+    for (const recs of groups.values()) recs.sort(byJsm);
     const sorted = new Map([...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])));
     for (const recs of sorted.values()) {
       for (const r of recs) {
@@ -619,7 +656,7 @@ const OutstandingReportModal = ({
     }
 
     return { groups: sorted, grand, count: flat.length };
-  }, [rows, groupBy1, groupBy2, groupBy3, findQuery, companyCode]);
+  }, [rows, groupBy1, groupBy2, groupBy3, companyCode]);
 
   const sumGroup = (recs) =>
     recs.reduce(
@@ -1187,6 +1224,7 @@ const OutstandingReportModal = ({
                     <span className="jsm-ctrl-label">GroupBy 1</span>
                     <select
                       {...groupSelectProps('g1', groupBy1, setGroupBy1)}
+                      {...groupKeyProps(0)}
                       className="jsm-select jsm-ctrl-select"
                     >
                       {GROUP_BY_OPTIONS.map((o) => (
@@ -1202,6 +1240,7 @@ const OutstandingReportModal = ({
                     <span className="jsm-ctrl-label">GroupBy 2</span>
                     <select
                       {...groupSelectProps('g2', groupBy2, setGroupBy2)}
+                      {...groupKeyProps(1)}
                       className="jsm-select jsm-ctrl-select"
                     >
                       {GROUP_BY_OPTIONS.map((o) => (
@@ -1217,6 +1256,7 @@ const OutstandingReportModal = ({
                     <span className="jsm-ctrl-label">GroupBy 3</span>
                     <select
                       {...groupSelectProps('g3', groupBy3, setGroupBy3)}
+                      {...groupKeyProps(2)}
                       className="jsm-select jsm-ctrl-select"
                     >
                       {GROUP_BY_OPTIONS.map((o) => (
@@ -1354,11 +1394,18 @@ const OutstandingReportModal = ({
                 <input
                   ref={findRef}
                   type="text"
-                  placeholder="F3 — party / bill / amount…"
+                  placeholder="F3 Find — Enter = next match below"
+                  aria-label="Find in report"
+                  data-enter-nav="off"
                   value={findQuery}
-                  onChange={(e) => setFindQuery(e.target.value)}
+                  onChange={(e) => { setFindQuery(e.target.value); findHit.current = null; setFindMsg(''); markHit(null); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); findNextInResult(); }
+                    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFindQuery(''); findHit.current = null; setFindMsg(''); markHit(null); e.currentTarget.blur(); }
+                  }}
                   className="jsm-input jsm-find-input"
                 />
+                {findMsg && <span style={{ color: '#b91c1c', fontWeight: 600, fontSize: 11 }}>{findMsg}</span>}
 
                 <div className="jsm-colset-wrap">
                   <button
@@ -1403,7 +1450,7 @@ const OutstandingReportModal = ({
 
               {/* Grid Output */}
               <div className={`jsm-grid-container ${tableMode ? 'jsm-no-maxh' : ''}`}>
-                <table className="jsm-grid-table">
+                <table className="jsm-grid-table" ref={resultTableRef}>
                   <thead>
                     <tr>
                       {visCols.map((c) => (
@@ -2052,6 +2099,7 @@ const jsmCss = `
   color: #fff;
   border-color: #000088;
 }
+.jsm-find-hit { outline: 2px solid #2563eb; outline-offset: -2px; background: #fff3a8 !important; }
 .jsm-find-input {
   width: 150px;
 }

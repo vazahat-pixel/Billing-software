@@ -43,7 +43,8 @@ describe('JSM Process Stock report', () => {
     assert.deepEqual((await run({ status: '3-All', processType: '3-Re-Finish' })).rows.map((r) => r.NCCHLN_NO), ['4']);
   });
 
-  it('the same column twice in GroupBy is refused as JSM does', async () => {
-    await assert.rejects(run({ orderBy1: 'Mill', orderBy2: 'Mill' }), /more than once/);
+  it('the same column twice in GroupBy is grouped once (JSM\'s SQL refuses it; here the report still opens)', async () => {
+    const r = await run({ orderBy1: 'Mill', orderBy2: 'Mill' });
+    assert.deepEqual(r.grid.groupColumns, ['XMILL']);
   });
 });

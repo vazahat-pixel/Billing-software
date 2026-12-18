@@ -112,7 +112,8 @@ function mapBill(doc, o) {
     CO_SHORT: o.coShort,
     ENT_NO: String(doc._id),
     CO_ENT_NO: `${doc._id}${o.coShort}`,
-    SRAL_NO: doc.invoiceNo || '',
+    // a purchase imported from JSM keeps JSM's own serial; ours is "1/149" when two years' bills share a number
+    SRAL_NO: !isSales && Number(doc.jsmSralNo) > 0 ? String(doc.jsmSralNo) : (doc.invoiceNo || ''),
     NCBILL_NO: isSales ? (doc.invoiceNo || '') : (doc.supplierInvoiceNo || ''),
     // the supplier's bill number as filed on the GST portal, when it differs (JSM ORD_NO; 2B matching)
     A2_BILLNO: isSales ? '' : (doc.portalBillNo || ''),
@@ -130,6 +131,8 @@ function mapBill(doc, o) {
     TYPE: party?.type || '',
     GST_RATE: round(Number(doc.totalGstPer ?? doc.gstPer ?? 0)),
     TRANSPORT: doc.transport || '',
+    REMARK_1: String(doc.remarks || '').split(/\r?\n/)[0],
+    REMARK_2: String(doc.remarks || '').split(/\r?\n/)[1] || '',
     // the bill's LR number (JSM LR_NO, printed by the Sales Summary full layout)
     LR_NO: doc.lrNo || '',
     // JSM's T_SALES.HASTE (kept by the import as Sales.haste); purchases and returns record none.
@@ -162,6 +165,8 @@ function mapBill(doc, o) {
     TDS_AMT: round(Number(doc.tdsAmount || 0)),
     TDS_PER: doc.tdsPer != null ? round(Number(doc.tdsPer)) : (Number(doc.taxableAmount) && Number(doc.tdsAmount) ? round((Number(doc.tdsAmount) / Number(doc.taxableAmount)) * 100) : 0),
     GST_AMT: round(Number(doc.gstAmount || 0)),
+    // JSM's T_PURCHASE.ITC_ELIGI (Inputs / Capital goods / Ineligible ...): the purchase bill's ITC eligibility
+    ITC_ELIGI: isSales ? '' : (doc.itcEligibility || ''),
     // The three heads JSM's register summary prints separately, and its TCS column.
     SGST_AMT: round(Number(doc.sgst || 0)),
     CGST_AMT: round(Number(doc.cgst || 0)),
@@ -228,7 +233,7 @@ const ITEM_POPULATE = { path: 'items.itemId', select: 'name group category hsnCo
 
 async function bookContext(companyId, module, fallback) {
   const [books, company] = await Promise.all([
-    Book.find({ companyId, module }).select('name').lean(),
+    Book.find({ $or: [{ companyId }, { companyId: null }], module }).sort({ companyId: -1, code: 1 }).select('name').lean(),
     Company.findById(companyId).select('name coCode').lean(),
   ]);
   return {

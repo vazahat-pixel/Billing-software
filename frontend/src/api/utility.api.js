@@ -2,7 +2,7 @@ import { get, unwrap } from './http';
 
 /** System Utilities — /api/utilities/* */
 export const utilityApi = {
-  missingSeries: () => unwrap(get('/utilities/missing-series')),
+  missingSeries: (params) => unwrap(get('/utilities/missing-series', params)),
   duplicateEntries: () => unwrap(get('/utilities/duplicate-entries', undefined, { timeout: 120000 })),
 };
 

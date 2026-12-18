@@ -1286,6 +1286,11 @@
     ]
    },
    {
+    "caption": "Letter Pad",
+    "id": "SUBH_LETTER_PAD",
+    "form": "Rpt_Letter_Pad"
+   },
+   {
     "caption": "Old Reports",
     "id": "SUBH_OLD_REPORT",
     "items": [

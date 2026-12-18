@@ -78,12 +78,11 @@ test.describe('JSM Group List and Above/Below on a real database', () => {
     assert.deepEqual(below.rows.map((x) => [x.AC_NAME, x.AC_TOTAL]), [['SMALL PARTY', 100]]);
   });
 
-  test('Above/Below refuses the sources whose totals are not wired yet', async () => {
+  test('Above/Below also totals the Process and JobWork bills (JSM I_MILL_GP / I_JOB_RECEIPT)', async () => {
     for (const source of [3, 4]) {
-      await assert.rejects(
-        () => jsmReports.get('Rpt_Above_Below').run(String(companyId), { source }),
-        /not wired into this report yet/
-      );
+      const r = await jsmReports.get('Rpt_Above_Below').run(String(companyId), { source, direction: 'A', amount: 0 });
+      assert.ok(Array.isArray(r.rows));
+      assert.match(r.grid.title, source === 3 ? /^REPORT : Process Above/ : /^REPORT : JobWork Above/);
     }
   });
 });
@@ -123,14 +122,14 @@ test.describe('JSM Voucher Book on a real database', () => {
       r.rows.map((x) => [x.SRAL_NO, x.J_NAME, x.R_P, x.AMOUNT]),
       [['1', 'CASH', 'C', 5000], ['1', 'RENT', 'D', 5000]]
     );
-    assert.equal(r.grid.title, 'Journal Voucher Book');
+    assert.equal(r.grid.title, 'Journal Report');
   });
 
   test('Summary totals each account instead', async () => {
     const r = await jsmReports.get('Rpt_JvBook1')
       .run(String(companyId), { voucherType: 'JV', summary: true, from: '2026-04-01', to: '2027-03-31' });
     assert.deepEqual(r.rows.map((x) => [x.J_NAME, x.AMOUNT]), [['CASH', 5000], ['RENT', 5000]]);
-    assert.match(r.grid.title, /\[Summary\]$/);
+    assert.equal(r.grid.title, 'Journal Report');
   });
 
   test('an unknown voucher type is refused', async () => {
@@ -185,11 +184,11 @@ test.describe('JSM Process Item Wise Summary on a real database', () => {
     assert.equal(row.AVG_RATE, 10, 'IT_AMOUNT / REC_QTY on the summed row, as JSM does it');
   });
 
-  test('a level this software does not record is refused, not guessed', async () => {
-    await assert.rejects(
-      () => jsmReports.get('Rpt_Jsm_Process_ItemSummary').run(String(companyId), { category: '4-PuParty+Item' }),
-      /does not record/
-    );
+  test('PuParty+Item groups on the issue challan\'s purchase party (weaver), Party on the company', async () => {
+    const pu = await jsmReports.get('Rpt_Jsm_Process_ItemSummary').run(String(companyId), { category: '4-PuParty+Item', from: '2026-04-01', to: '2027-03-31' });
+    assert.ok(Array.isArray(pu.rows));
+    const party = await jsmReports.get('Rpt_Jsm_Process_ItemSummary').run(String(companyId), { category: '5-Party', from: '2026-04-01', to: '2027-03-31' });
+    assert.ok(Array.isArray(party.rows));
   });
 });
 

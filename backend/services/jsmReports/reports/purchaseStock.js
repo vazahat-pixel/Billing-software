@@ -98,6 +98,8 @@ async function runOld(companyId, p = {}, deps = {}) {
       cat.key ? 'XGROUP' : null,
       'BILL_DATE',
       { field: 'BILL_NO', dir: 'asc', numeric: true },
+      // supplier bill numbers are often blank: then our serial keeps the day's bills ascending (7 before 12)
+      { field: 'SRAL_NO', dir: 'asc', numeric: true },
     ].filter(Boolean)),
     grid: {
       layout: 'JSM_VW_PUR_STK',

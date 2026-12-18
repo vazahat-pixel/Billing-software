@@ -33,16 +33,26 @@ export default function BillNoLookupModal({
   const [idx, setIdx] = useState(0);
   const [selectedMap, setSelectedMap] = useState({}); // { [invoiceId]: allocatedAmount }
   const activeRef = useRef(null);
+  const searchRef = useRef(null);
+  const okRef = useRef(null);
 
-  // Initialize or reset selections when modal opens or invoices change
+  // A fresh start each time it opens. Not when `invoices` changes: the bills refresh in the background while the
+  // user is ticking, and that used to wipe the ticks (OK then brought in only the first bill).
   useEffect(() => {
     if (isOpen) {
       setSearch('');
       setIdx(0);
-      const initialMap = {};
-      setSelectedMap(initialMap);
+      setSelectedMap({});
     }
-  }, [isOpen, invoices]);
+  }, [isOpen]);
+  // after such a refresh: a bill that is gone loses its tick, one now owing less is not over-adjusted
+  useEffect(() => {
+    setSelectedMap((prev) => {
+      const left = new Map(invoices.map((r) => [String(r._id), Number(r.osAmt) || 0]));
+      const next = Object.fromEntries(Object.entries(prev).filter(([id]) => left.has(id)).map(([id, amt]) => [id, Math.min(amt, left.get(id))]));
+      return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+    });
+  }, [invoices]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -64,6 +74,26 @@ export default function BillNoLookupModal({
   const selectedCount = useMemo(() => {
     return Object.keys(selectedMap).length;
   }, [selectedMap]);
+
+  // Enter on a bill ticks it and goes to the next one; once nothing is left to tick or to allocate the cursor
+  // goes to OK, where Enter brings all the ticked bills in together.
+  const tickAndMove = () => {
+    const row = rows[idx];
+    // nothing to pick (no pending bill, nothing found): Enter closes the list instead of sticking
+    if (!row) { if (!search.trim()) onClose?.(); return; }
+    if (!onSelectMulti) { pickSingle(row); return; } // a screen that takes one bill (Credit / Debit Note)
+    const already = selectedMap[String(row._id)] != null;
+    if (already) { okRef.current?.focus(); return; }
+    const left = receiptAmount > 0 ? round2(receiptAmount - totalAllocated) : Infinity;
+    if (left <= 0) { okRef.current?.focus(); return; }
+    toggleRow(row);
+    const full = left - (Number(row.osAmt) || 0) <= 0.004;
+    if (full || idx >= rows.length - 1) {
+      okRef.current?.focus();
+      return;
+    }
+    setIdx(idx + 1);
+  };
 
   // Toggle selection for a single bill
   const toggleRow = (row) => {
@@ -107,9 +137,7 @@ export default function BillNoLookupModal({
     let remainingReceipt = receiptAmount > 0 ? receiptAmount : Infinity;
     rows.forEach((r) => {
       const id = String(r._id);
-      if (remainingReceipt <= 0) {
-        next[id] = 0;
-      } else {
+      if (remainingReceipt > 0) {
         const alloc = Math.min(r.osAmt, remainingReceipt);
         next[id] = round2(alloc);
         if (receiptAmount > 0) remainingReceipt = Math.max(0, remainingReceipt - alloc);
@@ -168,8 +196,10 @@ export default function BillNoLookupModal({
       return;
     }
 
-    // If nothing selected but active row exists, pick active row
-    if (rows[idx]) {
+    // nothing ticked: back to the list (a screen that takes one bill picks the highlighted one)
+    if (onSelectMulti) {
+      searchRef.current?.focus();
+    } else if (rows[idx]) {
       pickSingle(rows[idx]);
     } else {
       onClose?.();
@@ -183,10 +213,16 @@ export default function BillNoLookupModal({
   // Keyboard handler — attached to search input AND the wrapper div so it fires
   // regardless of where focus lands inside the modal.
   const onKeyDown = (e) => {
-    // Inside an allocation amount input: only intercept Escape, let rest go
+    // Inside an allocation amount input: Enter goes back to the list for the next bill
     if (e.target?.tagName === 'INPUT' && e.target.type === 'number') {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose?.(); }
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); searchRef.current?.focus(); }
       return;
+    }
+    // On a button: Enter / Space press it; the arrows go back to the bills
+    if (e.target?.tagName === 'BUTTON') {
+      if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); return; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); searchRef.current?.focus(); return; }
     }
 
     if (e.key === 'ArrowDown') {
@@ -197,6 +233,10 @@ export default function BillNoLookupModal({
       e.preventDefault();
       e.stopPropagation();
       setIdx((i) => Math.max(i - 1, 0));
+    } else if (e.key === 'Tab' && !e.shiftKey && e.target === searchRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      okRef.current?.focus();
     } else if (e.key === ' ') {
       // Space toggles the highlighted row's checkbox
       if (rows[idx]) {
@@ -207,11 +247,7 @@ export default function BillNoLookupModal({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      if (selectedCount > 0) {
-        handleApplyMulti();
-      } else if (rows[idx]) {
-        pickSingle(rows[idx]);
-      }
+      tickAndMove();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -236,10 +272,11 @@ export default function BillNoLookupModal({
         {/* Toolbar & Filter */}
         <div className="px-2 py-1.5 bg-slate-100 border-b flex flex-wrap items-center gap-2">
           <input
+            ref={searchRef}
             autoFocus
             type="text"
             className="flex-1 min-w-[180px] h-7 px-2 text-[12px] border border-slate-300 rounded-sm outline-none focus:border-blue-500 bg-white"
-            placeholder="Filter Bill No, Type… (↑↓ navigate · Enter select · Space toggle)"
+            placeholder="Filter Bill No, Type… (↑↓ move · Enter ticks the bill · Tab = OK)"
             value={search}
             onKeyDown={onKeyDown}
             onChange={(e) => {
@@ -388,10 +425,11 @@ export default function BillNoLookupModal({
             <button
               type="button"
               className="classic-erp-btn text-[11px] h-7 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold border-none rounded-sm shadow-sm"
+              ref={okRef}
               onClick={handleApplyMulti}
               disabled={selectedCount === 0 && !rows[idx]}
             >
-              {selectedCount > 0 ? `Apply Allocation (${selectedCount} Bills)` : 'Select Bill'}
+              {selectedCount > 0 ? `OK (${selectedCount} ${selectedCount === 1 ? 'Bill' : 'Bills'})` : 'OK'}
             </button>
             <button
               type="button"

@@ -18,6 +18,7 @@
  * quantities); documents made here fall back to what MERN keeps (grey / finish by the item's category).
  * Stock journals (I_STK_JV_*) and cut details are not kept in MERN, so STK_JV / STK_JV_ADD rows never appear.
  */
+const { itemLabel } = require('../jcEngine');
 const Item = require('../../../models/Item');
 const Sales = require('../../../models/Sales');
 const Purchase = require('../../../models/Purchase');
@@ -26,6 +27,13 @@ const Job = require('../../../models/Job');
 const InventoryLot = require('../../../models/InventoryLot');
 
 const n = (v) => Number(v) || 0;
+/** Several JSM years imported: the items' JSM opening stands at the last year's start (jsmOpening.asOf); null otherwise. */
+const openingAsOf = (items) => {
+  const t = Math.max(0, ...items.map((i) => (i.jsmOpening && i.jsmOpening.asOf ? +new Date(i.jsmOpening.asOf) : 0)));
+  return t ? new Date(t) : null;
+};
+/** Rows dated before that opening are already inside it (undated rows are the openings themselves). */
+const sinceOpening = (rows, asOf, field) => (asOf ? rows.filter((r) => !r[field] || new Date(r[field]) >= asOf) : rows);
 const live = { isDeleted: { $ne: true } };
 
 async function loadStockDetailRows(companyId) {
@@ -45,7 +53,7 @@ async function loadStockDetailRows(companyId) {
   const push = (bk, it, o) => {
     if (!it) return;
     rows.push({
-      BK_TYPE: bk, ITEM_ID: String(it._id), ITEM_NAME: it.name || '', GRIT_NAME: it.categoryLabel || it.category || '',
+      BK_TYPE: bk, ITEM_ID: String(it._id), ITEM_NAME: itemLabel(it.name), GRIT_NAME: it.categoryLabel || it.category || '',
       BILLDATE: o.date || null, NCBILLNO: o.no || '', ACCODE: o.party ? String(o.party) : '',
       IT_PCS: n(o.pcs), IT_QTY: n(o.qty), IT_QTY1: n(o.qty1 ?? o.qty), IT_QTY_E1: n(o.e1), IT_QTY_E2: n(o.e2), IT_PCS_E1: n(o.pcsE1),
       IT_KGS: n(o.kgs), IT_RATE: n(o.rate), IT_AMOUNT: n(o.amount), SGC: o.sgc || '',
@@ -141,7 +149,7 @@ async function loadStockDetailRows(companyId) {
   for (const c of cuts) {
     push('ML_REC', itemById.get(String(c.itemId)), { qty: c.totalMtrs, qty1: c.totalMtrs, pcs: c.totalPcs, date: c.createdAt, no: c.jsmCut?.billNo || c.lotId, party: c.jsmCut?.partyId });
   }
-  return rows;
+  return sinceOpening(rows, openingAsOf(items), 'BILLDATE');
 }
 
 module.exports = { loadStockDetailRows };
@@ -197,7 +205,7 @@ async function loadGreyShopRows(companyId, pcs) {
   const rows = [];
   const push = (it, field, value, date, master = false) => {
     if (!it) return;
-    rows.push({ ITEM_NAME: it.name || '', GRIT_NAME: it.categoryLabel || it.category || '', BILL_DATE: date || null, [field]: n(value), ...(master ? { __master: true } : {}) });
+    rows.push({ ITEM_NAME: itemLabel(it.name), GRIT_NAME: it.categoryLabel || it.category || '', BILL_DATE: date || null, [field]: n(value), ...(master ? { __master: true } : {}) });
   };
   for (const it of items) {
     const j = it.jsmOpening;
@@ -219,7 +227,7 @@ async function loadGreyShopRows(companyId, pcs) {
       push(r.gpCode != null ? itemByCode.get(n(r.gpCode)) : itemById.get(String(r.itemId)), 'MILL_GR_RTN', pcs ? r.itPcs : r.recQty, r.date);
     }
   }
-  return rows;
+  return sinceOpening(rows, openingAsOf(items), 'BILL_DATE');
 }
 module.exports.loadGreyShopRows = loadGreyShopRows;
 
@@ -230,7 +238,8 @@ module.exports.loadGreyShopRows = loadGreyShopRows;
  */
 async function loadStockValueRows(companyId, { pcs = false, from = '', to = '' } = {}) {
   const day = (d) => (d ? new Date(new Date(d).getTime() + 19800000).toISOString().slice(0, 10) : '');
-  const inside = (d) => (!from || day(d) >= from) && (!to || day(d) <= to);
+  const asOf = openingAsOf(items);
+  const inside = (d) => (!asOf || (d && new Date(d) >= asOf)) && (!from || day(d) >= from) && (!to || day(d) <= to);
   const [items, sales, purchases, returns] = await Promise.all([
     Item.find({ companyId, ...live }).select('name category categoryLabel openingQty openingPcs jsmOpening purchaseRate').lean(),
     Sales.find({ companyId, ...live, status: { $ne: 'cancelled' } }).select('date bookRowFinish items').lean(),
@@ -242,7 +251,7 @@ async function loadStockValueRows(companyId, { pcs = false, from = '', to = '' }
   const out = new Map();
   const row = (it) => {
     if (!out.has(String(it._id))) {
-      out.set(String(it._id), { ITEM_NAME: it.name || '', GRIT_NAME: it.categoryLabel || it.category || '', PU_RATE: n(it.purchaseRate), OP_STOCK: 0, PROCESS: 0, FNS_PU: 0, FNS_SL: 0, SL_RTN: 0, FNS_RTN: 0 });
+      out.set(String(it._id), { ITEM_NAME: itemLabel(it.name), GRIT_NAME: it.categoryLabel || it.category || '', PU_RATE: n(it.purchaseRate), OP_STOCK: 0, PROCESS: 0, FNS_PU: 0, FNS_SL: 0, SL_RTN: 0, FNS_RTN: 0 });
     }
     return out.get(String(it._id));
   };
@@ -284,7 +293,7 @@ async function loadGreyMillRows(companyId) {
   const itemById = new Map(items.map((i) => [String(i._id), i]));
   const itemByCode = new Map(items.filter((i) => i.jsmOpening && i.jsmOpening.itemCode != null).map((i) => [n(i.jsmOpening.itemCode), i]));
   const rows = [];
-  const push = (it, date, o) => { if (it) rows.push({ ITEM_NAME: it.name || '', GRIT_NAME: it.categoryLabel || it.category || '', DATE: date || null, ...o }); };
+  const push = (it, date, o) => { if (it) rows.push({ ITEM_NAME: itemLabel(it.name), GRIT_NAME: it.categoryLabel || it.category || '', DATE: date || null, ...o }); };
   for (const it of items) {
     const j = it.jsmOpening;
     if (j && (n(j.millQty) || n(j.millPcs))) push(it, null, { __master: true, OP_PCS: n(j.millPcs), OP_MTS: n(j.millQty) });
@@ -304,6 +313,6 @@ async function loadGreyMillRows(companyId) {
         : { __rec: true, ML_PCS: n(r.pcs), ML_RCPT: n(r.finishQty), SHRTG_MTS: n(r.shortQty), NET_MTS: n(r.greyQty), TP: 0 });
     }
   }
-  return rows;
+  return sinceOpening(rows, openingAsOf(items), 'DATE');
 }
 module.exports.loadGreyMillRows = loadGreyMillRows;

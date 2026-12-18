@@ -6,29 +6,58 @@ export function buildPuBillRows({ inventoryLots = [], purchases = [], items = []
   const rows = [];
   let sral = 0;
 
-  // Index inventory lots by various lookup keys
-  const lotMap = new Map();
-  (inventoryLots || []).forEach((lot) => {
-    const pid = String(lot.purchaseId?._id || lot.purchaseId || '');
-    const itemId = String(lot.itemId?._id || lot.itemId || '');
-    const lotCode = String(lot.lotId || '');
+  const idOf = (v) => String(v?._id || v || '');
+  const keyOf = (v) => String(v || '').trim().toLowerCase();
+  const lotBillNo = (lot) => keyOf(lot.invoiceNo || lot.purchaseInvoiceNo || lot.supplierInvoiceNo);
+  const lots = inventoryLots || [];
 
-    if (pid) {
-      if (lotCode) lotMap.set(`${pid}_${lotCode}`, lot);
-      if (itemId) lotMap.set(`${pid}_${itemId}`, lot);
-    }
-    if (lotCode) lotMap.set(lotCode, lot);
-    if (itemId && !lotMap.has(itemId)) lotMap.set(itemId, lot);
+  // Index inventory lots by purchase, by lot code / id, and by item
+  const lotsOfPurchase = new Map();
+  const lotsOfItem = new Map();
+  const lotByCode = new Map();
+  const push = (map, key, lot) => { if (key) map.set(key, [...(map.get(key) || []), lot]); };
+  lots.forEach((lot) => {
+    push(lotsOfPurchase, idOf(lot.purchaseId), lot);
+    push(lotsOfItem, idOf(lot.itemId), lot);
+    if (lot.lotId) lotByCode.set(String(lot.lotId), lot);
+    if (lot._id || lot.id) lotByCode.set(String(lot._id || lot.id), lot);
   });
+  const usedLots = new Set();
+
+  // The stock lot behind a purchase line: never a lot that belongs to another purchase, and never the same lot for
+  // two lines — else the bill's own lot stays unmatched and the bill shows twice in the list.
+  const lotForLine = (pid, billNo, li) => {
+    const code = String(li.lotId?._id || li.lotId || '');
+    const itemId = idOf(li.itemId);
+    const free = (lot) => lot && !usedLots.has(lot);
+    const notOthers = (lot) => !idOf(lot.purchaseId) || idOf(lot.purchaseId) === pid;
+    const own = (pid && lotsOfPurchase.get(pid)) || [];
+    const byCode = code ? lotByCode.get(code) : null;
+    const sameItem = itemId ? (lotsOfItem.get(itemId) || []).filter((l) => !idOf(l.purchaseId)) : [];
+    const found = (free(byCode) && notOthers(byCode) ? byCode : null)
+      || own.find((l) => free(l) && itemId && idOf(l.itemId) === itemId)
+      || (itemId ? null : own.find(free))
+      || sameItem.find((l) => free(l) && billNo && lotBillNo(l) === keyOf(billNo))
+      || null;
+    if (found) {
+      usedLots.add(found);
+      return found;
+    }
+    // one lot for several lines of the bill, or no lot of its own (older data): the item's lot no purchase owns
+    return (itemId && own.find((l) => idOf(l.itemId) === itemId)) || sameItem.find((l) => !lotBillNo(l)) || null;
+  };
 
   const itemNameOf = (itemObj) => {
     const found = (items || []).find((i) => String(i._id || i.id) === String(itemObj.itemId?._id || itemObj.itemId || ''));
     return found?.itemName || found?.name || itemObj.itemName || 'Item';
   };
 
+  const seenPurchases = new Set();
   const processPurchaseList = (list, filterWeaver = true) => {
     (list || []).forEach((p) => {
       const pid = String(p._id || p.id || '');
+      if (pid && seenPurchases.has(pid)) return;
+      seenPurchases.add(pid);
       const supplierName = p.supplierId?.name || p.supplierName || p.partyName || p.weaver || '';
 
       if (filterWeaver && weaverKey) {
@@ -54,11 +83,7 @@ export function buildPuBillRows({ inventoryLots = [], purchases = [], items = []
       lineItems.forEach((li, idx) => {
         const lotCode = String(li.lotId || '');
         const itemId = String(li.itemId?._id || li.itemId || '');
-        const lot =
-          lotMap.get(`${pid}_${lotCode}`) ||
-          lotMap.get(`${pid}_${itemId}`) ||
-          (lotCode ? lotMap.get(lotCode) : null) ||
-          (itemId ? lotMap.get(itemId) : null);
+        const lot = lotForLine(pid, billNo, li);
 
         const origPcs = Number(li.pcs ?? (lot ? (lot.totalPcs || lot.pcs || 0) : 0));
         const origMts = Number(li.mts ?? (lot ? (lot.totalMtrs || lot.mts || 0) : 0));
@@ -181,8 +206,8 @@ export function buildPuBillRows({ inventoryLots = [], purchases = [], items = []
       puRate,
       pcs: origPcs,
       mts: origMts,
-      lrNo: lot.lrNo || '',
-      transport: lot.transport || '',
+      lrNo: purchase?.lrNo || lot.lrNo || '',
+      transport: purchase?.transport || lot.transport || '',
       lotId: lotIdStr,
       lotCode: lot.lotId || billNo,
       purchaseId: String(lot.purchaseId?._id || lot.purchaseId || ''),
@@ -198,6 +223,23 @@ export function buildPuBillRows({ inventoryLots = [], purchases = [], items = []
       return db - da;
     })
     .map((r, i) => ({ ...r, sralNo: i + 1 }));
+}
+
+/**
+ * LR No / Transport when the challan's purchase changes: the new bill's own values win, a value that came from the
+ * earlier bill is cleared (never carried to another lot), and what the user typed stays.
+ */
+export function dispatchFromPurchase(form, source, billNo) {
+  const pick = (current, auto, incoming) => incoming || (current && current !== auto ? current : '');
+  const lrNo = source?.lrNo || '';
+  const transport = source?.transport || '';
+  return {
+    lrNo: pick(form.lrNo, form.autoLrNo, lrNo),
+    transport: pick(form.transport, form.autoTransport, transport),
+    autoLrNo: lrNo,
+    autoTransport: transport,
+    autoBillNo: String(billNo || '').trim(),
+  };
 }
 
 export function fmtBillDate(d) {

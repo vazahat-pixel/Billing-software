@@ -84,6 +84,9 @@ async function run(companyId, p = {}, deps = {}) {
       const out = { ITEM_NAME: byCategory && mode === 'summary' ? g.GRIT_NAME : g.ITEM_NAME, GRIT_NAME: g.GRIT_NAME, BILLDATE: mode === 'summary' ? null : (g.__period ?? g.BILLDATE), [`CL_${U}`]: cl };
       for (const f of ALL) out[`${f}_${U}`] = g[f];
       if (mode !== 'summary') out.BILLDATE = g.__period;
+      // JSM's first column is GROUP2: the item (or category) on the summary, the day or month under each item otherwise
+      out.GROUP1 = mode === 'summary' ? '' : g.ITEM_NAME;
+      out.GROUP2 = mode === 'summary' ? out.ITEM_NAME : (mode === 'month' ? g.__period : String(g.__period || '').slice(0, 10).split('-').reverse().join('/'));
       return out;
     })
     .filter((r) => p.closingZero || mode !== 'summary' || r[`CL_${U}`] !== 0 || ALL.some((f) => r[`${f}_${U}`] !== 0));
@@ -98,7 +101,7 @@ async function run(companyId, p = {}, deps = {}) {
       variant,
       groupColumns: mode === 'summary' ? [] : ['ITEM_NAME'],
       groupDisplays: mode === 'summary' ? [] : ['ITEM NAME'],
-      captions: {},
+      captions: { GROUP2: mode === 'summary' ? (byCategory ? 'CATEGORY' : 'ITEM NAME') : (mode === 'month' ? 'MONTH' : 'B.DATE') },
       title: `${byCategory ? 'Category' : 'Item'} Wise Finish Stock Report`,
       period: `PERIOD : From ${p.fromText || p.from || ''}  To  ${p.toText || p.to || ''}`,
       pageWise: false,
@@ -106,8 +109,13 @@ async function run(companyId, p = {}, deps = {}) {
   };
 }
 
-async function options() {
-  return {};
+/** The Item / Category tick lists JSM's Category Wise opens (MST_ITEM / MST_ITG). */
+async function options(companyId) {
+  const Item = require('../../../models/Item');
+  const masterCompanyId = await require('../../companyGroupService').masterId(companyId);
+  const items = await Item.find({ companyId: { $in: [companyId, masterCompanyId] }, isDeleted: { $ne: true } }).select('name category categoryLabel group').lean();
+  const u = (vals) => [...new Set(vals.filter((v) => String(v ?? '').trim()))].sort((a, b) => String(a).localeCompare(String(b)));
+  return { items: u(items.map((i) => i.name)), categories: u(items.map((i) => i.categoryLabel || i.category || i.group)) };
 }
 
 module.exports = { run, options };

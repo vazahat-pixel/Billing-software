@@ -621,6 +621,16 @@ class GstReturnService {
       nonGst: e.nonGst,
     }));
 
+    // Every sheet the screen lists goes in date order, then invoice / note number in number order (7 before 17),
+    // as the owner asked: the sales were read newest-first, so B2B opened on the last bill of the period.
+    const dayKey = (v) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : ''; };
+    const ascending = (dateKey, noKey) => (a, b) => dayKey(a[dateKey]).localeCompare(dayKey(b[dateKey]))
+      || String(a[noKey] ?? '').localeCompare(String(b[noKey] ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+    b2bRows.sort(ascending('date', 'invoiceNo'));
+    b2clRows.sort(ascending('date', 'invoiceNo'));
+    cdnrRows.sort(ascending('noteDate', 'noteNo'));
+    cdnuRows.sort(ascending('noteDate', 'noteNo'));
+
     const payload = {
       gstin: cfg.gstin,
       fp: filingPeriodFp(period),

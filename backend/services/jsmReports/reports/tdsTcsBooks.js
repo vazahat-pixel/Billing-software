@@ -332,12 +332,53 @@ function tcsReport(kind) {
  * for the ticked accounts or TDS heads). Party Wise groups by party, Monthly by month; Detail lists the
  * entries, Summary one line per group; "With Chq Detail" adds the payment columns.
  */
+/**
+ * Party Wise Monthly Report, as JSM prints it: "Name of Party", its address, then one line per month
+ * (Month | Amount | TDS Amt | Chq/DD ...) and the party's total under it.
+ */
+async function partyMonthly(companyId, rows, p, deps) {
+  let addr = new Map();
+  if (!deps.rows) {
+    const Party = require('../../../models/Party');
+    const names = [...new Set(rows.map((r) => r.PARTY).filter(Boolean))];
+    const parties = await Party.find({ companyId, name: { $in: names } }).select('name address city').lean();
+    addr = new Map(parties.map((x) => [x.name, [x.address, x.city].map((s) => String(s || '').trim()).filter(Boolean).join(', ')]));
+  }
+  const g = groupBy(rows, ['PARTY', 'YEAR_NO', 'MONTH_NO'], {
+    sum: ['AMOUNT', 'TDS_AMT'],
+    max: ['PANNO', 'MONTH', 'TDSHEAD', 'PAY_DATE', 'BSR_CODE', 'TRNS_VOU', 'CHQ_DDNO'],
+  }).map((r) => ({
+    ...r,
+    AMOUNT: round(r.AMOUNT),
+    TDS_AMT: round(r.TDS_AMT),
+    // JSM's month name: "April - 2026"
+    MONTH: r.MONTH && /\d{4}/.test(r.MONTH) ? r.MONTH : `${String(r.MONTH || '').trim()} - ${r.YEAR_NO}`,
+    PARTY_HEAD: [r.PARTY, addr.get(r.PARTY)].filter(Boolean).join('  —  '),
+  }));
+  return {
+    rows: orderRows(g, ['PARTY', { field: 'YEAR_NO', numeric: true }, { field: 'MONTH_NO', numeric: true }]),
+    grid: {
+      layout: 'RPT_TDS_PARTY_MONTH',
+      variant: p.withChq ? 2 : 1,
+      groupColumns: ['PARTY_HEAD'],
+      groupDisplays: ['Name of Party'],
+      plainHeads: true,
+      captions: { MONTH: 'Month', AMOUNT: 'Amount', TDS_AMT: 'TDS Amt', CHQ_DDNO: 'Chq/DD No' },
+      omitColumns: ['PARTY', 'PANNO', 'ENT_DATE', 'NCBILL_NO', 'TDS_PER', ...(p.withChq ? [] : ['CHQ_DDNO', 'PAY_DATE', 'BSR_CODE', 'TRNS_VOU'])],
+      title: 'Party Wise Monthly TDS Report',
+      period: period(p),
+      pageWise: false,
+    },
+  };
+}
+
 function tdsPartyMonthReport() {
   async function run(companyId, p = {}, deps = {}) {
     const monthly = String(p.mode || 'P').toUpperCase() === 'M';
     let rows = deps.rows || await loadTdsBook(companyId);
     rows = inDateRange(rows, 'ENT_DATE', p.from, p.to);
     rows = inList(rows, p.byHead ? 'TDSHEAD' : 'PARTY', p.accounts);
+    if (monthly) return partyMonthly(companyId, rows, p, deps);
     const key = monthly ? 'MONTH' : 'PARTY';
     const order = monthly ? [{ field: 'YEAR_NO', numeric: true }, { field: 'MONTH_NO', numeric: true }, 'PARTY'] : ['PARTY'];
     const grid = {

@@ -8,6 +8,7 @@ import { toast } from '../../store/useToastStore';
 import { Plus, Search } from 'lucide-react';
 import AccountMasterModal from '../masters/AccountMasterModal';
 import PuBillLookupModal from './PuBillLookupModal';
+import { dispatchFromPurchase } from './puBillLookupUtils';
 import { ErpBusyOverlay, SaveButtonLabel } from '../../components/ui/loaders';
 import JobWorkPrint from '../../components/print/JobWorkPrint';
 import { peekBillNo } from '../../utils/nextBillNo';
@@ -133,11 +134,25 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   const issKgsRef = useRef(null);
   const puRateRef = useRef(null);
   const jobRateRef = useRef(null);
+  const transportRef = useRef(null);
+  const lrNoRef = useRef(null);
+  const markaNoRef = useRef(null);
+  const hsnCdRef = useRef(null);
+  const remark1Ref = useRef(null);
+  const remark2Ref = useRef(null);
+  const masterNameRef = useRef(null);
 
   const locked = mode === 'View';
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 
   // Focus helpers for Enter navigation
+  const focusRef = (r) => setTimeout(() => {
+    const el = r?.current;
+    if (!el) return;
+    try { el.scrollIntoView({ block: 'nearest' }); } catch {}
+    el.focus();
+    try { el.select?.(); } catch {}
+  }, 45);
   const focusIssueDate = () => setTimeout(() => { dateRef.current?.focus(); }, 40);
   const focusMill = () => setTimeout(() => {
     const el = document.querySelector('[data-erp-combobox-input][data-recentkey="mill-issue-mill"], .erp-job-issue-main [data-erp-combobox-input]');
@@ -149,9 +164,10 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   const focusPuRate = () => setTimeout(() => { puRateRef.current?.focus(); try { puRateRef.current?.select(); } catch {} }, 60);
   const focusJobRate = () => setTimeout(() => { jobRateRef.current?.focus(); try { jobRateRef.current?.select(); } catch {} }, 60);
 
-  // Mill Issue only handles Mill/Process challans — never Job Work challans
+  // Mill Issue only handles active current-year Mill/Process challans (2022/LAST carried lots stay in LastYearLot)
+  const isCurrentMillEntry = (j) => isMillWorkEntry(j) && !j.jsmCarried && String(j.lastYear || '').toUpperCase() !== 'LAST';
   const millJobs = useMemo(
-    () => (jobWorkEntries || []).filter(isMillWorkEntry),
+    () => (jobWorkEntries || []).filter(isCurrentMillEntry),
     [jobWorkEntries]
   );
 
@@ -159,10 +175,13 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   const bookJobs = useMemo(() => {
     const list = [...millJobs];
     return list.sort((a, b) => {
+      const da = new Date(a.issueDate || a.createdAt || 0).getTime();
+      const db = new Date(b.issueDate || b.createdAt || 0).getTime();
+      if (da !== db) return da - db;
       const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
       const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
       if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
-      return new Date(a.issueDate || a.createdAt || 0) - new Date(b.issueDate || b.createdAt || 0);
+      return 0;
     });
   }, [millJobs]);
 
@@ -345,7 +364,11 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   }, [inventoryLots, fromPurchase, purchaseLots, lotSort, jobWorkEntries]);
 
   const lotOptions = useMemo(() => {
-    return availableLots.map((lot) => {
+    // the chosen lot may have no stock left (so it is not offered): still show its name, never its raw id
+    const chosen = form.lotId && !availableLots.some((l) => String(l._id || l.id) === String(form.lotId))
+      ? (inventoryLots || []).find((l) => String(l._id || l.id) === String(form.lotId))
+      : null;
+    return (chosen ? [chosen, ...availableLots] : availableLots).map((lot) => {
       const id = lot._id || lot.id;
       const name = lot.itemName || lot.itemId?.name || lot.itemId?.itemName || 'Item';
       const fromPur =
@@ -359,7 +382,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         label: `${fromPur ? '★ ' : ''}${lot.lotId || id.slice(-6)} · ${name} · ${qtyLabel}`,
       };
     });
-  }, [availableLots, fromPurchase, purchaseLots]);
+  }, [availableLots, inventoryLots, form.lotId, fromPurchase, purchaseLots]);
 
   const itemOptions = useMemo(() => {
     const names = new Set();
@@ -459,6 +482,8 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       const lotId = lot._id || lot.id;
       const itemName = lot.itemName || lot.itemId?.name || lot.itemId?.itemName || '';
       const puRate = lot.rate ?? lot.purchaseRate ?? lot.avgRate ?? '';
+      const prefillLrNo = data.lrNo || purchase?.lrNo || lot.lrNo || '';
+      const prefillTransport = data.transport || purchase?.transport || lot.transport || '';
       setForm((f) => ({
         ...f,
         lotId,
@@ -468,6 +493,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
         puRate: puRate !== '' && puRate != null ? String(puRate) : f.puRate,
         puBillNo: data.invoiceNo || f.puBillNo,
         weaver: supplierName || f.weaver || '',
+        ...dispatchFromPurchase(f, { lrNo: prefillLrNo, transport: prefillTransport }, data.invoiceNo || f.puBillNo),
       }));
       toast.success(
         matched.length === 1
@@ -475,10 +501,13 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
           : `${matched.length} lots from Purchase ${data.invoiceNo || ''} — first lot selected`
       );
     } else {
+      const prefillLrNo = data.lrNo || purchase?.lrNo || '';
+      const prefillTransport = data.transport || purchase?.transport || '';
       setForm((f) => ({
         ...f,
         puBillNo: data.invoiceNo || f.puBillNo,
         weaver: supplierName || f.weaver || '',
+        ...dispatchFromPurchase(f, { lrNo: prefillLrNo, transport: prefillTransport }, data.invoiceNo || f.puBillNo),
       }));
       toast.info('Purchase stock not in inventory yet — pick lot manually');
     }
@@ -495,7 +524,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
     const partyList = state.parties || [];
     const purchaseList = state.purchases || [];
     const lots = state.inventoryLots || [];
-    const jobs = (state.jobWorkEntries || []).filter(isMillWorkEntry);
+    const jobs = (state.jobWorkEntries || []).filter(isCurrentMillEntry);
 
     const hasBasicMasters = partyList.length > 0 && (state.items || []).length > 0;
     if (!hasBasicMasters) {
@@ -517,10 +546,13 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       }, 100);
     } else {
       const sorted = [...jobs].sort((a, b) => {
+        const da = new Date(a.issueDate || a.createdAt || 0).getTime();
+        const db = new Date(b.issueDate || b.createdAt || 0).getTime();
+        if (da !== db) return da - db;
         const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
         const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
         if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
-        return new Date(a.issueDate || a.createdAt || 0) - new Date(b.issueDate || b.createdAt || 0);
+        return 0;
       });
       const latest = sorted[sorted.length - 1];
       if (latest) {
@@ -554,12 +586,15 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
             freshState.purchases || [],
             freshState.parties || []
           );
-        } else if (!jobs.length && (freshState.jobWorkEntries || []).some(isMillWorkEntry) && mode === 'View') {
-          const freshSorted = (freshState.jobWorkEntries || []).filter(isMillWorkEntry).sort((a, b) => {
+        } else if (!jobs.length && (freshState.jobWorkEntries || []).some(isCurrentMillEntry) && mode === 'View') {
+          const freshSorted = (freshState.jobWorkEntries || []).filter(isCurrentMillEntry).sort((a, b) => {
+            const da = new Date(a.issueDate || a.createdAt || 0).getTime();
+            const db = new Date(b.issueDate || b.createdAt || 0).getTime();
+            if (da !== db) return da - db;
             const numA = parseInt(String(a.challanNo || a.jobCardNo || '').replace(/\D/g, ''), 10);
             const numB = parseInt(String(b.challanNo || b.jobCardNo || '').replace(/\D/g, ''), 10);
             if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numA - numB;
-            return new Date(a.issueDate || a.createdAt || 0) - new Date(b.issueDate || b.createdAt || 0);
+            return 0;
           });
           const freshLatest = freshSorted[freshSorted.length - 1];
           if (freshLatest) loadJob(freshLatest._id || freshLatest.id, 'View');
@@ -603,8 +638,10 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       issPcs: finalPcs != null ? String(finalPcs) : f.issPcs,
       issQty: finalMts != null ? String(finalMts) : f.issQty,
       puRate: row.puRate != null ? String(row.puRate) : f.puRate,
+      ...dispatchFromPurchase(f, row, row.billNo || f.puBillNo),
     }));
     toast.success(`Loaded from Purchase ${row.billNo} · ${row.itemName}`);
+    setTimeout(focusIssPcs, 80); // after the picker's own close put the cursor back on Pu.BillNo
   };
 
   const handleWeaverChange = (val) => {
@@ -618,6 +655,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       issPcs: '',
       issQty: '',
       puRate: '',
+      ...dispatchFromPurchase(f, null, ''),
     }));
   };
 
@@ -647,7 +685,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
   const applyLot = (lotId) => {
     const lot = availableLots.find((l) => String(l._id || l.id) === String(lotId));
     if (!lot) {
-      setForm((f) => ({ ...f, lotId: '', itemName: '', issPcs: '', issQty: '', puRate: '', weaver: '', puBillNo: '' }));
+      setForm((f) => ({ ...f, lotId: '', itemName: '', issPcs: '', issQty: '', puRate: '', weaver: '', puBillNo: '', ...dispatchFromPurchase(f, null, '') }));
       return;
     }
     const itemName = lot.itemName || lot.itemId?.name || lot.itemId?.itemName || '';
@@ -680,6 +718,11 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       puRate: puRate !== '' && puRate != null ? String(puRate) : f.puRate,
       puBillNo: f.puBillNo || lot.invoiceNo || lot.purchaseInvoiceNo || '',
       weaver: supplierName || f.weaver || '',
+      ...dispatchFromPurchase(
+        f,
+        { lrNo: purchase?.lrNo || lot.lrNo, transport: purchase?.transport || lot.transport },
+        f.puBillNo || lot.invoiceNo || lot.purchaseInvoiceNo
+      ),
     }));
     setTimeout(() => focusIssPcs(), 80);
   };
@@ -758,6 +801,9 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       remark2: rest.join(' ') || '',
       transport: job.transport || '',
       lrNo: job.lrNo || '',
+      autoLrNo: job.lrNo || '',
+      autoTransport: job.transport || '',
+      autoBillNo: String(job.purchaseBillNo || '').trim(),
       markaNo: job.markaNo || '',
       broker: job.broker || '',
       issKgs: job.issueKgs ? String(job.issueKgs) : '',
@@ -971,6 +1017,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
             issQty: String(lot.remainingMtrs ?? ''),
             puRate: puRate !== '' && puRate != null ? String(puRate) : '',
             puBillNo: fromPurchase?.invoiceNo || '',
+            ...dispatchFromPurchase({}, fromPurchase, fromPurchase?.invoiceNo),
           });
           setSelectedJobId('');
           toast.success(`Next lot from purchase ready (${remaining.length} left)`);
@@ -1170,6 +1217,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                         recentKey="mill-issue-mill"
                         onCreateNew={!locked ? handleCreateMill : undefined}
                         createLabel="Mill"
+                        autoFocusNext={false} // handleMillChange takes the cursor to Pu.BillNo
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !locked && form.millId) {
                             focusPuBillNo();
@@ -1177,14 +1225,6 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                         }}
                         allowClear
                       />
-                      {millBalance !== null && !isNaN(millBalance) && (
-                        <span
-                          className="font-mono text-emerald-800 font-bold text-[11px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0 ml-1"
-                          title="Mill / Worker Closing Balance (_lbl_clbal_Book)"
-                        >
-                          Bal: ₹{millBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      )}
                       {!locked && (
                         <button
                           type="button"
@@ -1230,6 +1270,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                     <div className="classic-erp-control">
                        <input
                          ref={puBillNoRef}
+                        data-enter-own="true"
                         type="text"
                         className="classic-erp-input font-bold uppercase"
                         value={form.puBillNo}
@@ -1251,6 +1292,14 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                                fetchInventory();
                                setPuBillLookupOpen(true);
                              } else {
+                               const key = String(form.puBillNo || '').trim().toLowerCase();
+                               const matchedPu = (purchases || []).find((p) =>
+                                 [p.invoiceNo, p.supplierInvoiceNo, p.billNo].some((v) => String(v || '').trim().toLowerCase() === key)
+                               );
+                               // same bill: only fill blanks; another bill typed in: its own LR / transport
+                               setForm((f) => (key === String(f.autoBillNo || '').toLowerCase()
+                                 ? { ...f, lrNo: f.lrNo || matchedPu?.lrNo || '', transport: f.transport || matchedPu?.transport || '' }
+                                 : { ...f, ...dispatchFromPurchase(f, matchedPu, f.puBillNo) }));
                                focusIssPcs();
                              }
                            }
@@ -1301,6 +1350,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                         placeholder="Search Broker…"
                         recentKey="mill-issue-broker"
                         allowClear
+                        optional
                       />
                     </div>
                   </div>
@@ -1398,7 +1448,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && !locked) {
                                 e.preventDefault(); e.stopPropagation();
-                                handleSave(null);
+                                focusRef(transportRef);
                               }
                             }}
                         />
@@ -1411,7 +1461,12 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                         <span className="classic-erp-label red-label">Lot No.</span>
                         <ERPCombobox
                           value={form.lotId}
-                          onChange={(val) => applyLot(val)}
+                          autoFocusNext={false}
+                          onChange={(val) => {
+                            // Enter on the lot already loaded: go on, do not reload it over the typed pcs/qty
+                            if (val && String(val) === String(form.lotId)) focusRef(transportRef);
+                            else applyLot(val);
+                          }}
                           disabled={locked}
                           options={lotOptions}
                           placeholder="Select lot…"
@@ -1422,80 +1477,83 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                     </div>
                   </div>
 
-                  {/* On-screen live calculation badges matching JSM _lbl_Purchase_Amt & _lbl_job_amt */}
-                  <div className="flex items-center gap-3 mt-2 px-2 py-1 bg-slate-100 rounded border border-slate-300 text-[11px] font-semibold">
-                    <span className="text-slate-700">
-                      Est. Goods Val: <b className="text-amber-800 font-mono">₹{estGoodsVal.toFixed(2)}</b>
-                    </span>
-                    <span className="text-slate-400">|</span>
-                    <span className="text-slate-700">
-                      Est. Job Charges: <b className="text-emerald-800 font-mono">₹{estJobAmt.toFixed(2)}</b>
-                    </span>
-                  </div>
+                  {/* No rupee figures on a mill challan (owner 12-16): the Est. Goods Val / Est. Job Charges badges are gone. */}
 
                   {/* Dispatch Details — matching JSM _txt_transportname, _txt_lrno, _txt_markano, _txt_hsncode */}
-                  <div className="grid grid-cols-4 gap-2 mt-3 pt-2 border-t border-slate-200">
+                  <div className="grid grid-cols-4 gap-2 mt-2 pt-1.5 border-t border-slate-200 shrink-0">
                     <div className="classic-erp-field">
                       <span className="classic-erp-label text-[11px]">Transport</span>
                       <input
+                        ref={transportRef}
                         type="text"
                         className="classic-erp-input text-xs"
                         placeholder="Transport Name"
                         value={form.transport || ''}
                         onChange={(e) => setField('transport', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); focusRef(lrNoRef); } }}
                         disabled={locked}
                       />
                     </div>
                     <div className="classic-erp-field">
                       <span className="classic-erp-label text-[11px]">LR No</span>
                       <input
+                        ref={lrNoRef}
                         type="text"
-                        className="classic-erp-input text-xs"
+                        className="classic-erp-input text-xs font-semibold"
                         placeholder="LR Number"
                         value={form.lrNo || ''}
                         onChange={(e) => setField('lrNo', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); focusRef(markaNoRef); } }}
                         disabled={locked}
                       />
                     </div>
                     <div className="classic-erp-field">
                       <span className="classic-erp-label text-[11px]">Bale/Marka</span>
                       <input
+                        ref={markaNoRef}
                         type="text"
                         className="classic-erp-input text-xs"
                         placeholder="Bale / Marka"
                         value={form.markaNo || ''}
                         onChange={(e) => setField('markaNo', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); focusRef(hsnCdRef); } }}
                         disabled={locked}
                       />
                     </div>
                     <div className="classic-erp-field">
                       <span className="classic-erp-label text-[11px]">HSN Code</span>
                       <input
+                        ref={hsnCdRef}
                         type="text"
                         className="classic-erp-input text-xs text-center font-mono"
                         placeholder="5407"
                         value={form.hsnCd || ''}
                         onChange={(e) => setField('hsnCd', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); focusRef(remark1Ref); } }}
                         disabled={locked}
                       />
                     </div>
                   </div>
 
-                  <div className="classic-erp-field classic-erp-field--lg mt-3">
+                  <div className="classic-erp-field classic-erp-field--lg mt-2">
                     <span className="classic-erp-label">Remark</span>
                     <div className="classic-erp-control classic-erp-control--stack">
                       <input
+                        ref={remark1Ref}
                         type="text"
                         className="classic-erp-input"
                         value={form.remark1}
                         onChange={(e) => setField('remark1', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); focusRef(remark2Ref); } }}
                         disabled={locked}
                       />
                       <input
+                        ref={remark2Ref}
                         type="text"
                         className="classic-erp-input"
                         value={form.remark2}
                         onChange={(e) => setField('remark2', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); focusRef(masterNameRef); } }}
                         disabled={locked}
                       />
                     </div>
@@ -1505,10 +1563,12 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                     <span className="classic-erp-label">Master</span>
                     <div className="classic-erp-control">
                       <input
+                        ref={masterNameRef}
                         type="text"
                         className="classic-erp-input uppercase"
                         value={form.masterName || ''}
                         onChange={(e) => setField('masterName', e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { e.preventDefault(); e.stopPropagation(); handleSave(null); } }}
                         disabled={locked}
                       />
                     </div>
@@ -1778,7 +1838,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
 
       <PuBillLookupModal
         isOpen={puBillLookupOpen}
-        onClose={() => setPuBillLookupOpen(false)}
+        onClose={() => { setPuBillLookupOpen(false); focusPuBillNo(); }}
         weaver={form.weaver}
         inventoryLots={inventoryLots}
         purchases={purchases}

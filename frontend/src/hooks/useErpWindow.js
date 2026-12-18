@@ -104,7 +104,8 @@ export default function useErpWindow(isOpen, options = {}) {
         setTimeout(() => {
           const el = document.querySelector(`[data-erp-window-id="${id}"]`) || document.getElementById(`window-${id}`);
           if (el) {
-            const focusable = el.querySelector('input:not([disabled]), button:not([disabled]), [tabindex="0"], table');
+            // a report grid marks itself: coming back to it lands on the grid, not on its first button
+            const focusable = el.querySelector('[data-window-focus]') || el.querySelector('input:not([disabled]), button:not([disabled]), [tabindex="0"], table');
             if (focusable) focusable.focus();
             else el.focus?.();
           }
@@ -206,8 +207,17 @@ export default function useErpWindow(isOpen, options = {}) {
     }
     wasOpenRef.current = isOpen;
   }, [isOpen, id]);
-  useEffect(() => () => {
-    if (wasOpenRef.current) window.dispatchEvent(new CustomEvent('erp-window-closed', { detail: { id } }));
+  // Unmounted while open = closed too. Checked a moment later: React's development double-mount unmounts and
+  // mounts again at once, and a "closed" sent then pulled the report back over the ledger just opened.
+  const aliveRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      setTimeout(() => {
+        if (!aliveRef.current && wasOpenRef.current) window.dispatchEvent(new CustomEvent('erp-window-closed', { detail: { id } }));
+      }, 0);
+    };
   }, [id]);
 
   // Opening maximized claims focus â€” ask others to minimize

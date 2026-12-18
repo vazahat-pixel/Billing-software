@@ -35,8 +35,13 @@ const Modal = ({
   useEffect(() => {
     if (!isOpen || !enableEscape || !onClose) return undefined;
     const isTopmost = () => {
-      const zs = [...document.querySelectorAll('[data-erp-modal-z]')].map((el) => Number(el.dataset.erpModalZ) || 0);
-      return zs.length > 0 && Number(zIndex) >= Math.max(...zs);
+      const els = [...document.querySelectorAll('[data-erp-modal-z]')];
+      if (!els.length) return true;
+      const maxZ = Math.max(...els.map((el) => Number(el.dataset.erpModalZ) || 0));
+      if (Number(zIndex) < maxZ) return false;
+      const myWrap = contentRef.current?.closest('[data-erp-modal-z]');
+      const atMax = els.filter((el) => (Number(el.dataset.erpModalZ) || 0) === maxZ);
+      return !myWrap || atMax[atMax.length - 1] === myWrap;
     };
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
@@ -44,6 +49,7 @@ const Modal = ({
       if (e.target.closest('.erp-combobox-dropdown')) return;
       // F3 find / after-save popups handle their own Esc; it must not also close the bill.
       if (e.target.closest('[data-erp-top-layer]')) return;
+      if (!isTopmost()) return;
       // Floating windows: Esc should not always kill the bill — only when focus inside,
       // or when nothing has focus (e.g. after a save) and this is the topmost window.
       if (inertBackdrop) {
@@ -55,6 +61,8 @@ const Modal = ({
         }
       }
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
       onClose();
     };
     window.addEventListener('keydown', onKey);

@@ -104,6 +104,8 @@ const JobSchema = new mongoose.Schema({
   gstPer: { type: Number, default: 0, min: 0 },
   gstType: { type: String, default: 'CGST+SGST' },
   remark: { type: String, default: '' },
+  /** The book the challan was entered in (JSM TR_CODE's account, e.g. PROCESS CHARGE); the reports' BOOK column. */
+  bookName: { type: String, trim: true, default: undefined },
   // Mill Issue header fields as in JSM I_Tran_Inv_Proc_Issue (the screen already sent transport /
   // lrNo / markaNo / hsnCode, but without schema fields they were dropped on save).
   broker: { type: String, trim: true, default: '' },

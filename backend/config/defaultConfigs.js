@@ -339,7 +339,11 @@ const DEFAULT_FEATURE_FLAGS = [
   { flagKey: 'ca_desk', label: 'CA Desk (Tax Hub)', module: 'gst', enabled: true, scope: 'module' },
   { flagKey: 'records_hub', label: 'Data Records Hub', module: 'reports', enabled: true, scope: 'global' },
   { flagKey: 'gst_compliance', label: 'GST Compliance Modals', module: 'gst', enabled: true, scope: 'module' },
-  { flagKey: 'job_work_mill', label: 'Mill Issue/Receive', module: 'jobWork', enabled: true, scope: 'module' }
+  { flagKey: 'job_work_mill', label: 'Mill Issue/Receive', module: 'jobWork', enabled: true, scope: 'module' },
+  // the three choices offered after a Purchase Bill is saved — the admin decides which a company sees
+  { flagKey: 'purchase_next_sale', label: 'After Purchase Save: Direct Sale Bill', module: 'purchase', enabled: true, scope: 'form' },
+  { flagKey: 'purchase_next_mill_issue', label: 'After Purchase Save: Mill Issue', module: 'purchase', enabled: true, scope: 'form' },
+  { flagKey: 'purchase_next_job_issue', label: 'After Purchase Save: Job Issue', module: 'purchase', enabled: true, scope: 'form' }
 ];
 
 const DEFAULT_NOTIFICATION_RULES = [

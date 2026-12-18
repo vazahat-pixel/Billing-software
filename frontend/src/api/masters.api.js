@@ -57,6 +57,8 @@ export const visitsApi = {
 export const ordersApi = {
   list: (params) => unwrap(get('/orders', params)).then((d) => asArray(d, ['orders'])),
   create: (body) => unwrap(post('/orders', body)),
+  update: (id, body) => unwrap(put(`/orders/${id}`, body)),
+  remove: (id) => unwrap(del(`/orders/${id}`)),
   updateStatus: (id, status) => unwrap(put(`/orders/${id}/status`, { status })),
 };
 

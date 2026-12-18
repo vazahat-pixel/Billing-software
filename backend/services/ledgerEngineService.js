@@ -3,6 +3,34 @@ const AccountingEntry = require('../models/AccountingEntry');
 const LedgerMaster = require('../models/LedgerMaster');
 
 const round2 = (n) => Number(Number(n || 0).toFixed(2));
+/** The import stamps each posting "1PU 9 (migrated)"; that is bookkeeping, not a remark JSM shows. */
+const MIGRATED_NOTE = /^\S+ \d+ \(migrated\)$/;
+
+/**
+ * JSM lists one day's postings by book (SP_ORDERBY: opening 0, purchase 1, sales 2, job 3, weaving 4,
+ * receipt 5, payment 6, JV 7) and then entry number. Imported entries carry that in their entryNo
+ * (JSM-<year>-<sp>-<ent>), so they are put back in JSM's order; other entries keep their own order.
+ */
+const JSM_SP_ORDER = { OP: 0, PU: 1, SL: 2, JB: 3, WK: 4, JV: 7, JVGST: 7 };
+function jsmOrderKey(e) {
+  const m = /^JSM-.+-\d*([A-Z]+)\d*-(\d+)$/.exec(String(e.entryNo || ''));
+  if (!m) return null;
+  let sp = JSM_SP_ORDER[m[1]];
+  if (m[1] === 'CB') sp = e.voucherType === 'Payment' ? 6 : 5;
+  return [sp ?? 7, Number(m[2])];
+}
+function sortLikeJsm(entries) {
+  const day = (e) => new Date(e.entryDate).toISOString().slice(0, 10);
+  return entries
+    .map((e, i) => ({ e, i, k: jsmOrderKey(e) }))
+    .sort((a, b) => {
+      const d = day(a.e).localeCompare(day(b.e));
+      if (d) return d;
+      if (a.k && b.k) return (a.k[0] - b.k[0]) || (a.k[1] - b.k[1]) || (a.i - b.i);
+      return a.i - b.i;
+    })
+    .map((x) => x.e);
+}
 
 /** JSM Zoom Ledger labels for settlement-discount / cash-bank contra legs. */
 function displayContraName(name) {
@@ -31,6 +59,29 @@ const LIVE_ENTRY_FILTER = {
   status: { $ne: 'Draft' },
 };
 
+// A JSM year's opening entry (several JSM years imported into one company): it sets every account to JSM's opening of
+// that year, so it belongs to the opening of a period that starts on its date, never to the period's own transactions.
+const YEAR_OPENING_NO = /^JSM-YEAROPEN-/;
+/** Date filter for a period's transactions: from..to, a year-opening entry dated on/before "from" left out (it is opening). */
+function periodDateMatch(from, to) {
+  const m = {};
+  if (from || to) {
+    m.entryDate = {};
+    if (from) m.entryDate.$gte = new Date(from);
+    if (to) m.entryDate.$lte = parseEndOfDay(to);
+  }
+  if (from) m.$nor = [{ entryNo: YEAR_OPENING_NO, entryDate: { $lte: new Date(from) } }];
+  return m;
+}
+/** Date filter for what stands before a period starting at "openingOf" (to = the day before): year-opening entries on "openingOf" count. */
+function openingDateMatch(to, openingOf) {
+  if (!openingOf || !to) return to ? { entryDate: { $lte: parseEndOfDay(to) } } : {};
+  return { $or: [
+    ...(to ? [{ entryDate: { $lte: parseEndOfDay(to) } }] : []),
+    { entryNo: YEAR_OPENING_NO, entryDate: { $lte: new Date(openingOf) } },
+  ] };
+}
+
 function parseEndOfDay(dateVal) {
   if (!dateVal) return null;
   if (typeof dateVal === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateVal)) {
@@ -53,16 +104,13 @@ class LedgerEngineService {
     return ledger.openingBalanceType === 'Cr' ? -ob : ob;
   }
 
-  async aggregateByLedger(companyId, { from, to, ledgerIds } = {}) {
+  async aggregateByLedger(companyId, { from, to, ledgerIds, openingOf } = {}) {
     const match = {
       companyId: new mongoose.Types.ObjectId(companyId),
       ...LIVE_ENTRY_FILTER,
+      // openingOf: the balance before a period that starts that day (to = the day before)
+      ...(openingOf && !from ? openingDateMatch(to, openingOf) : periodDateMatch(from, to)),
     };
-    if (from || to) {
-      match.entryDate = {};
-      if (from) match.entryDate.$gte = new Date(from);
-      if (to) match.entryDate.$lte = parseEndOfDay(to);
-    }
 
     const pipeline = [
       { $match: match },
@@ -101,8 +149,8 @@ class LedgerEngineService {
    * Period movement only (no OB) — for P&L.
    * Closing = OB + all movements up to `to`.
    */
-  async computeBalances(companyId, { asOn, from, includeOpening = true } = {}) {
-    const aggMap = await this.aggregateByLedger(companyId, { from, to: asOn });
+  async computeBalances(companyId, { asOn, from, includeOpening = true, openingOf } = {}) {
+    const aggMap = await this.aggregateByLedger(companyId, { from, to: asOn, openingOf });
     const ledgers = await LedgerMaster.find({ companyId, isActive: true });
 
     return ledgers.map((ledger) => {
@@ -188,20 +236,28 @@ class LedgerEngineService {
             remarks: note && note !== String(d.invoiceNo || '') ? note : '',
             accBill: 'B',
             scCode: 'SCC',
+            isBill: true,
+            partyName: d.customerId?.name || '',
+            billRemark: 'BlNo.', // JSM sales legs read "BlNo.5"
           };
         },
-        'invoiceNo narration remarks'),
+        'invoiceNo narration remarks customerId', { path: 'customerId', select: 'name' }),
+      // JSM prints a purchase under the supplier's bill number (NCBILL_NO), not our own serial.
       load(['PurchaseBill'], 'Purchase',
         (d) => {
           const note = String(d.narration || d.remarks || '').trim();
+          const billNo = d.supplierInvoiceNo || d.invoiceNo;
           return {
-            docNo: d.invoiceNo,
-            remarks: note && note !== String(d.invoiceNo || '') ? note : '',
+            docNo: billNo,
+            remarks: note && note !== String(d.invoiceNo || '') && note !== String(billNo || '') ? note : '',
             accBill: 'B',
             scCode: 'SCC',
+            isBill: true,
+            partyName: d.supplierId?.name || '',
+            billRemark: `${d.supplierId?.name || ''} BlNo.`, // JSM purchase legs read "J.D.FASHION BlNo.01"
           };
         },
-        'invoiceNo narration remarks'),
+        'invoiceNo supplierInvoiceNo narration remarks supplierId', { path: 'supplierId', select: 'name' }),
       // A return's remark names the original bill it came off.
       load(['SalesReturn', 'PurchaseReturn'], 'ReturnInvoice',
         (d) => ({
@@ -262,7 +318,13 @@ class LedgerEngineService {
       });
       if (party) {
         const accountingService = require('./accountingService');
-        ledger = await accountingService.getOrCreatePartyLedger(companyId, party._id);
+        try {
+          ledger = await accountingService.getOrCreatePartyLedger(companyId, party._id);
+        } catch (e) {
+          // a ledger of that name already exists unlinked (a bank account that is also in the party master):
+          // its statement is that ledger's, found by name below; nothing is created or linked here
+          if (e?.code !== 11000) throw e;
+        }
       }
     }
     if (!ledger && cleanId) {
@@ -273,7 +335,7 @@ class LedgerEngineService {
         name: { $regex: new RegExp('^' + safeClean + '$', 'i') }
       });
     }
-    if (!ledger) throw new Error('Ledger not found');
+    if (!ledger) throw Object.assign(new Error('Ledger not found'), { status: 400 });
 
     const relatedIds = [ledger._id];
     if (ledger.linkedPartyId) {
@@ -298,6 +360,7 @@ class LedgerEngineService {
       const prior = await this.aggregateByLedger(companyId, {
         to: priorTo,
         ledgerIds: relatedIds,
+        openingOf: from,
       });
       let priorDr = 0;
       let priorCr = 0;
@@ -316,13 +379,10 @@ class LedgerEngineService {
       ...LIVE_ENTRY_FILTER,
       'lines.ledgerId': { $in: relatedIds },
     };
-    if (from || to) {
-      entryFilter.entryDate = {};
-      if (from) entryFilter.entryDate.$gte = new Date(from);
-      if (to) entryFilter.entryDate.$lte = parseEndOfDay(to);
-    }
+    Object.assign(entryFilter, periodDateMatch(from, to));
 
-    const entries = await AccountingEntry.find(entryFilter).sort({ entryDate: 1, createdAt: 1 });
+    // _id breaks ties so entries of one day keep their entry order (JSM: date, entry no, serial) instead of shuffling
+    const entries = sortLikeJsm(await AccountingEntry.find(entryFilter).sort({ entryDate: 1, createdAt: 1, _id: 1 }));
     const sourceMap = await this.loadSourceDocs(companyId, entries);
     let current = openingSigned;
     const statement = [];
@@ -380,7 +440,7 @@ class LedgerEngineService {
               cp: src.scCode || 'SCC',
               contraShortCode: src.scCode || 'SCC',
               voucherType: entry.voucherType,
-              narration: opp.narration || line.narration || entry.narration || '',
+              narration: opp.narration || line.narration || (MIGRATED_NOTE.test(entry.narration || '') ? '' : (entry.narration || '')),
               particulars: displayContraName(opp.ledgerName || 'CONTRA A/C'),
               contraAccount: displayContraName(opp.ledgerName || ''),
               debit: line.type === 'Dr' ? portion : 0,
@@ -410,7 +470,10 @@ class LedgerEngineService {
           const vt = entry.voucherType || '';
           const rt = entry.refType || '';
           let particulars;
-          if (['SalesInvoice', 'Sales', 'SalesAuto'].includes(vt) || rt === 'SalesInvoice') {
+          if (line.contraName && (src.isBill || MIGRATED_NOTE.test(entry.narration || ''))) {
+            // imported bill row: JSM names the account on the other side (party, CGST A/C, PURCHASE ACCOUNT ...)
+            particulars = displayContraName(line.contraName);
+          } else if (['SalesInvoice', 'Sales', 'SalesAuto'].includes(vt) || rt === 'SalesInvoice') {
             particulars = 'SALES BOOK';
           } else if (['PurchaseBill', 'Purchase', 'PurchaseAuto'].includes(vt) || rt === 'PurchaseBill') {
             particulars = 'PURCHASE BOOK';
@@ -442,7 +505,10 @@ class LedgerEngineService {
             cp: src.scCode || 'SCC',
             contraShortCode: src.scCode || 'SCC',
             voucherType: entry.voucherType,
-            narration: line.narration || entry.narration || '',
+            narration: line.narration || (src.isBill && MIGRATED_NOTE.test(entry.narration || '')
+              // JSM: the party's own row carries no remark, every other leg says "<PARTY> BlNo.<bill>"
+              ? (src.partyName && line.ledgerName !== src.partyName && line.contraName !== src.partyName ? `${src.billRemark || ''}${src.docNo || ''}` : '')
+              : (MIGRATED_NOTE.test(entry.narration || '') ? '' : (entry.narration || ''))),
             particulars,
             contraAccount: particulars,
             // a JSM-imported row JSM printed with a minus in the other column (Round Off Dr -0.85) prints as JSM did;
@@ -490,3 +556,5 @@ class LedgerEngineService {
 module.exports = new LedgerEngineService();
 /** Reused by every report so "what counts as live money" is defined in exactly one place. */
 module.exports.LIVE_ENTRY_FILTER = LIVE_ENTRY_FILTER;
+module.exports.YEAR_OPENING_NO = YEAR_OPENING_NO;
+module.exports.periodDateMatch = periodDateMatch;

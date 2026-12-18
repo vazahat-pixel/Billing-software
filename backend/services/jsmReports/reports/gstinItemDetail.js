@@ -44,6 +44,7 @@ const GROUP_FIELDS = {
   Delivery: 'DELIVERY',
   Month: 'MONTH',
   Item: 'ITEM_NAME',
+  Sub_Book: 'BOOK', // JSM's SUB_BOOK is the book itself (checked on SCC27: every bill's SUB_BOOK = BOOK)
 };
 
 /** The two choices that make JSM print its slab views instead of the bill-line one. */
@@ -56,7 +57,8 @@ const LISTS = {
 };
 
 function fieldOf(choice, fallback) {
-  const name = String(choice ?? '').trim() || fallback;
+  const raw = String(choice ?? '').trim() || fallback;
+  const name = Object.keys(GROUP_FIELDS).find((k) => k.toLowerCase() === raw.toLowerCase()) || raw;
   if (!(name in GROUP_FIELDS)) {
     const err = new Error(`Unknown Order By: ${name}`);
     err.status = 400;

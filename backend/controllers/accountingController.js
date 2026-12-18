@@ -478,6 +478,20 @@ exports.createLedger = async (req, res) => {
   }
 };
 
+/**
+ * Opening Balance screen of a company imported from several JSM years: JSM shows each year's own opening (what the year
+ * before closed with), while the ledger master keeps the first year's. Returns { balances: { ledgerId: signed Dr+ } },
+ * or { balances: null } for a company with no year-opening entry (its master opening is the opening).
+ */
+exports.yearOpening = async (req, res) => {
+  try {
+    const map = await require('../services/jsmReports/finalAccounts').yearOpenings(req.companyId, new Date().toISOString().slice(0, 10));
+    return res.json({ success: true, data: { balances: map ? Object.fromEntries(map) : null } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 // 2. List Ledgers
 exports.listLedgers = async (req, res) => {
   try {

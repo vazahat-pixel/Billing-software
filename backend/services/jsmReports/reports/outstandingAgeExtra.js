@@ -9,7 +9,7 @@
  * All figures come straight from sources/outstanding.js (reportService.getOutstanding),
  * never recomputed or guessed.
  */
-const { loadOutstandingRows, loadOutstandingAgeRows } = require('../sources/outstanding');
+const { loadOutstandingRows, loadOutstandingAgeRows, screenOutstanding, keepOutstanding } = require('../sources/outstanding');
 const { orderRows, inList, inDateRange, groupBy, round } = require('../jcEngine');
 
 function parseBoundaries(p, count, defaults) {
@@ -204,19 +204,10 @@ const GROUP_FIELD = {
 const osNewFormatTesting = {
   async run(companyId, p = {}, deps = {}) {
     const status = p.status === 'Clear' || p.status === '2-Clear' ? 'Paid' : (p.status === 'All' || p.status === '3-All' ? 'All' : 'Pending');
-    let rows = deps.rows || await loadOutstandingRows(companyId, 'sales', {
-      asOn: p.asOn || p.to,
-      billDateFrom: p.from,
-      billDateTo: p.to,
-      paidDateFrom: p.recFrom,
-      paidDateTo: p.recTo,
-      status,
-      dueDaysMin: p.dueDays ? Number(p.dueDays) : undefined,
-      onlyDirectBillClose: Boolean(p.onlyDirectBillClose),
-      onlyPartReceived: Boolean(p.onlyPartReceived),
-      onlyRgPending: Boolean(p.onlyRgPending),
-      includeLastYear: p.includeLastYear !== false,
-    });
+    // the same screen conditions the Outstanding screens read (New Year / Last Year / Unadjust / Part / Rg /
+    // Direct Close / Due Days), through the shared reader
+    const q = { ...p, status, dueDaysMin: p.dueDays ? Number(p.dueDays) : undefined };
+    let rows = deps.rows ? deps.rows.filter(keepOutstanding(q)) : await screenOutstanding(companyId, ['sales'], q, {}, { paidDateFrom: p.recFrom, paidDateTo: p.recTo });
 
     for (const [k, f] of [['parties', 'PARTY'], ['brokers', 'BROKER'], ['stations', 'STATION'], ['books', 'BOOK'], ['mainGroups', 'MAINGROUP']]) {
       rows = inList(rows, f, p[k]);

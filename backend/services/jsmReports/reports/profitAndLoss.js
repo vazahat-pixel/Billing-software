@@ -97,7 +97,9 @@ async function options(companyId) {
   const LedgerMaster = require('../../../models/LedgerMaster');
   const led = await LedgerMaster.find({ companyId, isDeleted: { $ne: true }, name: /^OPENING\s*STOCK\b/i })
     .select('name openingBalance openingBalanceType').lean();
-  const openingStock = round2(led.reduce((s, l) => s + (String(l.openingBalanceType || 'Dr') === 'Cr' ? -1 : 1) * Number(l.openingBalance || 0), 0));
+  // several JSM years in one company: the opening of the latest year (its JSM-YEAROPEN entry), as JSM's current year shows it
+  const carried = await require('../finalAccounts').yearOpenings(companyId, new Date().toISOString().slice(0, 10));
+  const openingStock = round2(led.reduce((s, l) => s + (carried ? Number(carried.get(String(l._id)) || 0) : (String(l.openingBalanceType || 'Dr') === 'Cr' ? -1 : 1) * Number(l.openingBalance || 0)), 0));
   return { openingStock };
 }
 

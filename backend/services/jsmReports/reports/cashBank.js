@@ -102,8 +102,8 @@ async function run(companyId, p = {}) {
   // X-Detail and Z-Dtl+VNo are both captured (the owner's own two prints, 03/11/2026);
   // Y-Summary is a different physical layout with no ground truth yet, so it is refused.
   const variant = p.variant || 'detail';
-  if (!['detail', 'dtlvno'].includes(variant)) {
-    const err = new Error(`Cash/Bank Report layout not captured yet: ${variant}`);
+  if (!['detail', 'dtlvno', 'summary'].includes(variant)) {
+    const err = new Error(`Unknown Cash/Bank Report layout: ${variant}`);
     err.status = 400;
     throw err;
   }
@@ -114,7 +114,11 @@ async function run(companyId, p = {}) {
     throw err;
   }
   const sections = [];
-  for (const name of names) sections.push(await buildSection(companyId, name, p));
+  for (const name of names) {
+    const rows = await buildSection(companyId, name, p);
+    // Y-Summary is JSM's X-Detail print with its detail section suppressed (RPT_DETAIL = 'N'): opening and closing only
+    sections.push(variant === 'summary' ? rows.filter((r) => /^(Opening|Closing) Balance/.test(r.DESCRIPTION)) : rows);
+  }
 
   // layout: 'JSM_VW_CASHBANK_DETAIL' for X-Detail, layout: 'JSM_VW_CASHBANK_DTLVNO' for Z-Dtl+VNo.
   return {

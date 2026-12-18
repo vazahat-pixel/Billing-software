@@ -6,7 +6,7 @@ const duplicateEntryAuditService = require('../services/duplicateEntryAuditServi
 const companyId = (req) => req.companyId || req.query.companyId;
 
 exports.missingSeries = asyncHandler(async (req, res) => {
-  return ok(res, await voucherSeriesAuditService.scan(companyId(req)));
+  return ok(res, await voucherSeriesAuditService.scan(companyId(req), req.query));
 });
 
 exports.duplicateEntries = asyncHandler(async (req, res) => {

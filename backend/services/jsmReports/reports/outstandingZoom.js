@@ -12,7 +12,7 @@
  * whose output is replayed against JSM — so this screen cannot disagree with them.
  */
 const { orderRows, inList, groupBy, round, MONTHS } = require('../jcEngine');
-const { loadOutstandingRows } = require('../sources/outstanding');
+const { loadOutstandingRows, screenOutstanding } = require('../sources/outstanding');
 
 /** JSM's Group By choices -> the column each one groups on. */
 const GROUP_FIELDS = {
@@ -24,13 +24,32 @@ const GROUP_FIELDS = {
   MainGroup: 'MAINGROUP',
   Haste: 'HASTE',
   MonthWise: 'MONTH',
+  Book: 'BOOK',
+  Company: 'COMPANY',
+  SalesMan: 'SALESMAN',
+  Area: 'AREA',
+  State_name: 'STATE',
+  Msme_Type: 'MSME_TYPE',
+  Party_City: 'STATION',
+  Remark_2: 'REMARK_2',
+  // JSM's bill DISCOUNT column; this software keeps no discount rate on a bill, so those bills group under a blank
+  Discount: 'DISCOUNT',
 };
 
 /** Choices JSM offers that this software does not record against a bill. */
-const UNRECORDED = ['Company', 'Discount', 'SalesMan'];
+const UNRECORDED = [];
 
 const SUM = ['NET_TOT', 'ADJUST', 'GOODS_RTN', 'TOT_DISC', 'TOT_BALANCE'];
-const LISTS = { parties: 'PARTY', brokers: 'BROKER', stations: 'STATION', books: 'BOOK', hastes: 'HASTE' };
+const LISTS = {
+  parties: 'PARTY', brokers: 'BROKER', stations: 'STATION', books: 'BOOK', hastes: 'HASTE', mainGroups: 'MAINGROUP', heads: 'GRAC_HEAD',
+  salesMen: 'SALESMAN', areas: 'AREA', states: 'STATE', remarks: 'REMARK_1', msmeTypes: 'MSME_TYPE',
+};
+const PARTY_NOTES = (p) => [
+  p.withAddress && { fields: ['PARTY_ADDR1', 'PARTY_CITY'] },
+  p.withPhone && { label: 'Mobile', fields: ['PARTY_MOBILE'] },
+  p.withBroker && { label: 'Broker Name', fields: ['BROKER', 'BROKER_MOBILE'] },
+  p.withBrokerAddress && { label: 'Broker Addr', fields: ['BROKER_ADDR1'] },
+].filter(Boolean);
 
 function fieldOf(choice, fallback) {
   const name = String(choice ?? '').trim() || fallback;
@@ -54,22 +73,23 @@ function zoomReport(spec) {
     const by3 = fieldOf(p.groupBy3, 'None');
     const summary = p.summary === true || String(p.summary) === 'true';
 
-    const filters = {
-      asOn: p.to,
-      billDateFrom: p.from,
-      billDateTo: p.to,
-      status: p.status === '2-Clear' ? 'Paid' : (p.status === '3-All' ? 'All' : 'Pending'),
-      includeLastYear: p.includeLastYear !== false,
-      onlyFullBill: p.onlyFullBill,
-      onlyPartReceived: p.onlyPartReceived,
-      dueDaysMin: p.dueDays,
-    };
-    // OutStanding PurchaseAll reads JSM_VW_OS_ALL_BILLBOOK_PURCHASE: every creditor bill book at once
-    let rows = deps.rows || (await Promise.all((spec.kinds || [spec.kind]).map((k) => loadOutstandingRows(companyId, k, spec.allPurchase ? { ...filters, allPurchase: true } : filters)))).flat();
-    for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
+    // This window keeps the bill-date range whichever ticks are on (its From opens on 01/04/2000); the "Due Days"
+    // box is compared the way its combo says (>= / <= / =); the rest is the Normal screens' own filtering.
+    const days = Number(p.dueDays || 0);
+    const op = String(p.dueDaysOp || '>=').trim().slice(0, 2);
+    const q = { ...p, dueDaysMin: undefined };
+    let rows = deps.rows || await screenOutstanding(companyId, spec.kinds || [spec.kind], q, LISTS,
+      { billDateFrom: p.from, ...(spec.allPurchase ? { allPurchase: true } : {}) });
+    if (deps.rows) for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
+    if (days) rows = rows.filter((r) => r.OS_DAYS <= -1 || (op === '<=' ? r.OS_DAYS <= days : op === '=' || op === '= ' ? r.OS_DAYS === days : r.OS_DAYS >= days));
+    if (p.onlyFullBill) rows = rows.filter((r) => !r.TOT_ADJUST);
+    const wantsCompany = [by1, by2, by3].some((b) => b.field === 'COMPANY');
+    const companyName = !wantsCompany ? '' : deps.companyName ?? (await require('../../../models/Company').findById(companyId).select('name').lean())?.name ?? '';
 
     const withMonth = rows.map((r) => ({
       ...r,
+      COMPANY: companyName,
+      DISCOUNT: '',
       MONTH: r.BILL_DATE ? MONTHS[new Date(r.BILL_DATE).getUTCMonth()] : '',
     }));
     const levelled = withMonth.map((r) => ({
@@ -106,8 +126,17 @@ function zoomReport(spec) {
       grid: {
         layout: 'JSM_VW_OS_ZOOM',
         variant: 1,
-        groupColumns: ['ZGROUP1'],
-        groupDisplays: [by1.name],
+        groupColumns: keys,
+        groupDisplays: [by1.name, by2.field && by2.name, by3.field && by3.name].filter(Boolean),
+        groupNotes: (() => {
+          const level = [by1, by2, by3].findIndex((b) => b.field === 'PARTY') + 1;
+          const notes = PARTY_NOTES(p);
+          return level && notes.length ? { [level]: notes } : undefined;
+        })(),
+        ledgerBal: p.withLedgerBalance && [by1, by2, by3].some((b) => b.field === 'PARTY')
+          ? { level: [by1, by2, by3].findIndex((b) => b.field === 'PARTY') + 1, field: 'LEDGER_SIGNED' } : undefined,
+        lining: Boolean(p.lining),
+        recordLines: Boolean(p.recordLines),
         primaryDetailColumn: '_billId',
         captions: {},
         title,

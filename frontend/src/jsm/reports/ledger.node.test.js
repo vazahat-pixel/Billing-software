@@ -15,9 +15,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const forms = JSON.parse(fs.readFileSync(path.join(here, '..', 'blueprint', 'forms.json'), 'utf8'));
 const layouts = JSON.parse(fs.readFileSync(path.join(here, '..', 'blueprint', 'layouts.json'), 'utf8'));
 
-test('three entries, each drawing a real captured JSM screen', () => {
+test('four entries (Ledger, T-Format, Confirmation, Interest), each drawing a real captured JSM screen', () => {
   assert.deepEqual(LEDGER_REPORTS.map((c) => c.form).sort(), [
-    'A_AccountLedgerDoubleSide_Confirmation', 'A_AccountLedgerDoubleSide_TFormat', 'A_AccountLedgerSingleSide',
+    'A_AccountLedgerDoubleSide_Confirmation', 'A_AccountLedgerDoubleSide_Interest', 'A_AccountLedgerDoubleSide_TFormat', 'A_AccountLedgerSingleSide',
   ]);
   for (const c of LEDGER_REPORTS) assert.ok(forms[c.blueprintForm], `${c.blueprintForm} draws a real JSM screen`);
 });
@@ -47,6 +47,7 @@ test('toParams reads the tick-list and the narration checkboxes', () => {
 
 test('distinct titles per menu entry sharing one screen', () => {
   assert.equal(ledger.title, 'Account Ledger');
-  assert.equal(ledgerTFormat.title, 'Ledger T-Format');
-  assert.equal(ledgerConfirmation.title, 'Confirmation');
+  // JSM's own window titles
+  assert.equal(ledgerTFormat.title, 'T-Format Ledger');
+  assert.equal(ledgerConfirmation.title, 'Confirmation Of Account');
 });

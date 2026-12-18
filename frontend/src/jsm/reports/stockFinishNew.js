@@ -9,6 +9,8 @@ const N = (field, caption, dec = 2, len = 10) => ({ field, caption, kind: 'N', d
 
 export default {
   form: 'Rpt_Jsm_Stock_Finish_New1',
+  // Category Wise opens JSM's tick-list window for the lists its choice names (cbo_category_Leave)
+  categoryPicks: true,
   lists: {},
   runButtons: ['btn_screen', 'btn_print', 'Btn_Excel'],
   defaults: ({ fyFrom, fyTo }) => ({

@@ -12,6 +12,7 @@ import { toIsoDate } from '../winforms.js';
 function outstandingConfig(form, categories) {
   return {
     form,
+    categoryPicks: true,
     lists: { ListView0: 'parties', ListView1: 'brokers', ListView2: 'stations', ListView3: 'hastes' },
     defaults: ({ fyFrom, fyTo }) => ({
       txt_bill_dt_from: fyFrom,
@@ -29,6 +30,7 @@ function outstandingConfig(form, categories) {
       CheckBox_Ledger: true,
       CheckBox_Total: true,
       CheckBox_Linning: true,
+      txt_OsDaysDate: fyTo,
     }),
     toParams: (s) => ({
       from: toIsoDate(s.txt_bill_dt_from),
@@ -38,6 +40,12 @@ function outstandingConfig(form, categories) {
       // JSM keeps its Receipt Date boxes hidden and never reads them (Fill_String_For_Condition): no paid-date filter
       status: s.cbo_status,
       category: s.cbo_category,
+      asOn: toIsoDate(s.txt_OsDaysDate) || undefined,
+      newYearBill: Boolean(s.CheckBox_NewYear),
+      withAddress: Boolean(s.CheckBox_Address),
+      lining: Boolean(s.CheckBox_Linning),
+      typeTotals: Boolean(s.CheckBox_Q_Type),
+      brokerOrder: Boolean(s.CheckBox_Broker_Order),
       includeLastYear: Boolean(s.CheckBox_LastYear),
       withUnadjust: Boolean(s.CheckBox_Unadjust),
       withLedgerBalance: Boolean(s.CheckBox_Ledger),
@@ -57,6 +65,7 @@ function outstandingConfig(form, categories) {
 function ageConfig(form, categories) {
   return {
     form,
+    categoryPicks: true,
     lists: { ListView0: 'parties', ListView1: 'brokers' },
     defaults: ({ fyFrom, fyTo }) => ({
       txt_bill_dt_from: fyFrom,
@@ -94,6 +103,7 @@ function ageConfig(form, categories) {
       ageDay3: s.txt_day3,
       ageDay4: s.txt_day4,
       beforeAfter: Boolean(s.CheckBox_BeforeAfterDays),
+      newYearBill: Boolean(s.CheckBox_NewYear),
       includeLastYear: Boolean(s.CheckBox_LastYear),
       withUnadjust: Boolean(s.CheckBox_Unadjust),
     }),

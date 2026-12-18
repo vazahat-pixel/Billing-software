@@ -13,9 +13,9 @@ const blankLine = () => ({ itemId: '', lotId: '', mts: '', pcs: '0', rate: '' })
  * Sprint 2.5 — Sales lifecycle workspace (modal shell).
  * Quote → SO (reserve) → Pack → Challan (stock once) → Invoice (no double issue) → Return
  */
-const SalesEngineModal = ({ isOpen, onClose }) => {
+const SalesEngineModal = ({ isOpen, onClose, initialTab }) => {
   const { parties, items, inventoryLots, fetchParties, fetchItems, fetchInventory, fetchSales } = useStore();
-  const [tab, setTab] = useState('Quote');
+  const [tab, setTab] = useState(initialTab || 'Quote');
   const [pipeline, setPipeline] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -81,7 +81,7 @@ const SalesEngineModal = ({ isOpen, onClose }) => {
     fetchParties();
     fetchItems();
     fetchInventory();
-    setTab('Quote');
+    setTab(initialTab || 'Quote');
     refresh();
   }, [isOpen, fetchParties, fetchItems, fetchInventory]);
 

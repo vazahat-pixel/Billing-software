@@ -2,7 +2,10 @@
 
 /** JSM: Reports › Process Reports › Receipt Detail (Rpt_Process_Receipt_Detail). */
 const { detailReport } = require('../detailReport');
-const { loadMillReceiptLineRows: loadMillReceiptRows } = require('../sources/millReceipt');
+const { loadMillReceiptLineRows } = require('../sources/millReceipt');
+
+// JSM's FINISHITEM is the line's GP_CODE item alone: blank when an imported line names none
+const loadMillReceiptRows = async (companyId) => (await loadMillReceiptLineRows(companyId)).map((r) => (r._gpCode === 0 ? { ...r, FINISHITEM: '' } : r));
 
 module.exports = detailReport({
   load: loadMillReceiptRows,
@@ -21,6 +24,7 @@ module.exports = detailReport({
   tieBreak: ['BILL_DATE', 'SRAL_NO', 'NCBILL_NO'],
   variant: { Register: 1, Mill: 2, GreyItem: 3, FinishItem: 4, Rate: 1, DateWise: 1, It_Desc1: 2 },
   layout: 'JSM_VW_PROCESS_RECEIPT_DETAIL_REPORT',
+  summary: { layout: 'JSM_VW_PROCESS_RECEIPT_SUM_REPORT' },
   titleSuffix: 'Wise Process Report',
   async options(companyId) {
     const rows = await loadMillReceiptRows(companyId);

@@ -17,7 +17,7 @@
  * which is the same bill-amount-less-payments-less-returns-less-adjustments shape
  * reportService.getOutstanding already computes per bill.
  */
-const { round } = require('../jcEngine');
+const { round, inList, MONTHS } = require('../jcEngine');
 
 const TYPE_OF = { sales: 'receivable', purchase: 'payable', process: 'process', jobwork: 'jobwork' };
 
@@ -25,8 +25,51 @@ async function resolveBrokerNames(companyId, invoices, parties = []) {
   const ids = [...new Set([...invoices.map((i) => i.broker), ...parties.map((p) => p.brokerId)].filter(Boolean).map(String))];
   if (!ids.length) return new Map();
   const Party = require('../../../models/Party');
-  const rows = await Party.find({ _id: { $in: ids } }).select('name').lean();
-  return new Map(rows.map((p) => [String(p._id), p.name]));
+  const rows = await Party.find({ _id: { $in: ids } }).select('name mobile phone address').lean();
+  const names = new Map(rows.map((p) => [String(p._id), p.name]));
+  names.contact = new Map(rows.map((p) => [p.name, { mobile: p.mobile || p.phone || '', address: p.address || '' }]));
+  return names;
+}
+
+/** JSM's Q_TYPE: 1 last year's bill, 2 this year's, 3 an unadjusted (on account) entry. */
+function qTypeOf(inv, yearFrom) {
+  if (inv.unadjusted) return '3';
+  if (inv.lastYear) return '1';
+  return yearFrom && inv.date && new Date(inv.date) < new Date(yearFrom) ? '1' : '2';
+}
+
+/** Each party's closing ledger balance (Dr +, Cr -), printed as "L.Bal." beside its name. */
+async function ledgerBalances(companyId) {
+  const balances = await require('../../ledgerEngineService').computeBalances(companyId);
+  const out = new Map();
+  for (const b of balances) if (b.ledger?.linkedPartyId) out.set(String(b.ledger.linkedPartyId), b.signedBalance);
+  return out;
+}
+
+/**
+ * The ticks JSM puts in its WHERE (Fill_String_For_Condition) that are a matter of which rows are listed:
+ * New Year Bill / Include Lastyear O/s. / With Unadjust Entry (Q_TYPE), Only Part Received (TOT_ADJUST <> 0),
+ * With Rg Pending, Only Direct Bill Close List (OPEN_CLOSE) and Due Days More Than (OS_DAYS >= n OR <= -1).
+ */
+function keepOutstanding(p = {}) {
+  const days = Number(p.dueDaysMin || 0);
+  return (r) => {
+    if (p.newYearBill === false && r.Q_TYPE === '2') return false;
+    if (p.includeLastYear === false && r.Q_TYPE === '1') return false;
+    if (p.withUnadjust === false && r.Q_TYPE === '3') return false;
+    if (p.onlyPartReceived && !r.TOT_ADJUST) return false;
+    if (p.onlyRgPending && !(r.RG_AMT > 0 && r.GOODS_RTN < r.RG_AMT)) return false;
+    if (p.onlyDirectBillClose && r.OPEN_CLOSE !== 'C') return false;
+    if (days && !(r.OS_DAYS >= days || r.OS_DAYS <= -1)) return false;
+    return true;
+  };
+}
+
+/** Which bills getOutstanding has to read: the Rg and direct-close lists include bills that are no longer pending. */
+function statusOf(p = {}) {
+  if (/clear|paid/i.test(String(p.status || ''))) return 'Paid';
+  if (/all/i.test(String(p.status || ''))) return 'All';
+  return p.onlyRgPending || p.onlyDirectBillClose ? 'All' : 'Pending';
 }
 
 /**
@@ -39,19 +82,45 @@ async function loadOutstandingRows(companyId, kind, filters = {}) {
 
   const allInvoices = parties.flatMap((p) => p.invoices);
   const brokerNames = await resolveBrokerNames(companyId, allInvoices, parties);
+  const balances = filters.withLedgerBalance && parties.length ? await ledgerBalances(companyId) : new Map();
+  const dayNo = (d) => Math.floor(new Date(d).getTime() / 86400000);
 
   const rows = [];
   for (const p of parties) {
     for (const inv of p.invoices) {
+      const date = inv.date ? new Date(inv.date) : null;
+      const broker = inv.broker ? (brokerNames.get(String(inv.broker)) || '') : (p.brokerId ? (brokerNames.get(String(p.brokerId)) || '') : '');
+      const contact = brokerNames.contact?.get(broker);
+      const book = String(inv.bookId || '').toUpperCase();
       rows.push({
+        Q_TYPE: qTypeOf(inv, filters.yearFrom),
+        OPEN_CLOSE: inv.closedByHand ? 'C' : 'P',
+        SALESMAN: p.salesMan || '',
+        AREA: p.areaName || '',
+        GRAC_HEAD: p.headName || '',
+        PARTY_ADDR1: p.address || '',
+        PARTY_CITY: [p.city, p.phone].filter(Boolean).join(' , '),
+        BROKER_ADDR1: contact?.address || '',
+        BROKER_MOBILE: contact?.mobile || '',
+        LEDGER_SIGNED: balances.get(String(p.partyId)) || 0,
+        LR_NO: inv.lrNo || '',
+        TO_PCS: inv.pcs || 0,
+        TO_QTY: inv.qty || 0,
+        DUE_DAYS: inv.creditDays || 0,
+        DUE_DATE: inv.dueDate || null,
+        REMARK_1: inv.unadjusted ? '' : String(inv.remarks || '').split(/\r?\n/)[0],
+        REMARK_2: inv.unadjusted ? '' : String(inv.remarks || '').split(/\r?\n/)[1] || '',
+        MONTH: date ? MONTHS[date.getUTCMonth()] : '',
+        MONTH_NO: date ? date.getUTCMonth() + 1 : null,
+        YEAR_NO: date ? date.getUTCFullYear() : null,
         PARTY: p.partyName,
-        BROKER: inv.broker ? (brokerNames.get(String(inv.broker)) || '') : (p.brokerId ? (brokerNames.get(String(p.brokerId)) || '') : ''),
+        BROKER: broker,
         STATION: p.city || '',
         MAINGROUP: p.mainGroupId || '',
         PARTY_MOBILE: p.phone || '',
         STATE: p.state || '',
         MSME_TYPE: p.msmeType || '',
-        BOOK: String(inv.bookId || '').toUpperCase() || (kind === 'process' ? 'MILL' : kind === 'jobwork' ? 'JOB' : ''),
+        BOOK: book || (kind === 'process' ? 'MILL' : kind === 'jobwork' ? 'JOB' : ''),
         HASTE: inv.haste || '',
 
         BILL_DATE: inv.date,
@@ -62,7 +131,8 @@ async function loadOutstandingRows(companyId, kind, filters = {}) {
         GOODS_RTN: round(inv.goodsRtn || 0),
         TOT_DISC: round(inv.addLess || 0),
         IT_DISC1: round(inv.addLess || 0),
-        Q_UNADJ: inv.rg ? 'Y' : '',
+        // JSM marks an on-account row "Unadj" in this column
+        Q_UNADJ: inv.unadjusted ? 'Unadj' : '',
         // The return goods promised on the bill's receipt, which the Rg Pending screen compares
         // against the returns that have actually come back.
         RG_AMT: round(inv.rg || 0),
@@ -75,14 +145,16 @@ async function loadOutstandingRows(companyId, kind, filters = {}) {
         TOT_ADJUST: round(inv.paid),
         PAY_DATE: inv.paidDate,
         TOT_BALANCE: round(inv.outstanding),
-        OS_DAYS: inv.ageDays,
+        // a cleared bill's days run to the day it was received / paid, a pending one's to the screen's date
+        OS_DAYS: filters.status === 'Paid' && inv.paidDate && date ? dayNo(inv.paidDate) - dayNo(date) : inv.ageDays,
 
         // Ledger reconciliation, only present when withLedgerBalance was asked for.
         LEDGER_BAL: p.ledgerBalance,
         LEDGER_DIFF: p.ledgerDiff,
 
         _partyId: String(p.partyId),
-        _billId: String(inv.billId),
+        // an unadjusted entry has no bill of its own: give it its own key, or the grid takes consecutive "undefined" rows for lines of one bill
+        _billId: inv.billId ? String(inv.billId) : `UNADJ:${p.partyId}:${inv.docNo || ''}:${inv.date ? new Date(inv.date).toISOString().slice(0, 10) : ''}:${rows.length}`,
       });
     }
   }
@@ -104,7 +176,16 @@ async function loadOutstandingRows(companyId, kind, filters = {}) {
  */
 async function loadOutstandingAgeRows(companyId, kind, filters = {}, ageDays, options = {}) {
   const reportService = require('../../reportService');
-  const parties = await reportService.getOutstanding(companyId, TYPE_OF[kind], filters);
+  let parties = await reportService.getOutstanding(companyId, TYPE_OF[kind], filters);
+  if (options.newYearBill === false || options.includeLastYear === false) {
+    parties = parties.map((p) => {
+      const invoices = p.invoices.filter((i) => {
+        const q = qTypeOf(i, filters.yearFrom);
+        return !(q === '2' && options.newYearBill === false) && !(q === '1' && options.includeLastYear === false);
+      });
+      return { ...p, invoices, totalOutstanding: round(invoices.reduce((t, i) => t + Number(i.outstanding || 0), 0)) };
+    }).filter((p) => p.invoices.length);
+  }
   const given = Array.isArray(ageDays) ? ageDays.map(Number) : [];
   const days = given.length >= 3 && given.slice(0, 3).every((d) => Number.isFinite(d)) ? given : [30, 60, 90];
   // JSM's Day 4 box opens a fifth bucket (Genrate_Reports: BAL_AMT4 = d3+1..d4, BAL_AMT5 = d4+1 & above);
@@ -126,12 +207,14 @@ async function loadOutstandingAgeRows(companyId, kind, filters = {}, ageDays, op
   // T_UNADJUST rows carried from last year that the Outstanding screen lists — so neither bucket nor BALANCE has them
   const skipsLastYearUnadj = kind === 'sales';
   // and it takes off cash receipts and returns only: a bill's GST-note (JV GST) adjustment stays in its balance
-  const lastYearUnadjOf = (p) => (skipsLastYearUnadj ? p.invoices.reduce((t, i) => t + (i.lastYearUnadjusted ? Number(i.outstanding || 0) : -Number(i.noteAdjusted || 0)), 0) : 0);
+  // (a note from an earlier year is already in the carried bill's REC_AMT there, so it stays off)
+  const yearNotes = (i) => Number(i.noteAdjusted || 0) - Number(i.noteAdjustedEarlier || 0);
+  const lastYearUnadjOf = (p) => (skipsLastYearUnadj ? p.invoices.reduce((t, i) => t + (i.lastYearUnadjusted ? Number(i.outstanding || 0) : -yearNotes(i)), 0) : 0);
   const bucketsOf = (p) => {
     const b = [0, 0, 0, 0, 0];
     let unadj = 0;
     for (const inv of p.invoices) {
-      const amount = Number(inv.outstanding || 0) + (skipsLastYearUnadj ? Number(inv.noteAdjusted || 0) : 0);
+      const amount = Number(inv.outstanding || 0) + (skipsLastYearUnadj ? yearNotes(inv) : 0);
       if (skipsLastYearUnadj && inv.lastYearUnadjusted) continue;
       if (inv.unadjusted) { unadj += amount; continue; }
       const age = ageOf(inv);
@@ -174,4 +257,25 @@ async function loadOutstandingAgeRows(companyId, kind, filters = {}, ageDays, op
   });
 }
 
-module.exports = { loadOutstandingRows, loadOutstandingAgeRows, TYPE_OF };
+/** The bills one screen asked for: its dates, its ticks and its ticked lists. */
+async function screenOutstanding(companyId, kinds, p, lists, extra = {}) {
+  const includeLastYear = p.includeLastYear !== false;
+  const status = statusOf(p);
+  const filters = {
+    asOn: p.asOn || p.to,
+    // with "Include Lastyear O/s." ticked JSM's date condition is only BILL_DATE <= To date
+    billDateFrom: includeLastYear ? undefined : p.from,
+    billDateTo: p.to,
+    yearFrom: p.from,
+    status,
+    withUnadjust: p.withUnadjust !== false,
+    withLedgerBalance: Boolean(p.withLedgerBalance),
+    ...extra,
+  };
+  let rows = (await Promise.all(kinds.map((k) => loadOutstandingRows(companyId, k, filters)))).flat();
+  rows = rows.filter(keepOutstanding(p));
+  for (const [param, field] of Object.entries(lists)) rows = inList(rows, field, p[param]);
+  return rows;
+}
+
+module.exports = { loadOutstandingRows, loadOutstandingAgeRows, screenOutstanding, keepOutstanding, statusOf, TYPE_OF };

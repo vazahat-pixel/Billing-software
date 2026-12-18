@@ -59,16 +59,15 @@ it('Unit picks the column set: Pcs keeps the GroupBy variant, Qty forces variant
   assert.equal(qty.grid.variant, 6, 'Qty mode = variant 6 (metre columns)');
 });
 
-it('GroupBy 1 / 2 produce the X columns JSM groups on, and reject a repeated column', async () => {
+it('GroupBy 1 / 2 produce the X columns JSM groups on, and group a repeated column once', async () => {
   const r = await jobStock.run('c1', { ...P, status: 'All', orderBy1: 'Party', orderBy2: 'Item' }, { rows: ROWS });
   assert.deepEqual(r.grid.groupColumns, ['XPARTY', 'XITEM']);
   assert.deepEqual(r.grid.groupDisplays, ['PARTY', 'ITEM']);
   assert.equal(r.rows[0].XPARTY, 'JOBBER A');
 
-  await assert.rejects(
-    () => jobStock.run('c1', { ...P, status: 'All', orderBy1: 'Item', orderBy2: 'Item' }, { rows: ROWS }),
-    /specified more than once/
-  );
+  // JSM's SQL refuses Item + Item; here the repeated level is dropped and the report still opens
+  const twice = await jobStock.run('c1', { ...P, status: 'All', orderBy1: 'Item', orderBy2: 'Item' }, { rows: ROWS });
+  assert.deepEqual(twice.grid.groupColumns, ['XITEM']);
 });
 
 it('tab tick lists filter by party, broker, item, book and range', async () => {

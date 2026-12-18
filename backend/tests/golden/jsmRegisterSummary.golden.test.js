@@ -80,11 +80,9 @@ for (const [key, form] of SCREENS) {
       assert.match(grid.layout, /_SUMMARY_REPORT$/);
     });
 
-    it('an Order By this software does not record is refused, not guessed', async () => {
-      await assert.rejects(
-        () => jsmReports.get(form).run('jsm', { ...P, orderBy1: 'Company' }, { rows: data.rows }),
-        /does not record Company/
-      );
+    it('Company groups the bills under the one company the report runs in', async () => {
+      const r = await jsmReports.get(form).run('jsm', { ...P, orderBy1: 'Company' }, { rows: data.rows, companyName: 'SANCHAL CREATION' });
+      assert.deepEqual([...new Set(r.rows.map((x) => x.ZGROUP1))], ['SANCHAL CREATION']);
     });
 
     it('SalesMan groups on the party master\'s salesman and keeps the grand total', async () => {

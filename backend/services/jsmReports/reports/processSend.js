@@ -9,7 +9,7 @@ const Purchase = require('../../../models/Purchase');
 require('../../../models/Party');
 const { loadMillIssueRows } = require('../sources/millIssue');
 const {
-  orderRows, inList, inDateRange, groupBy,
+  orderRows, inList, inDateRange, groupBy, uniqueKeys,
 } = require('../jcEngine');
 
 const ORDER1 = ['Register', 'Mill', 'PurParty', 'Item', 'Month'];
@@ -20,7 +20,7 @@ const X_COLUMN = {
   Register: 'XREGISTER', Mill: 'XMILL', PurParty: 'XPURPARTY', Item: 'XITEM', Month: 'XMONTH', DateWise: 'XDateWise',
 };
 const COLUMN = {
-  Register: 'REGISTER', Mill: 'MILL', PurParty: 'PURPARTY', Item: 'ITEM', Month: 'MONTH',
+  Register: 'REGISTER', Mill: 'MILL', PurParty: 'PURPARTY', Item: 'ITEM', Month: 'MONTH', DateWise: 'CHLN_DATE',
 };
 
 function pick(value, allowed, fallback) {
@@ -71,12 +71,7 @@ async function run(companyId, p = {}, deps = {}) {
   const pageWise = p.printout === '2-PageWise';
 
   if (summary && !onlyUnadjust) {
-    if (orderBy2 === 'DateWise') {
-      // JSM groups by the literal text of the combo; there is no DateWise column, so SQL Server rejects it.
-      const err = new Error("Invalid column name 'DateWise'.");
-      err.status = 400;
-      throw err;
-    }
+    // (JSM groups by the combo's own text, and SQL Server refuses "DateWise"; here it groups by the challan date)
     const g1 = COLUMN[orderBy1];
     const g2 = orderBy2 === 'None' ? null : COLUMN[orderBy2];
     const grouped = groupBy(rows, g2 ? [g1, g2] : [g1], {
@@ -132,24 +127,19 @@ async function run(companyId, p = {}, deps = {}) {
     XDateWise: r.CHLN_DATE,
     XMONTH: r.MONTH,
   }));
-  const orderCols = [xOrder1, xOrder2, 'CHLN_DATE', 'CHLN_NO', 'NCCHLN_NO'].filter(Boolean);
   const underlying = {
     XREGISTER: 'BOOK', XMILL: 'MILL', XPURPARTY: 'PURPARTY', XITEM: 'ITEM', XDateWise: 'CHLN_DATE', XMONTH: 'MONTH',
   };
-  if (new Set(orderCols.map((c) => underlying[c] || c)).size !== orderCols.length) {
-    // JSM orders by these aliases; when two resolve to the same column SQL Server refuses the query.
-    const err = new Error('A column has been specified more than once in the order by list. Columns in the order by list must be unique.');
-    err.status = 400;
-    throw err;
-  }
+  // JSM's SQL refuses a column named twice in its ORDER BY; here the repeat is simply dropped and the report runs
+  const orderCols = uniqueKeys([xOrder1, xOrder2, 'CHLN_DATE', 'CHLN_NO', 'NCCHLN_NO'], underlying);
   const out = orderRows(withFix, orderCols);
   return {
     rows: out,
     grid: {
       layout: 'JSM_VW_PROCESS_ISSUE_REPORT',
       variant: VARIANT[orderBy1],
-      groupColumns: [xOrder1, xOrder2].filter(Boolean),
-      groupDisplays: [orderBy1.toUpperCase(), orderBy2 === 'None' ? '' : orderBy2.toUpperCase()].filter(Boolean),
+      groupColumns: [xOrder1, xOrder2 === xOrder1 ? null : xOrder2].filter(Boolean),
+      groupDisplays: [orderBy1.toUpperCase(), orderBy2 === 'None' || xOrder2 === xOrder1 ? '' : orderBy2.toUpperCase()].filter(Boolean),
       primaryDetailColumn: 'XCO_ENT_NO',
       title: reportType,
       period,

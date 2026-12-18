@@ -43,6 +43,8 @@ const SalesSchema = new mongoose.Schema({
   brokerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', default: null },
   haste: { type: String, default: '' },
   type: { type: String, default: '' },
+  /** Bill type from the Type master (JSM MST_TYPE: INVOICE (IN STATE), UNREGISTERED…, COMPOSITION…). Empty = decided by the party GSTIN. */
+  jsmType: { type: String },
   narration: {
     type: String,
     trim: true

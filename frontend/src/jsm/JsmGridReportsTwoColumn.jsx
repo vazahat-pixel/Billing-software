@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { printReport, saveReportExcel, saveReportPdf, twoSideModel } from '../utils/reportPrint';
+import ReportPreview from '../components/reports/ReportPreview';
 import { formatNumber } from './jcGrid';
 import { accel } from './winforms';
 
@@ -11,24 +13,27 @@ import { accel } from './winforms';
  * generic grouped-table engine produces, so, unlike every other rebuilt report, there is no
  * captured STP_REPORT layout or jcGrid column set behind them.
  */
-/**
- * Search in a shown report: an account line shows when its name (or amount) has the text; a group heading /
- * total shows when one of its accounts does; grand lines always show. Lines are hidden, not removed, so the
- * keyboard selection keeps its place.
- */
-function matcher(lines, query) {
+/** JSM's Find (Frm_FindBox): a line has the text in its name or amounts; nothing is hidden. */
+function hasText(l, query) {
   const q = String(query || '').trim().toUpperCase();
-  if (!q) return () => true;
-  const hit = (l) => `${l.label ?? ''} ${l.value ?? ''} ${l.liab ?? ''} ${l.asset ?? ''}`.toUpperCase().includes(q);
-  const groups = new Set(lines.filter((l) => l.type === 'detail' && hit(l)).map((l) => l.group).filter(Boolean));
-  return (l) => {
-    if (l.type === 'grand') return true;
-    if (l.type === 'detail') return hit(l);
-    return groups.has(l.group || l.label);
-  };
+  return !!q && `${l?.label ?? ''} ${l?.value ?? ''} ${l?.liab ?? ''} ${l?.asset ?? ''}`.toUpperCase().includes(q);
 }
 
-function SearchBar({ inputRef, value, onChange, onDone, count }) {
+/** Topmost open modal/dialog by actual stacking z-index (`data-erp-modal-z`), not DOM order. */
+function isTopmostDialog(el) {
+  const mine = el?.closest?.('[data-erp-modal-z], [data-erp-dialog], [role="dialog"], .erp-windowed-modal');
+  if (!mine) return true;
+  const all = Array.from(document.querySelectorAll('[data-erp-modal-z], [data-erp-dialog], [role="dialog"], .erp-windowed-modal'))
+    .filter((d) => !mine.contains(d) || d === mine);
+  if (!all.length) return true;
+  const zOf = (d) => Number(d.getAttribute('data-erp-modal-z')) || parseFloat(getComputedStyle(d).zIndex) || 0;
+  const maxZ = all.reduce((m, d) => Math.max(m, zOf(d)), -Infinity);
+  const atMax = all.filter((d) => zOf(d) === maxZ);
+  return atMax.includes(mine);
+}
+
+
+function SearchBar({ inputRef, value, onChange, onDone, onNext, notFound }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 10px', background: value ? '#fff7d6' : '#fff', borderBottom: '1px solid #cbd5e1', fontSize: 12 }}>
       <span aria-hidden>🔍</span>
@@ -37,18 +42,53 @@ function SearchBar({ inputRef, value, onChange, onDone, count }) {
         type="text"
         aria-label="Search report"
         data-enter-nav="off"
-        placeholder="Search account / amount… (just start typing)"
+        placeholder="Find: type, Enter = next match below (just start typing)"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); }
-          else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); onDone(); }
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onChange(''); onDone(); }
+          else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); onNext(); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); onDone(); }
         }}
         style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent' }}
       />
-      {value && <span style={{ color: '#475569' }}>{count} found · Esc clears</span>}
+      {notFound ? <span style={{ color: '#b91c1c', fontWeight: 600 }}>Not found below — Enter searches again from the top</span>
+        : value ? <span style={{ color: '#475569' }}>Enter = next · Esc closes</span> : null}
     </div>
   );
+}
+
+/** Preview / Save PDF / Print, the same three on every report window. */
+function PrintButtons({ model, onPreview }) {
+  const b = { width: 'auto', height: 26, position: 'static', padding: '0 10px' };
+  return (
+    <>
+      <button type="button" className="jsmg-button" style={b} onClick={onPreview}>Pre<u>V</u>iew</button>
+      <button type="button" className="jsmg-button" style={b} onClick={() => saveReportPdf(model())}>Save P<u>D</u>F</button>
+      <button type="button" className="jsmg-button" style={b} onClick={() => printReport(model())}><u>P</u>rint</button>
+      <button type="button" className="jsmg-button" style={b} onClick={() => saveReportExcel(model())}>Exce<u>l</u></button>
+    </>
+  );
+}
+
+/** Alt+V / Alt+D / Alt+P, and Print / File pressed on the parameter screen. */
+function usePrintKeys(model, setPreview, autoAction, onAutoDone) {
+  useEffect(() => {
+    if (!autoAction) return undefined;
+    const t = setTimeout(() => { if (autoAction === 'print') printReport(model()); else if (autoAction === 'pdf') saveReportPdf(model()); else if (autoAction === 'excel') saveReportExcel(model()); onAutoDone?.(); }, 200);
+    return () => clearTimeout(t);
+  }, [autoAction]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (e) => {
+    if (!e.altKey) return false;
+    const k = e.key.toLowerCase();
+    if (k === 'v') setPreview(model());
+    else if (k === 'd') saveReportPdf(model());
+    else if (k === 'p') printReport(model());
+    else if (k === 'l') saveReportExcel(model());
+    else return false;
+    e.preventDefault();
+    return true;
+  };
 }
 
 function SideTable({ side, sideKey, selected, onSelect, onOpenLedger, collapsedGroups, onToggleGroup, shows = () => true }) {
@@ -57,7 +97,7 @@ function SideTable({ side, sideKey, selected, onSelect, onOpenLedger, collapsedG
       <thead>
         <tr>
           <th>{side.title}</th>
-          <th className="is-num">RS</th>
+          <th className="is-num">{side.amountTitle || 'RS'}</th>
         </tr>
       </thead>
       <tbody>
@@ -123,9 +163,15 @@ function SideTable({ side, sideKey, selected, onSelect, onOpenLedger, collapsedG
   );
 }
 
-function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
-  const { left, right, title, period } = result || {};
+// hooks must not follow an early return: the empty case is handled here, the view below always has both sides
+function TwoColumnView(props) {
+  const { left, right } = props.result || {};
   if (!left || !right) return null;
+  return <TwoColumnBody {...props} />;
+}
+
+function TwoColumnBody({ result, companyName, companyAddress, onClose, onOpenLedger, view = {}, autoAction, onAutoDone }) {
+  const { left, right, title, period } = result;
   const { text, index } = accel('E&xit');
   const rootRef = useRef(null);
 
@@ -139,12 +185,26 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
     allGroups.current = s;
   }, [left, right]);
 
-  const [collapsedGroups, setCollapsedGroups] = useState(new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState(() => new Set(view.collapsed || []));
+  const [preview, setPreview] = useState(null);
+  const scrollRef = useRef(null);
+  const model = () => twoSideModel({ left, right, company: String(companyName || '').toUpperCase(), address: companyAddress || '', title, period, filename: title }, (v) => formatNumber(v, 2));
+  const printKey = usePrintKeys(model, setPreview, autoAction, onAutoDone);
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
-  const showLeft = matcher(left.lines || [], query);
-  const showRight = matcher(right.lines || [], query);
-  const found = query ? [...(left.lines || []), ...(right.lines || [])].filter((l) => l.type === 'detail' && (showLeft(l) || showRight(l))).length : 0;
+  const showLeft = () => true;
+  const showRight = () => true;
+  const [notFound, setNotFound] = useState(false);
+  // Enter in Find: the next line below the cursor with the text — down the left side, then the right side
+  const findNext = () => {
+    const order = selected.side === 'right' ? [['right', right, selected.index + 1]] : [['left', left, selected.index + 1], ['right', right, 0]];
+    for (const [key, s, from] of order) {
+      const ls = s.lines || [];
+      for (let i = Math.max(0, from); i < ls.length; i += 1) if (hasText(ls[i], query)) { setSelected({ side: key, index: i }); setNotFound(false); return; }
+    }
+    setNotFound(true);
+    setSelected({ side: 'left', index: -1 }); // the next Enter starts again from the top
+  };
 
   const toggleGroup = (grp) => {
     if (!grp) return;
@@ -173,10 +233,17 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
     return 0;
   };
 
-  const [selected, setSelected] = useState({
+  const [selected, setSelected] = useState(() => view.selected || {
     side: 'left',
     index: firstVisibleIdx(left),
   });
+
+  // back from a ledger opened here: the same line, the same scroll (JSM keeps its place)
+  useEffect(() => { view.selected = selected; }, [view, selected]);
+  useEffect(() => { view.collapsed = [...collapsedGroups]; }, [view, collapsedGroups]);
+  useLayoutEffect(() => {
+    if (scrollRef.current && view.scrollTop) scrollRef.current.scrollTop = view.scrollTop;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     rootRef.current?.focus();
@@ -194,15 +261,7 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
     setSelected({ side, index });
   };
 
-  // a new search puts the cursor on the first account found
-  useEffect(() => {
-    if (!query) return;
-    for (const [key, s, shows] of [['left', left, showLeft], ['right', right, showRight]]) {
-      const i = (s.lines || []).findIndex((l) => l.type === 'detail' && shows(l));
-      if (i >= 0) { setSelected({ side: key, index: i }); return; }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
+  useEffect(() => { setNotFound(false); }, [query]);
 
   const isLineVisible = (l) => {
     if (!l) return false;
@@ -215,7 +274,9 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
   };
 
   const onKey = (e) => {
+    if (!isTopmostDialog(rootRef.current)) return;
     if (e.target === searchRef.current) return;
+    if (printKey(e)) return;
     // typing on the report = searching it
     if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
@@ -225,11 +286,15 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
     }
     if (e.key === 'Escape' && query) {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
       setQuery('');
       return;
     }
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
       onClose?.();
       return;
     }
@@ -299,9 +364,7 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
       if (!root || root.contains(e.target)) return;
       const tag = (e.target?.tagName || '').toUpperCase();
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
-      const myDialog = root.closest('[role="dialog"], .erp-windowed-modal');
-      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
-      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
+      if (!isTopmostDialog(root)) return;
       if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
         onKeyRef.current?.(e);
       }
@@ -313,6 +376,7 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
   return (
     <div
       ref={rootRef}
+      data-window-focus
       className="jsmg-window"
       tabIndex={0}
       onKeyDown={onKey}
@@ -334,8 +398,8 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
           </button>
         </div>
       </div>
-      <SearchBar inputRef={searchRef} value={query} onChange={setQuery} onDone={() => rootRef.current?.focus()} count={found} />
-      <div className="jsmg-two-col" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <SearchBar inputRef={searchRef} value={query} onChange={setQuery} onDone={() => rootRef.current?.focus()} onNext={findNext} notFound={notFound} />
+      <div className="jsmg-two-col" ref={scrollRef} onScroll={(e) => { view.scrollTop = e.currentTarget.scrollTop; }} style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <SideTable
           side={left}
           sideKey="left"
@@ -376,10 +440,11 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
           <span><strong>Esc</strong> Exit</span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <PrintButtons model={model} onPreview={() => setPreview(model())} />
           <button
             type="button"
             className="jsmg-button"
-            style={{ padding: '2px 8px', height: 26, fontSize: 11 }}
+            style={{ padding: '2px 8px', height: 26, fontSize: 11, position: 'static', width: 'auto' }}
             onClick={collapseAll}
           >
             Collapse All Groups
@@ -387,7 +452,7 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
           <button
             type="button"
             className="jsmg-button"
-            style={{ padding: '2px 8px', height: 26, fontSize: 11 }}
+            style={{ padding: '2px 8px', height: 26, fontSize: 11, position: 'static', width: 'auto' }}
             onClick={expandAll}
           >
             Expand All
@@ -402,28 +467,41 @@ function TwoColumnView({ result, companyName, onClose, onOpenLedger }) {
           </button>
         </div>
       </div>
+      {preview && <ReportPreview model={preview} onClose={() => { setPreview(null); setTimeout(() => rootRef.current?.focus(), 0); }} />}
     </div>
   );
 }
 
 /** JSM's single-side Balance Sheet (A_Class_BalanceSheet_SingleSideReport): ACCOUNT NAME | LIABILITIES | ASSETS. */
-function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
+function SingleSideView({ result, companyName, companyAddress, onClose, onOpenLedger, view = {}, autoAction, onAutoDone }) {
   const { single, title, period } = result;
   const lines = single.lines || [];
   const rootRef = useRef(null);
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
-  const shows = matcher(lines, query);
+  const shows = () => true;
   const pickable = (l) => l && (l.type === 'detail' || l.type === 'header') && shows(l);
-  const [sel, setSel] = useState(() => Math.max(0, lines.findIndex(pickable)));
+  const [notFound, setNotFound] = useState(false);
+  const [sel, setSel] = useState(() => (Number.isInteger(view.sel) ? view.sel : Math.max(0, lines.findIndex(pickable))));
+  const scrollRef = useRef(null);
+  const [preview, setPreview] = useState(null);
+  const cols = single.columns || ['ACCOUNT NAME', 'LIABILITIES', 'ASSETS'];
+  const model = () => ({
+    company: String(companyName || '').toUpperCase(), address: companyAddress || '', title, period, filename: title,
+    columns: [{ caption: cols[0] }, { caption: cols[1], num: true }, { caption: cols[2], num: true }],
+    lines: lines.map((l) => ({ type: l.type === 'header' ? 'header' : l.type, cells: [l.type === 'detail' ? `   ${l.label}` : l.label, l.type === 'header' ? '' : formatNumber(l.liab || 0, 2), l.type === 'header' ? '' : formatNumber(l.asset || 0, 2)] })),
+  });
+  const printKey = usePrintKeys(model, setPreview, autoAction, onAutoDone);
+  useEffect(() => { view.sel = sel; }, [view, sel]);
+  useLayoutEffect(() => {
+    if (scrollRef.current && view.scrollTop) scrollRef.current.scrollTop = view.scrollTop;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { rootRef.current?.focus(); }, []);
-  useEffect(() => {
-    if (!query) return;
-    const i = lines.findIndex((l) => l.type === 'detail' && shows(l));
-    if (i >= 0) setSel(i);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
-  const found = query ? lines.filter((l) => l.type === 'detail' && shows(l)).length : 0;
+  useEffect(() => { setNotFound(false); }, [query]);
+  const findNext = () => {
+    for (let i = sel + 1; i < lines.length; i += 1) if (hasText(lines[i], query)) { setSel(i); setNotFound(false); return; }
+    setNotFound(true); setSel(-1); // the next Enter starts again from the top
+  };
   useEffect(() => {
     rootRef.current?.querySelector('tr.is-selected')?.scrollIntoView?.({ block: 'nearest' });
   }, [sel]);
@@ -436,12 +514,14 @@ function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
   const open = (l) => { if (l?.type === 'detail' && onOpenLedger) onOpenLedger({ ledgerId: l.ledgerId, name: l.label }); };
   const amt = (v, l) => (l.type === 'header' ? '' : formatNumber(v || 0, 2));
   const singleOnKey = (e) => {
+    if (!isTopmostDialog(rootRef.current)) return;
     if (e.target === searchRef.current) return;
+    if (printKey(e)) return;
     if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault(); setQuery((s) => s + e.key); searchRef.current?.focus(); return;
     }
-    if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); return; }
-    if (e.key === 'Escape') { e.preventDefault(); onClose?.(); }
+    if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.(); setQuery(''); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.(); onClose?.(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
     else if (e.key === 'Enter') { e.preventDefault(); open(lines[sel]); }
@@ -454,9 +534,7 @@ function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
       if (!root || root.contains(e.target)) return;
       const tag = (e.target?.tagName || '').toUpperCase();
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
-      const myDialog = root.closest('[role="dialog"], .erp-windowed-modal');
-      const allDialogs = Array.from(document.querySelectorAll('[role="dialog"], .erp-windowed-modal'));
-      if (myDialog && allDialogs.length && allDialogs[allDialogs.length - 1] !== myDialog) return;
+      if (!isTopmostDialog(root)) return;
       if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(e.key)) {
         singleOnKeyRef.current?.(e);
       }
@@ -468,6 +546,7 @@ function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
   return (
     <div
       ref={rootRef}
+      data-window-focus
       className="jsmg-window"
       tabIndex={0}
       style={{ outline: 'none', display: 'flex', flexDirection: 'column', height: '100%' }}
@@ -478,8 +557,8 @@ function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
         <div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>
         <div>{period}</div>
       </div>
-      <SearchBar inputRef={searchRef} value={query} onChange={setQuery} onDone={() => rootRef.current?.focus()} count={found} />
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <SearchBar inputRef={searchRef} value={query} onChange={setQuery} onDone={() => rootRef.current?.focus()} onNext={findNext} notFound={notFound} />
+      <div ref={scrollRef} onScroll={(e) => { view.scrollTop = e.currentTarget.scrollTop; }} style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <table className="jsmg-side-table" style={{ width: '100%' }}>
           <thead>
             <tr>
@@ -505,10 +584,14 @@ function SingleSideView({ result, companyName, onClose, onOpenLedger }) {
       </div>
       <div className="jsmg-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 10px', background: '#f1f5f9', borderTop: '1px solid #cbd5e1', fontSize: 12 }}>
         <span style={{ color: '#475569' }}><strong>↑ / ↓</strong> Navigate · <strong>Enter</strong> Zoom Ledger · <strong>Esc</strong> Exit</span>
-        <button type="button" className="jsmg-button" style={{ width: 78, height: 26, position: 'static' }} onClick={onClose}>
-          {text.slice(0, index)}<u>{text[index]}</u>{text.slice(index + 1)}
-        </button>
+        <span style={{ display: 'flex', gap: 8 }}>
+          <PrintButtons model={model} onPreview={() => setPreview(model())} />
+          <button type="button" className="jsmg-button" style={{ width: 78, height: 26, position: 'static' }} onClick={onClose}>
+            {text.slice(0, index)}<u>{text[index]}</u>{text.slice(index + 1)}
+          </button>
+        </span>
       </div>
+      {preview && <ReportPreview model={preview} onClose={() => { setPreview(null); setTimeout(() => rootRef.current?.focus(), 0); }} />}
     </div>
   );
 }

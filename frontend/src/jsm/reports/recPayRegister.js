@@ -36,6 +36,10 @@ const recPay = (form) => ({
     txt_bill_dt_from: fyFrom,
     txt_bill_dt_to: fyTo,
     Rdbtn_B1: true,
+    // JSM opens on A- Pending, receipt dates = the year start .. report end date
+    Rdbtn_A1: true,
+    txt_r_dt1: fyFrom,
+    txt_r_dt2: fyTo,
     // JSM opens its five Y/N option boxes at "N"
     txt_1: 'N',
     txt_2: 'N',
@@ -49,6 +53,10 @@ const recPay = (form) => ({
     fromText: s.txt_dt_from || s.txt_bill_dt_from,
     toText: s.txt_dt_to || s.txt_bill_dt_to,
     category: s.Rdbtn_B3 ? 3 : s.Rdbtn_B2 ? 2 : 1,
+    // A radios: 1 Pending / 2 Clear / 3 All; the Receipt Date boxes bound the receipts counted
+    pend: s.Rdbtn_A1 ? 'P' : (s.Rdbtn_A2 ? 'C' : 'A'),
+    recFrom: toIsoDate(s.txt_r_dt1) || undefined,
+    recTo: toIsoDate(s.txt_r_dt2) || undefined,
     parties: s.lst_vw1 || [],
     brokers: s.lst_vw2 || [],
   }),

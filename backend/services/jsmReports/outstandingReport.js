@@ -9,7 +9,7 @@
  * The balance, aging and every bill figure come from sources/outstanding.js, which is a thin
  * reshape of reportService.getOutstanding() — nothing here recomputes a figure.
  */
-const { loadOutstandingRows, loadOutstandingAgeRows } = require('./sources/outstanding');
+const { loadOutstandingRows, loadOutstandingAgeRows, screenOutstanding, keepOutstanding } = require('./sources/outstanding');
 const { orderRows, inList, groupBy, round } = require('./jcEngine');
 
 /**
@@ -22,10 +22,10 @@ const { orderRows, inList, groupBy, round } = require('./jcEngine');
  */
 const CATEGORIES = {
   1: { key: null, caption: '', title: 'Outstanding {noun} Report' },
-  2: { key: 'PARTY', caption: 'PARTY', title: 'Party Wise ' },
-  3: { key: 'BROKER', caption: 'BROKER', order2: 'PARTY', title: 'Broker Wise ' },
-  4: { key: 'STATION', caption: 'CITY', order2: 'PARTY', title: 'City Wise ' },
-  5: { key: 'MAINGROUP', caption: 'MAINGROUP', order2: 'PARTY', title: 'MainGroup Wise ', noQType: true },
+  2: { key: 'PARTY', caption: 'PARTY', head: 'PARTY NAME', title: 'Party Wise ' },
+  3: { key: 'BROKER', caption: 'BROKER', head: 'BROKER NAME', order2: 'PARTY', title: 'Broker Wise ' },
+  4: { key: 'STATION', caption: 'CITY', head: 'STATION NAME', order2: 'PARTY', title: 'City Wise ' },
+  5: { key: 'MAINGROUP', caption: 'MAINGROUP', head: 'MAIN GROUP DETAIL', order2: 'PARTY', title: 'MainGroup Wise ', noQType: true },
 };
 
 /**
@@ -38,7 +38,11 @@ const BILL_TAIL = ['BILL_DATE', { field: 'NCBILL_NO', dir: 'asc', numeric: true 
 const tailFor = (cat, spec) => ((cat.noQType && !spec.qtypeInMainGroup) ? BILL_TAIL : ['Q_TYPE', ...BILL_TAIL]);
 
 const LISTS = { parties: 'PARTY', brokers: 'BROKER', stations: 'STATION', books: 'BOOK', hastes: 'HASTE', states: 'STATE', msmeTypes: 'MSME_TYPE', mainGroups: 'MAINGROUP' };
-const SUM = ['NET_TOT', 'ADJUST', 'GOODS_RTN', 'TOT_DISC', 'TOT_BALANCE'];
+
+const Q_TYPE_NAMES = { 1: 'LAST YEAR BILL', 2: 'NEW YEAR BILL', 3: 'UNADJUST ENTRY' };
+/** "With Address": the lines JSM prints under the party's name (or the broker's, on the Broker listing). */
+const PARTY_NOTES = [{ fields: ['PARTY_ADDR1', 'PARTY_CITY'] }, { label: 'Broker Name', fields: ['BROKER', 'BROKER_MOBILE'] }];
+const BROKER_NOTES = [{ fields: ['BROKER_ADDR1', 'BROKER_MOBILE'] }];
 const AGE_SUM = ['TOT_BALANCE', 'BAL_AMT1', 'BAL_AMT2', 'BAL_AMT3', 'BAL_AMT4', 'BAL_AMT5', 'BAL_UNADJ', 'BAL_AMT9'];
 
 /**
@@ -111,7 +115,7 @@ function outstandingReport(spec) {
       status: p.status === '2-Clear' || p.status === 'Clear' ? 'Paid' : (p.status === '3-All' || p.status === 'All' ? 'All' : 'Pending'),
       onlyRgPending: p.onlyRgPending,
       onlyDirectBillClose: p.onlyDirectBillClose,
-      withLedgerBalance: p.withLedgerBalance !== false,
+      withLedgerBalance: false,
     };
   }
 
@@ -133,28 +137,41 @@ function outstandingReport(spec) {
     const cat = CATEGORIES[category];
     const period = `BILLDATE : FROM ${p.fromText || p.from || ''}  TO  ${p.toText || p.to || ''}`;
 
-    // "With Unadjust Entry" (ticked when the screen opens): JSM adds Q_TYPE 3 to the condition
-    const filters = { ...toFilters(p), withUnadjust: p.withUnadjust !== false };
-    // JSM: with "Include Lastyear O/s." ticked the date condition is only A.BILL_DATE <= To date
-    if (filters.includeLastYear) delete filters.billDateFrom;
-    let rows = deps.rows || await loadOutstandingRows(companyId, spec.kind, filters);
-    for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
+    let rows;
+    if (deps.rows) {
+      rows = deps.rows.filter(keepOutstanding(p));
+      for (const [param, field] of Object.entries(LISTS)) rows = inList(rows, field, p[param]);
+    } else rows = await screenOutstanding(companyId, [spec.kind], p, LISTS);
 
-    const withX = rows.map((r) => ({ ...r, XGROUP: cat.key ? (r[cat.key] || '') : '' }));
-    const ordered = orderRows(withX, cat.key
-      ? ['XGROUP', cat.order2, ...tailFor(cat, spec)].filter(Boolean)
-      : tailFor(cat, spec));
+    // JSM's JS_DETAIL: the party under its broker / city / main group; on the party list the kind of bill, when
+    // "With Individual Total(Type)" is ticked
+    const second = cat.order2 ? 'PARTY' : (cat.key && p.typeTotals ? 'Q_TYPE' : null);
+    const withX = rows.map((r) => ({
+      ...r,
+      XGROUP: cat.key ? (r[cat.key] || '') : '',
+      XGROUP2: second === 'Q_TYPE' ? (Q_TYPE_NAMES[r.Q_TYPE] || '') : (second ? r[second] || '' : ''),
+    }));
+    let order = tailFor(cat, spec);
+    if (cat.key) order = ['XGROUP', cat.order2, ...order].filter(Boolean);
+    else if (p.brokerOrder) order = ['BROKER', 'PARTY', ...order];
+    const ordered = orderRows(withX, order);
+    const partyLevel = cat.key === 'PARTY' ? 1 : 2;
 
     return {
       rows: ordered,
       grid: {
         layout: spec.view,
-        variant: 1,
+        // JSM keeps a column set per Category Wise choice (Set_ParametersNo_In_STP_REPORT)
+        variant: category,
         // 1-Normal is a flat list — no group header, no group totals.
-        groupColumns: cat.key ? ['XGROUP'] : [],
-        groupDisplays: cat.key ? [cat.caption] : [],
+        groupColumns: cat.key ? ['XGROUP', second && 'XGROUP2'].filter(Boolean) : [],
+        groupDisplays: cat.key ? [cat.head, second && (second === 'PARTY' ? 'PARTY NAME' : 'TYPE')].filter(Boolean) : [],
+        groupNotes: p.withAddress && cat.key
+          ? { [partyLevel]: PARTY_NOTES, ...(cat.key === 'BROKER' ? { 1: BROKER_NOTES, 2: PARTY_NOTES.slice(0, 1) } : {}) } : undefined,
+        ledgerBal: p.withLedgerBalance && cat.key ? { level: partyLevel, field: 'LEDGER_SIGNED' } : undefined,
+        lining: Boolean(p.lining),
         primaryDetailColumn: '_billId',
-        captions: cat.key ? { GROUP2: cat.caption } : {},
+        captions: { Q_UNADJ: 'TYPE', ...(cat.key ? { GROUP2: cat.caption } : {}) },
         title: titleFor(cat),
         period,
         pageWise: p.printout === '2-PageWise',
@@ -170,10 +187,10 @@ function outstandingReport(spec) {
     const beforeAfter = Boolean(p.beforeAfter);
     const ageDays = ageDaysOf(p);
 
-    const filters = { ...toFilters(p), withUnadjust: p.withUnadjust !== false };
+    const filters = { ...toFilters(p), yearFrom: p.from, withUnadjust: p.withUnadjust !== false };
     // JSM: with "Include Lastyear O/s." ticked the date condition is only A.BILL_DATE <= To date
     if (filters.includeLastYear) delete filters.billDateFrom;
-    let rows = deps.rows || await loadOutstandingAgeRows(companyId, spec.kind, filters, ageDays, { beforeAfter });
+    let rows = deps.rows || await loadOutstandingAgeRows(companyId, spec.kind, filters, ageDays, { beforeAfter, newYearBill: p.newYearBill, includeLastYear: p.includeLastYear });
     for (const [param, field] of Object.entries(LISTS)) {
       if (field === 'PARTY' || field === 'BROKER') rows = inList(rows, field, p[param]);
     }
