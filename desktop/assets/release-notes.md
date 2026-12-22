@@ -1,3 +1,11 @@
+- v1.0.31:
+  - Job Receive and Mill Receipt: Add / Less / Other Less, TDS, Round Off and Remark are saved with the bill and posted to the ledger as JSM (TDS to TDS ON JOBWORK / TDS ACCOUNT, rounded to the rupee). Reopening a bill shows the same footer.
+  - Receiving a challan imported from JSM no longer posts a one-sided stock or wastage entry.
+  - Purchase serial runs per book; Bank / Cash vouchers show the current year; Debit / Credit Note details come from the JSM import; Ledger Interest opens straight in preview; Sales / Purchase Summary show the bill number.
+  - Mill Issue has no Lot No, Mill Receipt TYPE is In / Out State, Job Issue no longer fills Cut from the quantity.
+  - Debit / Credit Note window is compact, GSTR-1 moves with the arrow keys, Job Receive / Job Issue grids fit the window, TDS Entry + / - step by serial number.
+  - Admin: a module switched off in Module Control stops saving at once (also in the year companies) and cannot be switched back on from the company's Settings; a suspended company shows a lock screen on the web and on the desktop.
+  - Admin: Global Masters lists the built-in books and GST slabs; the company list shows the company's real plan.
 - v1.0.30:
   - Import several JSM years at once: accounts renumbered by JSM are matched by name, last-year bills and challans are not imported twice, each year opens with JSM's own opening balances (year closing), purchase returns come in.
   - Trial Balance, Balance Sheet, P&L, ledgers, outstanding, age, registers, GSTR-1/3B, cash/bank and stock match JSM on a 4-year import.

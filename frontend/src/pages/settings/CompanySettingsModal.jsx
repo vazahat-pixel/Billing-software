@@ -879,8 +879,11 @@ const CompanySettingsModal = ({ isOpen, onClose, initialTab = 'appearance', init
             <p className="px-4 py-2 text-[10px] font-semibold uppercase text-[var(--text-muted)]">Main Modules</p>
             {Object.entries(moduleConfig.modules || {}).map(([key, enabled]) => (
               <div key={key} className="flex items-center justify-between px-4 py-2.5">
-                <span className="text-[11px] font-medium">{MODULE_LABELS[key] || key}</span>
-                <Toggle checked={enabled !== false} onChange={(v) => setModuleConfig((mc) => ({ ...mc, modules: { ...mc.modules, [key]: v } }))} disabled={!canEdit} />
+                <span className="text-[11px] font-medium">
+                  {MODULE_LABELS[key] || key}
+                  {moduleConfig.adminLock?.modules?.[key] ? <span className="ml-2 text-[10px] text-rose-600">(switched off by administrator)</span> : null}
+                </span>
+                <Toggle checked={enabled !== false} onChange={(v) => setModuleConfig((mc) => ({ ...mc, modules: { ...mc.modules, [key]: v } }))} disabled={!canEdit || !!moduleConfig.adminLock?.modules?.[key]} />
               </div>
             ))}
           </div>
@@ -889,7 +892,7 @@ const CompanySettingsModal = ({ isOpen, onClose, initialTab = 'appearance', init
             {submenuEntries.map(({ mod, label, enabled }) => (
               <div key={`${mod}-${label}`} className="flex items-center justify-between px-4 py-2">
                 <span className="text-[11px]"><span className="text-[var(--text-muted)]">{MODULE_LABELS[mod] || mod} →</span> {label}</span>
-                <Toggle checked={enabled} onChange={(v) => setModuleConfig((mc) => ({ ...mc, subMenus: { ...mc.subMenus, [mod]: { ...(mc.subMenus?.[mod] || {}), [label]: v } } }))} disabled={!canEdit} />
+                <Toggle checked={enabled} onChange={(v) => setModuleConfig((mc) => ({ ...mc, subMenus: { ...mc.subMenus, [mod]: { ...(mc.subMenus?.[mod] || {}), [label]: v } } }))} disabled={!canEdit || !!moduleConfig.adminLock?.modules?.[mod] || !!moduleConfig.adminLock?.subMenus?.[mod]?.[label]} />
               </div>
             ))}
           </div>

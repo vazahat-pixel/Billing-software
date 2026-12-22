@@ -53,6 +53,9 @@ const uncappedOrNumber = (value) => {
  * ------------------------------------------------------------------ */
 const CACHE_TTL_MS = 30 * 1000;
 const cache = new Map();
+// Bumped by every invalidate(): a resolve that read the database before a write must not put its
+// (now old) answer into the cache after that write dropped it.
+let generation = 0;
 
 const cacheGet = (companyId) => {
   const hit = cache.get(String(companyId));
@@ -68,10 +71,21 @@ const cacheSet = (companyId, value) => {
   cache.set(String(companyId), { value, expiresAt: Date.now() + CACHE_TTL_MS });
 };
 
-/** Call after any Plan / Subscription / License / ModuleConfig write. */
+/**
+ * Call after any Plan / Subscription / License / ModuleConfig write. A year company reads its main
+ * company's status and module switches too, so dropping a main company drops its year companies.
+ */
 const invalidate = (companyId) => {
-  if (companyId) cache.delete(String(companyId));
-  else cache.clear();
+  generation += 1;
+  if (!companyId) {
+    cache.clear();
+    return;
+  }
+  const id = String(companyId);
+  cache.delete(id);
+  for (const [key, hit] of cache) {
+    if (hit?.value?.masterCompanyId === id) cache.delete(key);
+  }
 };
 
 /* ------------------------------------------------------------------ *
@@ -87,9 +101,13 @@ const invalidate = (companyId) => {
  *   trial     - running on the trial subscription   -> full access
  *   active    - paid and current                    -> full access
  */
-function resolveStatus({ company, subscription, license }) {
+function resolveStatus({ company, master, subscription, license }) {
   if (!company || company.isActive === false || company.status === 'suspended') {
     return { status: 'suspended', daysLeft: 0, reason: 'Account suspended by administrator' };
+  }
+  // A year company is locked with its main company.
+  if (master && (master.isActive === false || master.status === 'suspended')) {
+    return { status: 'suspended', daysLeft: 0, reason: 'Main company suspended by administrator' };
   }
 
   const now = new Date();
@@ -167,6 +185,34 @@ function resolveModules({ plan, moduleConfig }) {
   }
 
   return { entitled, enabled, effective };
+}
+
+/**
+ * A year company follows the module switches of its main company: a module (or sub-menu / field)
+ * switched off on either one is off. The admin panel edits the main company of the group.
+ */
+function mergeGroupConfig(own, master) {
+  if (!master) return own;
+  const offWins = (a, b) => {
+    const x = mapToObject(a);
+    const y = mapToObject(b);
+    const out = { ...y, ...x };
+    for (const [k, v] of Object.entries(y)) if (v === false) out[k] = false;
+    return out;
+  };
+  const nested = (a, b) => {
+    const x = mapToObject(a);
+    const y = mapToObject(b);
+    const out = {};
+    for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) out[k] = offWins(x[k], y[k]);
+    return out;
+  };
+  return {
+    ...(own || {}),
+    modules: offWins(own?.modules, master.modules),
+    subMenus: nested(own?.subMenus, master.subMenus),
+    fields: nested(own?.fields, master.fields),
+  };
 }
 
 /** Sub-menus and field flags inherit their parent module entitlement. */
@@ -255,27 +301,36 @@ async function resolve(companyId, { fresh = false } = {}) {
     if (cached) return cached;
   }
 
+  const startedAt = generation;
   try {
     const company = await Company.findById(companyId)
-      .select('name status isActive planId licenseKey')
+      .select('name status isActive planId licenseKey masterCompanyId')
       .lean();
 
     if (!company) return fallbackEntitlements('Company not found');
 
-    const [plan, subscription, license, moduleConfig] = await Promise.all([
+    const masterId = company.masterCompanyId && String(company.masterCompanyId) !== String(company._id)
+      ? company.masterCompanyId
+      : null;
+
+    const [plan, subscription, license, ownModuleConfig, master, masterModuleConfig] = await Promise.all([
       company.planId ? Plan.findById(company.planId).lean() : null,
       Subscription.findOne({ companyId }).sort({ createdAt: -1 }).lean(),
       License.findOne({ companyId, isActive: true }).sort({ createdAt: -1 }).lean(),
       CompanyModuleConfig.findOne({ companyId, isActive: true, deletedAt: null }).lean(),
+      masterId ? Company.findById(masterId).select('status isActive').lean() : null,
+      masterId ? CompanyModuleConfig.findOne({ companyId: masterId, isActive: true, deletedAt: null }).lean() : null,
     ]);
+    const moduleConfig = mergeGroupConfig(ownModuleConfig, masterModuleConfig);
 
-    const lifecycle = resolveStatus({ company, subscription, license });
+    const lifecycle = resolveStatus({ company, master, subscription, license });
     const { entitled, enabled, effective } = resolveModules({ plan, moduleConfig });
     const subMenus = resolveSubMenus({ moduleConfig, effectiveModules: effective });
     const fields = resolveFields({ plan, moduleConfig, effectiveModules: effective });
 
     const result = {
       companyId: String(companyId),
+      masterCompanyId: masterId ? String(masterId) : null,
       company: { name: company.name, status: company.status },
 
       status: lifecycle.status,
@@ -326,7 +381,7 @@ async function resolve(companyId, { fresh = false } = {}) {
       resolvedAt: new Date().toISOString(),
     };
 
-    cacheSet(companyId, result);
+    if (startedAt === generation) cacheSet(companyId, result);
     return result;
   } catch (err) {
     logger.error('Entitlement resolution failed', {
@@ -345,6 +400,7 @@ async function hasModule(companyId, moduleKey) {
 
 module.exports = {
   resolve,
+  mergeGroupConfig,
   hasModule,
   invalidate,
   ALL_MODULES,

@@ -283,6 +283,18 @@ client.interceptors.response.use(
       }
     }
 
+    // The administrator suspended this company (or its main company): show the lock screen once.
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.errorCode === 'COMPANY_LOCKED' &&
+      localStorage.getItem('token')
+    ) {
+      const detail = { message: error.response.data.message || '' };
+      // Kept for a lock screen that mounts later (the first refusal can come while the app is still loading).
+      window.__erpCompanyLocked = detail;
+      window.dispatchEvent(new CustomEvent('erp-company-locked', { detail }));
+    }
+
     error.friendlyMessage = parseApiError(error);
     return Promise.reject(error);
   }

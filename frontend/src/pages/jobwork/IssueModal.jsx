@@ -363,26 +363,6 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
     });
   }, [inventoryLots, fromPurchase, purchaseLots, lotSort, jobWorkEntries]);
 
-  const lotOptions = useMemo(() => {
-    // the chosen lot may have no stock left (so it is not offered): still show its name, never its raw id
-    const chosen = form.lotId && !availableLots.some((l) => String(l._id || l.id) === String(form.lotId))
-      ? (inventoryLots || []).find((l) => String(l._id || l.id) === String(form.lotId))
-      : null;
-    return (chosen ? [chosen, ...availableLots] : availableLots).map((lot) => {
-      const id = lot._id || lot.id;
-      const name = lot.itemName || lot.itemId?.name || lot.itemId?.itemName || 'Item';
-      const fromPur =
-        fromPurchase && purchaseLots.some((p) => String(p._id || p.id) === String(id));
-      const qtyLabel =
-        Number(lot.totalMtrs || 0) > 0
-          ? `${Number(lot.remainingMtrs || 0).toFixed(2)} mts`
-          : `${Number(lot.remainingPcs || 0)} pcs`;
-      return {
-        value: id,
-        label: `${fromPur ? '★ ' : ''}${lot.lotId || id.slice(-6)} · ${name} · ${qtyLabel}`,
-      };
-    });
-  }, [availableLots, inventoryLots, form.lotId, fromPurchase, purchaseLots]);
 
   const itemOptions = useMemo(() => {
     const names = new Set();
@@ -897,7 +877,7 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
       return false;
     }
     if (!form.lotId) {
-      toast.error('Select Lot No.');
+      toast.error('Select Pu.BillNo / Item Name');
       return false;
     }
     if (!form.puBillNo || String(form.puBillNo).trim() === '') {
@@ -1455,26 +1435,8 @@ const IssueModal = ({ isOpen, onClose, selectedBook = null, initialData = null }
                       </div>
                     </div>
 
-                    {/* Column 3: Lot No. */}
-                    <div className="flex flex-col gap-1">
-                      <div className="classic-erp-field">
-                        <span className="classic-erp-label red-label">Lot No.</span>
-                        <ERPCombobox
-                          value={form.lotId}
-                          autoFocusNext={false}
-                          onChange={(val) => {
-                            // Enter on the lot already loaded: go on, do not reload it over the typed pcs/qty
-                            if (val && String(val) === String(form.lotId)) focusRef(transportRef);
-                            else applyLot(val);
-                          }}
-                          disabled={locked}
-                          options={lotOptions}
-                          placeholder="Select lot…"
-                          recentKey="mill-issue-lot"
-                          allowClear
-                        />
-                      </div>
-                    </div>
+                    {/* No Lot No. on a mill issue (owner 12-22): the mill gives the lot number later, on the Mill Receipt.
+                        The stock lot behind the challan is still picked from Pu.BillNo / Item Name (form.lotId). */}
                   </div>
 
                   {/* No rupee figures on a mill challan (owner 12-16): the Est. Goods Val / Est. Job Charges badges are gone. */}

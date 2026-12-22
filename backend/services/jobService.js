@@ -397,10 +397,18 @@ class JobService {
       job.processCharges = Number((chargesBase + charges).toFixed(2));
       job.processGstAmount = Number((gstBase + gstAmount).toFixed(2));
       const preRound = job.processCharges + job.processGstAmount;
-      job.roundOff = Number((Math.round(preRound) - preRound).toFixed(2));
+      // Job Receive sends the bill's own round off (JSM ROUND_OFF, on the bill's first line, 0 on the rest)
+      const billPosting = receiveData.postBillFooter === true;
+      job.roundOff = billPosting
+        ? Number(((previouslyReceivedQty > 0 ? Number(job.roundOff || 0) : 0) + (Number(receiveData.roundOff) || 0)).toFixed(2))
+        : Number((Math.round(preRound) - preRound).toFixed(2));
+      if (billPosting && receiveData.billFooter && typeof receiveData.billFooter === 'object') job.billFooter = receiveData.billFooter;
       job.status = isFinal ? 'Received' : 'Partial';
-      job.receiveDate = new Date();
+      // the receipt's own date as typed on the form (it was always today, whatever the bill said)
+      const typedDate = receiveData.receiveDate ? new Date(receiveData.receiveDate) : null;
+      job.receiveDate = typedDate && !Number.isNaN(typedDate.getTime()) ? typedDate : new Date();
       job.billGpNo = billGpNo || job.billGpNo || '';
+      if (receiveData.billType) job.billType = String(receiveData.billType);
       applyReceiveTds(job, receiveData);
       if (receiveData.serialNo) job.serialNo = String(receiveData.serialNo).trim();
 
@@ -501,7 +509,7 @@ class JobService {
           { greyCostPerMtr, receivedQty: cumulativeReceivedQty },
           session
         );
-        if (abnormalWastage > 0 && greyCostPerMtr > 0) {
+        if (abnormalWastage > 0 && greyCostPerMtr > 0 && await accountingService.findJobIssuePosting(companyId, job._id, session)) {
           await accountingService.onAbnormalWastagePost(
             companyId,
             abnormalWastage,
@@ -521,6 +529,13 @@ class JobService {
             gstAmount,
             date: job.receiveDate || new Date(),
             _id: job._id,
+            // JSM bill posting (Job Receive): round off and TDS on the bill's first line
+            ...(receiveData.postBillFooter === true ? {
+              roundOff: Number(receiveData.roundOff) || 0,
+              tdsAmount: Number(receiveData.tdsAmount) || 0,
+              tdsLedgerName: receiveData.tdsLedgerName || 'TDS ON JOBWORK',
+              billNo: job.billGpNo || '',
+            } : {}),
           },
           session
         );
@@ -848,6 +863,12 @@ class JobService {
       if (receiveData.serialNo != null) job.serialNo = String(receiveData.serialNo).trim();
       if (workerId) job.workerId = workerId;
       if (billType) job.billType = billType;
+      // Job / Mill Receipt bill posting (JSM): the bill's own round off and footer, as on a new receipt
+      const billPosting = receiveData.postBillFooter === true;
+      if (billPosting) {
+        job.roundOff = Number((Number(receiveData.roundOff) || 0).toFixed(2));
+        if (receiveData.billFooter && typeof receiveData.billFooter === 'object') job.billFooter = receiveData.billFooter;
+      }
       job.receiveDate = newDate;
       job.status = finalFlag ? 'Received' : 'Partial';
       await job.save({ session });
@@ -863,7 +884,7 @@ class JobService {
           { greyCostPerMtr, receivedQty: newQty },
           session
         );
-        if (abnormalWastage > 0 && greyCostPerMtr > 0) {
+        if (abnormalWastage > 0 && greyCostPerMtr > 0 && await accountingService.findJobIssuePosting(companyId, job._id, session)) {
           await accountingService.onAbnormalWastagePost(
             companyId,
             abnormalWastage,
@@ -883,6 +904,12 @@ class JobService {
             gstAmount: newGst,
             date: job.receiveDate || new Date(),
             _id: job._id,
+            ...(billPosting ? {
+              roundOff: Number(receiveData.roundOff) || 0,
+              tdsAmount: Number(receiveData.tdsAmount) || 0,
+              tdsLedgerName: receiveData.tdsLedgerName || 'TDS ON JOBWORK',
+              billNo: job.billGpNo || '',
+            } : {}),
           },
           session
         );
@@ -1082,6 +1109,7 @@ class JobService {
       }
       if (updateData.transport !== undefined) job.transport = updateData.transport;
       if (updateData.lrNo !== undefined) job.lrNo = updateData.lrNo;
+      if (updateData.issueCut !== undefined) job.issueCut = Number(updateData.issueCut) || 0;
       if (updateData.markaNo !== undefined) job.markaNo = updateData.markaNo;
       if (updateData.baleNo !== undefined) job.baleNo = updateData.baleNo;
       if (updateData.hsnCode !== undefined || updateData.hsnCd !== undefined) {

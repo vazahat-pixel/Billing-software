@@ -85,6 +85,13 @@ const emptyBillRow = () => ({
  * bookKind: 'cash' | 'bank'
  * initialType: 'Receipt' | 'Payment'
  */
+// JSM keeps one company per year: a voucher book lists the current financial year (April-March) when it has
+// entries in it. Imported older years carry "12/1105/SCC26" numbers: the serial is the part before the first "/".
+const fyStartNow = () => { const d = new Date(); return new Date(Date.UTC(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1)); };
+const voucherSerial = (v) => { const n = parseInt(String(v?.jsmSralNo || v?.voucherNo || '').split('/')[0].replace(/\D/g, ''), 10); return Number.isNaN(n) ? null : n; };
+const currentYearOnly = (list) => { const fy = fyStartNow(); return list.some((v) => v.date && new Date(v.date) >= fy) ? list.filter((v) => !v.date || new Date(v.date) >= fy) : list; };
+const bySerialThenDate = (a, b) => { const na = voucherSerial(a); const nb = voucherSerial(b); if (na !== null && nb !== null && na !== nb) return na - nb; return new Date(a.date || 0) - new Date(b.date || 0); };
+
 const CashBankBookModal = ({
   isOpen,
   onClose,
@@ -490,19 +497,14 @@ const CashBankBookModal = ({
 
   const viewList = useMemo(() => {
     const kind = isBank ? 'bank' : 'cash';
-    return (vouchers || [])
+    return currentYearOnly((vouchers || [])
       .filter((v) => v.voucherType === voucherType)
       .filter((v) => v.status !== 'Reversed' && !v.isReversed)
       .filter((v) => {
         if (!v.bookKind) return true;
         return v.bookKind === kind;
-      })
-      .sort((a, b) => {
-        const na = parseInt(String(a.voucherNo || '').replace(/\D/g, ''), 10);
-        const nb = parseInt(String(b.voucherNo || '').replace(/\D/g, ''), 10);
-        if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
-        return new Date(a.date || 0) - new Date(b.date || 0);
-      });
+      }))
+      .sort(bySerialThenDate);
   }, [vouchers, voucherType, isBank]);
 
   const filteredVouchers = useMemo(() => {
@@ -594,16 +596,11 @@ const CashBankBookModal = ({
   useEffect(() => {
     if (!isOpen || initialVoucherId || recentBootRef.current) return undefined;
     const kind = bookKind === 'bank' && !/cash/i.test(selectedBook?.name || bookTitle || '') ? 'bank' : 'cash';
-    const pickLatest = (list) => (list || [])
+    const pickLatest = (list) => currentYearOnly((list || [])
       .filter((v) => v.voucherType === (initialType || 'Receipt'))
       .filter((v) => v.status !== 'Reversed' && !v.isReversed)
-      .filter((v) => !v.bookKind || v.bookKind === kind)
-      .sort((a, b) => {
-        const na = parseInt(String(a.voucherNo || '').replace(/\D/g, ''), 10);
-        const nb = parseInt(String(b.voucherNo || '').replace(/\D/g, ''), 10);
-        if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
-        return new Date(a.date || 0) - new Date(b.date || 0);
-      });
+      .filter((v) => !v.bookKind || v.bookKind === kind))
+      .sort(bySerialThenDate);
     const apply = (list) => {
       if (recentBootRef.current) return;
       recentBootRef.current = true;

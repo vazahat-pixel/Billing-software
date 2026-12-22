@@ -107,7 +107,8 @@ function registerSummaryReport(spec) {
 
     if (!summary) {
       // One row per bill, under the first Order By as the group header.
-      const out = rows.map((r) => ({ ...r, _lines: undefined, ZGROUP1: by1.field ? (r[by1.field] ?? '') : '' }));
+      // BILLNO column of JSM's bill list reads BILL_NO: the bill's own number (NCBILL_NO on our rows)
+      const out = rows.map((r) => ({ ...r, BILL_NO: r.BILL_NO ?? r.NCBILL_NO ?? '', _lines: undefined, ZGROUP1: by1.field ? (r[by1.field] ?? '') : '' }));
       return {
         // JSM's Order By: Date = ,XBILL_DATE,XSRAL_NO; SralNo = ,XSRAL_NO,XBILL_DATE
         rows: orderRows(out, /^sral/i.test(String(p.billOrder || ''))

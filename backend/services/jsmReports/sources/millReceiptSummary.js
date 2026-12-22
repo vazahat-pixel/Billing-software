@@ -63,6 +63,10 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
     const igst = /IGST/i.test(j.gstType || '') ? gst : 0;
     const half = igst ? 0 : round(gst / 2);
     const net = round(gross + gst + Number(j.roundOff || 0));
+    // saved with its bill footer: processCharges is the taxable; the sub total, add/less and TDS come from the bill
+    const bf = j.billFooter && Number(j.billFooter.taxable) > 0 ? j.billFooter : null;
+    const subTot = bf ? round(gross * Number(bf.gross || 0) / Number(bf.taxable)) : gross;
+    const tdsAmt = bf ? round(Number(j.receiveTdsAmount || 0)) : 0;
     return {
       CO_ENT_NO: String(j._id),
       ENT_NO: String(j._id),
@@ -87,16 +91,16 @@ async function loadMillReceiptSummaryRows(companyId, bookModule = 'millRec') {
       TO_FOLD_QTY: 0,
       TO_SND_KGS: 0,
       TO_REC_KGS: 0,
-      SUB_TOT: gross,
-      T_ADDLESS: 0,
+      SUB_TOT: subTot,
+      T_ADDLESS: round(gross - subTot),
       TAXABLE_AMT: gross,
       SGST_AMT: half,
       CGST_AMT: half,
       IGST_AMT: igst,
-      TDS_PER: 0,
-      TDS_AMT: 0,
+      TDS_PER: tdsAmt ? round(Number(bf.tdsPercent || j.receiveTdsPercent || 0)) : 0,
+      TDS_AMT: tdsAmt,
       NET_TOT: net,
-      FNL_AMT: net,
+      FNL_AMT: round(net - tdsAmt),
     };
   });
 }

@@ -159,7 +159,7 @@ async function run(companyId, p = {}) {
       title: 'Interest Ledger',
       period: `PERIOD : ${dmy(p.from)} To ${dmy(p.to)}   Interest Date : ${dmy(p.interestDate || p.to)}`,
       pageWise: String(p.printout || '').startsWith('2'),
-      print,
+      print: print ? { ...print, autoPreview: true } : print,
     },
   };
 }

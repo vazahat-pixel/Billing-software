@@ -69,6 +69,15 @@ const jobPending = (job) => {
 
 
 
+/** JSM's Type on a mill bill is the invoice type (In State / Out of State), never "Process". */
+const MILL_TYPES = ['TAX INVOICE (IN STATE)', 'TAX INVOICE (OUT OF STATE)', 'BILL OF SUPPLY (IN STATE)', 'BILL OF SUPPLY (OUT OF STATE)'];
+const millBillType = (...cands) => {
+  const igstPer = Number(cands[cands.length - 1]) || 0;
+  const hit = cands.slice(0, -1).map((x) => String(x || '').trim().toUpperCase()).find((x) => /STATE/.test(x));
+  if (hit) return MILL_TYPES.find((t) => t === hit) || (/OUT/.test(hit) ? (/SUPPLY/.test(hit) ? MILL_TYPES[3] : MILL_TYPES[1]) : (/SUPPLY/.test(hit) ? MILL_TYPES[2] : MILL_TYPES[0]));
+  return igstPer > 0 ? MILL_TYPES[1] : MILL_TYPES[0];
+};
+
 const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = null, initialJobId = null }) => {
    const {
       jobWorkEntries,
@@ -109,7 +118,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    const [billGpNo, setBillGpNo] = useState('');
    const [reverseCharge, setReverseCharge] = useState('No');
    const [hsnCd, setHsnCd] = useState('');
-   const [billType, setBillType] = useState('Process');
+   const [billType, setBillType] = useState(MILL_TYPES[0]);
    const [dueDays, setDueDays] = useState('');
    const [dueDate, setDueDate] = useState('');
    const [serialNo, setSerialNo] = useState('1');
@@ -245,7 +254,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       }
       setSerialNo(loadedSerial);
       setReceiveDate(job.receiveDate ? String(job.receiveDate).slice(0, 10) : today());
-      setBillType(job.billType || 'Process');
+      setBillType(millBillType(job.billType, job.processBills?.[0]?.jsm?.type, job.igstPer || job.processBills?.[0]?.jsm?.igstPer));
 
       // Find all sibling jobs that were received under the same billGpNo, so multi-line bills load completely
       const allJobs = options.jobsList || jobWorkEntries || [];
@@ -256,7 +265,10 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
 
       const loadedLines = jobsToLoad.map(j => {
          const pending = jobPending(j);
-         const rate = Number(j.jobRate || (Number(j.receivedQty) > 0 ? (Number(j.processCharges || 0) / Number(j.receivedQty)) : 0) || 0);
+         // saved with its bill footer, processCharges is the taxable (after Less / Add): the rate comes off the gross
+         const jbf = j.billFooter && Number(j.billFooter.taxable) > 0 ? j.billFooter : null;
+         const lineGross = jbf ? Number(j.processCharges || 0) * Number(jbf.gross || 0) / Number(jbf.taxable) : Number(j.processCharges || 0);
+         const rate = Number(j.jobRate || (Number(j.receivedQty) > 0 ? (lineGross / Number(j.receivedQty)) : 0) || 0);
          return {
             id: `line-${j._id || Math.random().toString(36).slice(2, 7)}`,
             jobId: j._id || j.id,
@@ -311,6 +323,25 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       setCgstPercent((rawGst / 2).toString());
       setIgstPercent('0');
 
+      // The bill footer as it was saved (Add / Less / TDS / remark ...); a receipt saved before it was kept shows none.
+      const bf = jobsToLoad.map((j) => j.billFooter).find((x) => x && typeof x === 'object') || {};
+      const f2 = (v) => (Number(v) || 0).toFixed(2);
+      setLessPercent(f2(bf.lessPer)); setLessAmt(f2(bf.lessAmt));
+      setOtherLessPercent(f2(bf.otherLessPer)); setOtherLessAmt(f2(bf.otherLessAmt));
+      setOtherAddPercent(f2(bf.otherAddPer)); setOtherAddAmt(f2(bf.otherAddAmt));
+      setTdsPercent(Number(bf.tdsPercent) ? String(bf.tdsPercent) : '0');
+      setRemark(bf.remark || '');
+      if (bf.hsn != null) setHsnCd(bf.hsn || '');
+      if (bf.reverseCharge) setReverseCharge(bf.reverseCharge);
+      setRcmGst(f2(bf.rcmCharge));
+      setDueDays(Number(bf.dueDays) ? String(bf.dueDays) : '');
+      setDueDate(bf.dueDate ? String(bf.dueDate).slice(0, 10) : '');
+      if (bf.sgstPer != null || bf.cgstPer != null || bf.igstPer != null) {
+         setSgstPercent(String(Number(bf.sgstPer) || 0));
+         setCgstPercent(String(Number(bf.cgstPer) || 0));
+         setIgstPercent(String(Number(bf.igstPer) || 0));
+      }
+
       if (asView) {
          setMode('View');
          setIsEditMode(false);
@@ -340,7 +371,7 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       setBillGpNo(b.billNo || '');
       setSerialNo(String(b.serialNo || jsm.serialNo || ''));
       setReceiveDate(billYmd(b.date) || today());
-      setBillType(first?.billType || 'Process');
+      setBillType(millBillType(jsm.type, first?.billType, jsm.igstPer));
       setReverseCharge(String(jsm.rcm || '').toLowerCase() === 'yes' ? 'Yes' : 'No');
       setHsnCd(jsm.hsn || '');
       setDueDays(Number(jsm.dueDays) ? String(jsm.dueDays) : '');
@@ -1180,7 +1211,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
    // Synchronize TDS Amt state from base/percent
    useEffect(() => {
       const pct = Number(tdsPercent) || 0;
-      setTdsAmt(((effectiveGstBase * pct) / 100).toFixed(2));
+      // JSM rounds the TDS to the rupee (TDS_AMT: 32,840 x 2% = 656.80 -> 657)
+      setTdsAmt(Math.round((effectiveGstBase * pct) / 100).toFixed(2));
    }, [effectiveGstBase, tdsPercent]);
 
    // Handlers for percentage adjustments
@@ -1438,10 +1470,33 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
       let ok = 0;
       const savedJobIds = new Set();
       try {
-         const totalGst = Number(computedSgstAmt) + Number(computedCgstAmt) + Number(computedIgstAmt);
-         for (const line of receivable) {
-            const gstShare =
-               computedGrossAmt > 0 ? (line.jobAmt / computedGrossAmt) * totalGst : totalGst / receivable.length;
+         const totalGst = Number((Number(computedSgstAmt) + Number(computedCgstAmt) + Number(computedIgstAmt)).toFixed(2));
+         // JSM posts the mill bill: party Cr NET_TOT (taxable after Less / Other Less / Other Add + GST + round off),
+         // the process book the taxable, TDS Dr party / Cr TDS ACCOUNT. Each challan line carries its share of the
+         // taxable and GST (the last line takes the paise left over), the first line the round off and TDS.
+         const taxableTotal = Number(effectiveGstBase.toFixed(2));
+         const recGross = receivable.reduce((sum, l) => sum + (Number(l.jobAmt) || 0), 0);
+         const shareOf = (total, l, i, done) => (i === receivable.length - 1
+            ? Number((total - done).toFixed(2))
+            : Number(((recGross > 0 ? (Number(l.jobAmt) || 0) / recGross : 1 / receivable.length) * total).toFixed(2)));
+         const billFooter = {
+            lessPer: Number(lessPercent) || 0, lessAmt: Number(lessAmt) || 0,
+            otherLessPer: Number(otherLessPercent) || 0, otherLessAmt: Number(otherLessAmt) || 0,
+            otherAddPer: Number(otherAddPercent) || 0, otherAddAmt: Number(otherAddAmt) || 0,
+            tdsOnAmount: Number(onTdsAmt) || 0, tdsPercent: Number(tdsPercent) || 0, tdsAmount: Number(tdsAmt) || 0,
+            sgstPer: Number(sgstPercent) || 0, cgstPer: Number(cgstPercent) || 0, igstPer: Number(igstPercent) || 0,
+            roundOff: Number(computedRoundOff) || 0, gross: Number(computedGrossAmt.toFixed(2)), taxable: taxableTotal,
+            gst: totalGst, net: Number((computedNetAmt + (Number(computedRoundOff) || 0)).toFixed(2)), final: Number(computedFinalAmt) || 0,
+            remark: remark || '', hsn: hsnCd || '', reverseCharge: reverseCharge || 'No',
+            rcmCharge: Number(rcmGst) || 0, dueDays: Number(dueDays) || 0, dueDate: dueDate || null, lineCount: receivable.length,
+         };
+         let taxDone = 0;
+         let gstDone = 0;
+         for (const [lineIdx, line] of receivable.entries()) {
+            const taxShare = shareOf(taxableTotal, line, lineIdx, taxDone);
+            const gstShare = shareOf(totalGst, line, lineIdx, gstDone);
+            taxDone = Number((taxDone + taxShare).toFixed(2));
+            gstDone = Number((gstDone + gstShare).toFixed(2));
             const pQty = Number(line.pendingQty || 0);
             const pPcs = Number(line.pendingPcs || 0);
             const lineGreyMts = Number(line.greyMts || line.finishMts || 0);
@@ -1467,8 +1522,13 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                perKgs: Number(line.perKgs) || 0,
                receiveDesc1: line.desc1 || '',
                receiveDesc2: line.desc2 || '',
-               charges: Number(line.jobAmt) || 0,
-               gstAmount: Number(gstShare.toFixed(2)) || 0,
+               charges: taxShare,
+               gstAmount: gstShare,
+               // bill-level figures posted once, on the first line (JSM)
+               roundOff: ok === 0 ? Number(computedRoundOff) || 0 : 0,
+               postBillFooter: true,
+               billFooter,
+               tdsLedgerName: 'TDS ACCOUNT',
                billGpNo: billGpNo.trim(),
                workerId: selectedJobPartyId,
                billType: billType,
@@ -1759,8 +1819,6 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                  <option value="TAX INVOICE (IN STATE)">TAX INVOICE (IN STATE)</option>
                                  <option value="TAX INVOICE (OUT OF STATE)">TAX INVOICE (OUT OF STATE)</option>
                                  <option value="BILL OF SUPPLY (IN STATE)">BILL OF SUPPLY (IN STATE)</option>
-                                 <option value="Process">Process</option>
-                                 <option value="Other">Other</option>
                               </select>
                            </div>
 
@@ -2576,7 +2634,8 @@ const ReceiveModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment = nu
                                                 title={isPartialRec ? `Partly received: ${recQty.toFixed(2)} / ${recPcs} pcs of ${Number(job.issueQty || 0).toFixed(2)} / ${job.issuePcs || 0}` : undefined}
                                                 className={`border-b border-slate-200 cursor-pointer ${sel ? 'bg-blue-600 text-white font-bold' : 'hover:bg-sky-100 text-slate-900'}`}
                                              >
-                                                <td className={td}>{job.lotNo || (/^(OPN|LOT)-\d+/.test(String(job.lotId?.lotId || '')) ? '' : job.lotId?.lotId) || ''}</td>
+                                                {/* the mill's lot number (JSM LOT_NO, or typed on the receipt); never our internal stock-lot code */}
+                                                <td className={td}>{jsmLotLabel(job.lotNo)}</td>
                                                 <td className={`${td} font-bold text-right`}>{job.challanNo || job.jobCardNo}</td>
                                                 <td className={td}>{dt}</td>
                                                 <td className={`${td} uppercase`}>{job.lotId?.itemId?.name || job.lotId?.itemName || job.itemName || ''}</td>

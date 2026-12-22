@@ -136,7 +136,8 @@ async function changeCompanyPlan(companyId, planId, { req, reconcileModules = tr
     }
     await CompanyModuleConfig.findOneAndUpdate(
       { companyId },
-      { $set: { modules, updatedAt: new Date() } },
+      // A new plan starts from the plan's modules: earlier Module Control locks no longer apply.
+      { $set: { modules, 'adminLock.modules': {}, updatedAt: new Date() } },
       { upsert: true }
     );
   }

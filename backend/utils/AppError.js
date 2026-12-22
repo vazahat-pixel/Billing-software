@@ -34,6 +34,18 @@ class AppError extends Error {
     return new AppError(message, { statusCode: 409, errorCode: ErrorCodes.CONFLICT });
   }
 
+  /**
+   * The company, or the main company of its group, is suspended. `companyId` is the suspended
+   * one, so a desktop copy can mark exactly that company locked on its side.
+   */
+  static companyLocked(message, companyId) {
+    return new AppError(message, {
+      statusCode: 403,
+      errorCode: ErrorCodes.COMPANY_LOCKED,
+      errors: companyId ? [{ field: 'company', message: String(companyId) }] : [],
+    });
+  }
+
   static paymentRequired(message = 'Subscription inactive') {
     return new AppError(message, { statusCode: 402, errorCode: ErrorCodes.SUBSCRIPTION_INACTIVE });
   }

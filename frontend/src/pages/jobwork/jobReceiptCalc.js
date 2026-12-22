@@ -67,9 +67,14 @@ export const jobToLine = (job) => {
   const pendingQty = Math.max(0, Number((issueQty - receivedQty).toFixed(2)));
   const pendingPcs = Math.max(0, issuePcs - receivedPcs);
 
+  // saved with its bill footer, processCharges is the taxable (after Add / Less): the rate comes off the gross
+  const bf = job.billFooter && Number(job.billFooter.taxable) > 0 ? job.billFooter : null;
+  const charges = bf
+    ? Number(job.processCharges || 0) * Number(bf.gross || 0) / Number(bf.taxable)
+    : Number(job.processCharges || 0);
   const rate =
     Number(job.jobRate) ||
-    (issueQty > 0 ? Number(job.processCharges || 0) / issueQty : 0) ||
+    (issueQty > 0 ? charges / issueQty : 0) ||
     0;
   const itemName =
     job.lotId?.itemId?.name ||
@@ -129,12 +134,16 @@ export const calcJobReceipt = (lines, footer, header) => {
 
   const tdsOn = Number(footer.tdsOnAmount) || taxable;
   const tdsPct = Number(footer.tdsPercent) || 0;
-  const tdsAmt = Number(((tdsOn * tdsPct) / 100).toFixed(2));
+  // JSM (I_JOB_RECEIPT): TDS_AMT is in whole rupees (1% of 39,069.30 = 391), NET_TOT is rounded to the rupee
+  // (ROUND_OFF) and the party is credited NET_TOT, TDS debited to it separately.
+  const tdsAmt = Math.round((tdsOn * tdsPct) / 100);
 
   const rcm = header.reverseCharge === 'Yes' ? Number(footer.rcmCharge) || 0 : 0;
-  const net = Number((taxable + totalGst + rcm).toFixed(2));
-  const roundOff = Number(footer.roundOff) || 0;
-  const final = Number((net + roundOff - tdsAmt).toFixed(2));
+  const preRound = Number((taxable + totalGst + rcm).toFixed(2));
+  const typedRound = footer.roundOff !== '' && footer.roundOff != null && Number.isFinite(Number(footer.roundOff));
+  const roundOff = typedRound ? Number(footer.roundOff) : Number((Math.round(preRound) - preRound).toFixed(2));
+  const net = Number((preRound + roundOff).toFixed(2));
+  const final = Number((net - tdsAmt).toFixed(2));
 
   return {
     gross,
@@ -144,6 +153,7 @@ export const calcJobReceipt = (lines, footer, header) => {
     igst,
     totalGst,
     tdsAmt,
+    roundOff,
     net,
     final,
     linesWithAmt,

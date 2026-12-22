@@ -305,8 +305,59 @@ exports.getActiveConfigBundle = async (companyId) => {
   return payload;
 };
 
-exports.saveModuleConfig = async (companyId, body, actorId, req) => {
+const plainMap = (v) => {
+  if (!v) return {};
+  if (v instanceof Map) return Object.fromEntries(v);
+  if (typeof v.toObject === 'function' && !Array.isArray(v)) {
+    const o = v.toObject();
+    return o instanceof Map ? Object.fromEntries(o) : o;
+  }
+  return typeof v === 'object' ? v : {};
+};
+
+/** The switches an administrator turned off in this save: { modules: {k: true}, subMenus: {m: {label: true}}, fields: {...} }. */
+const adminLockFrom = (body) => {
+  const lock = { modules: {}, subMenus: {}, fields: {} };
+  for (const [k, on] of Object.entries(plainMap(body?.modules))) if (on === false) lock.modules[k] = true;
+  for (const group of ['subMenus', 'fields']) {
+    for (const [mod, items] of Object.entries(plainMap(body?.[group]))) {
+      for (const [k, on] of Object.entries(plainMap(items))) {
+        if (on === false) (lock[group][mod] = lock[group][mod] || {})[k] = true;
+      }
+    }
+  }
+  return lock;
+};
+
+/** A company's own save keeps every switch the administrator turned off. */
+const applyAdminLock = (body, lock) => {
+  if (!lock) return body;
+  const out = { ...body };
+  const mods = { ...plainMap(body?.modules) };
+  for (const k of Object.keys(plainMap(lock.modules))) mods[k] = false;
+  out.modules = mods;
+  for (const group of ['subMenus', 'fields']) {
+    const cur = {};
+    for (const [mod, items] of Object.entries(plainMap(body?.[group]))) cur[mod] = { ...plainMap(items) };
+    for (const [mod, items] of Object.entries(plainMap(lock[group]))) {
+      cur[mod] = cur[mod] || {};
+      for (const k of Object.keys(plainMap(items))) cur[mod][k] = false;
+    }
+    out[group] = cur;
+  }
+  return out;
+};
+
+/**
+ * opts.byAdmin — the platform administrator's Module Control: what it switches off is remembered
+ * (adminLock) so the company's own Settings screen cannot switch it back on.
+ */
+exports.saveModuleConfig = async (companyId, rawBody, actorId, req, opts = {}) => {
   const existing = await CompanyModuleConfig.findOne({ companyId });
+  const { adminLock: _ignoredLock, ...cleanBody } = rawBody || {};
+  const body = opts.byAdmin
+    ? { ...cleanBody, adminLock: adminLockFrom(cleanBody) }
+    : applyAdminLock(cleanBody, existing?.adminLock);
   const meta = bumpMeta(existing, actorId);
   const updated = await CompanyModuleConfig.findOneAndUpdate(
     { companyId },
@@ -332,7 +383,30 @@ exports.saveModuleConfig = async (companyId, body, actorId, req) => {
     req
   });
 
+  await exports.copyModuleSwitchesToYearCompanies(companyId, body, opts);
+
   return updated;
+};
+
+/**
+ * The year companies of a main company use the same modules: what the admin switches on/off on the
+ * main company is written to each of them too (on the web and, through the mirror, on the desktop).
+ */
+exports.copyModuleSwitchesToYearCompanies = async (companyId, body, opts = {}) => {
+  const set = {};
+  for (const key of opts.byAdmin ? ['modules', 'subMenus', 'fields', 'adminLock'] : ['modules', 'subMenus', 'fields']) {
+    if (body && body[key] !== undefined && body[key] !== null) set[key] = body[key];
+  }
+  if (!Object.keys(set).length) return 0;
+  const children = await Company.find({ masterCompanyId: companyId, _id: { $ne: companyId } }).select('_id').lean();
+  for (const child of children) {
+    await CompanyModuleConfig.findOneAndUpdate(
+      { companyId: child._id },
+      { $set: { ...set, companyId: child._id, isActive: true, deletedAt: null, publishedAt: new Date(), configHash: computeBundleHash(set) } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+  }
+  return children.length;
 };
 
 exports.getCompanySettings = async (companyId) => {
@@ -467,6 +541,7 @@ exports.getModuleConfigForCompany = async (companyId) => {
     modules: mapToObject(doc.modules) || defaults.DEFAULT_MODULES,
     subMenus: mapToObject(doc.subMenus) || defaults.DEFAULT_SUB_MENUS,
     fields: mapToObject(doc.fields) || defaults.DEFAULT_MODULE_FIELDS,
+    adminLock: doc.adminLock || null,
   };
 };
 

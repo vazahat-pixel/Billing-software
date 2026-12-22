@@ -309,7 +309,7 @@ const Companies = () => {
         const loc = company.location || company.meta || {};
         setEditForm({
             name: company.name,
-            planId: company.planId?._id || '',
+            planId: company.planId?._id || (typeof company.planId === 'string' ? company.planId : '') || '',
             status: company.status || 'active',
             state: loc.state || '',
             district: loc.district || '',
@@ -663,7 +663,7 @@ const Companies = () => {
                                                 <div className="space-y-1">
                                                     <div className="flex items-center gap-1.5 flex-wrap">
                                                         <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-300 uppercase">
-                                                            {company.subscription?.planName || company.planId?.name || 'Basic'}
+                                                            {company.planId?.name || company.subscription?.planName || 'No plan'}
                                                         </span>
                                                         {company.demo?.lifecycleState && (
                                                             <span className={`text-[10px] font-black px-1.5 py-0.5 rounded border ${
@@ -801,7 +801,7 @@ const Companies = () => {
                                                         <div className="space-y-1">
                                                             <div className="flex items-center gap-1.5 flex-wrap">
                                                                 <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-slate-100 text-slate-800 border border-slate-300 uppercase">
-                                                                    {child.subscription?.planName || child.planId?.name || company.subscription?.planName || 'Basic'}
+                                                                    {child.planId?.name || child.subscription?.planName || company.planId?.name || company.subscription?.planName || 'No plan'}
                                                                 </span>
                                                                 {child.demo?.lifecycleState && (
                                                                     <span className={`text-[9px] font-black px-1.5 py-0.2 rounded border ${
@@ -918,6 +918,8 @@ const Companies = () => {
                 <form onSubmit={handleUpdate} className="space-y-4">
                     <DarkInput label="Company Name" type="text" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} required />
                     <DarkSelect label="Subscription Plan" value={editForm.planId} onChange={e => setEditForm({ ...editForm, planId: e.target.value })}>
+                        {/* No plan yet: say so, instead of the first plan looking chosen */}
+                        {!editForm.planId && <option value="">— No plan assigned —</option>}
                         {plans.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
                     </DarkSelect>
                     <div className="grid grid-cols-3 gap-3">

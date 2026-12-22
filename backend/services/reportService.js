@@ -669,7 +669,9 @@ class ReportService {
         const billDate = j.processBillDate || j.receiveDate || j.issueDate || j.createdAt;
         if (billDateFrom && dayOf(billDate) < dayOf(billDateFrom)) continue;
         if (billDateTo && dayOf(billDate) > dayOf(billDateTo)) continue;
-        const paid = round2(j.chargesPaidAmount || 0);
+        // a receipt posted as a JSM bill (billFooter) also debited its TDS to the party: net - TDS - payments
+        const billTds = j.billFooter ? round2(j.receiveTdsAmount || 0) : 0;
+        const paid = round2((j.chargesPaidAmount || 0) + billTds);
         const outstanding = round2(total - paid);
 
         if (status === 'Pending' && outstanding <= 0.01) continue;
@@ -698,6 +700,7 @@ class ReportService {
           paidDate: j.receiveDate || null,
           goodsRtn: 0,
           addLess: round2(j.roundOff || 0),
+          ...(billTds ? { tds: billTds } : {}),
           outstanding,
           ageDays: ageInDays,
           billPaidAmount: paid,

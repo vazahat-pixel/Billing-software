@@ -405,6 +405,13 @@ class AccountingService {
    * Dr Stock A/c / Cr Mill Party (reverse goods-with-mill)
    * Process charges still posted separately via onJobWorkChargesPost.
    */
+  /** The challan's own issue posting (Dr party or Job Work In Progress / Cr Stock), if it was posted. */
+  async findJobIssuePosting(companyId, jobId, session = null) {
+    const q = AccountingEntry.findOne({ companyId, refType: 'JobIssue', refId: jobId, isReversed: { $ne: true } }).select('lines').lean();
+    if (session) q.session(session);
+    return q;
+  }
+
   async onJobReceiveStockPost(job, { greyCostPerMtr, receivedQty }, session = null) {
     try {
       const companyId = job.companyId;
@@ -415,6 +422,12 @@ class AccountingService {
       const amount = Number((issueQty * rate).toFixed(2));
       if (amount < 0.01) return null;
 
+      // Only a challan whose issue was posted (goods sent to the mill) is closed here. A challan with no
+      // issue posting (imported from JSM, or issued at no value) has nothing to close: JSM posts no stock
+      // entry on a mill / job receipt, and closing it would leave a one-sided credit on the party.
+      const issueEntry = await this.findJobIssuePosting(companyId, job._id, session);
+      if (!issueEntry) return null;
+
       const entryNo = await this.generateEntryNo(companyId, 'JNL', session);
       const millLedger = await this.getOrCreatePartyLedger(companyId, job.workerId, session);
       const jwipLedger = await this.getSystemLedger(companyId, 'Job Work In Progress', session);
@@ -422,9 +435,6 @@ class AccountingService {
 
       // Challans issued before goods-with-mill moved to the party ledger were debited to Job Work In
       // Progress; close those against the same ledger so neither ledger is left with a one-sided amount.
-      const issueQuery = AccountingEntry.findOne({ companyId, refType: 'JobIssue', refId: job._id }).select('lines').lean();
-      if (session) issueQuery.session(session);
-      const issueEntry = await issueQuery;
       const issueDebit = issueEntry?.lines?.find((l) => l.type === 'Dr');
       const closeLedger = issueDebit && String(issueDebit.ledgerId) === String(jwipLedger._id) ? jwipLedger : millLedger;
 
@@ -506,7 +516,20 @@ class AccountingService {
         }
       }
 
-      lines.push({ ledgerId: millLedger._id, ledgerName: millLedger.name, type: 'Cr', amount: total, narration: 'Job Work Payable to Mill' });
+      // JSM bill posting: the round off goes to ROUND OFF and the party is credited the rounded bill
+      const roundOff = Number(receive.roundOff) || 0;
+      if (Math.abs(roundOff) >= 0.005) {
+        const roundLedger = await this.getSystemLedger(companyId, 'Round Off', session);
+        lines.push({ ledgerId: roundLedger._id, ledgerName: roundLedger.name, type: roundOff > 0 ? 'Dr' : 'Cr', amount: Number(Math.abs(roundOff).toFixed(2)), narration: 'Round Off on Job Work bill' });
+      }
+      lines.push({ ledgerId: millLedger._id, ledgerName: millLedger.name, type: 'Cr', amount: Number((total + roundOff).toFixed(2)), narration: 'Job Work Payable to Mill' });
+      // TDS cut on the bill: Dr party / Cr TDS ON JOBWORK (JSM)
+      const tds = Number(receive.tdsAmount) || 0;
+      if (tds > 0) {
+        const tdsLedger = await this.getSystemLedger(companyId, receive.tdsLedgerName || 'TDS ON JOBWORK', session);
+        lines.push({ ledgerId: millLedger._id, ledgerName: millLedger.name, type: 'Dr', amount: tds, narration: `TDS on Job Work bill ${receive.billNo || ''}`.trim() });
+        lines.push({ ledgerId: tdsLedger._id, ledgerName: tdsLedger.name, type: 'Cr', amount: tds, narration: `TDS on Job Work bill ${receive.billNo || ''}`.trim() });
+      }
 
       const data = { companyId, entryNo, entryDate: receive.date || new Date(), voucherType: 'JobWorkAuto', refType: 'JobWorkCharges', refId: receive._id, lines, narration: 'Auto posted Job Work Charges' };
       if (session) {

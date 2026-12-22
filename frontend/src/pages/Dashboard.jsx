@@ -393,8 +393,9 @@ const Dashboard = () => {
       if (rawLabel.startsWith('Change Company') || rawLabel.startsWith('Change Year') || rawLabel === 'Company Master' || rawLabel === 'Information') {
          return true;
       }
-      // Nested report folders stay visible; leaf gating happens inside runner / plan modules
-      if (Array.isArray(item?.children) && item.children.length > 0) return true;
+      // Nested folders stay visible unless the module their name belongs to is switched off
+      // (e.g. "Sales Order" with Sales off); leaf gating happens inside runner / plan modules.
+      const isFolder = Array.isArray(item?.children) && item.children.length > 0;
 
       const label = item.label;
       const key = item.key;
@@ -446,6 +447,7 @@ const Dashboard = () => {
 
       if (parentModule) {
          if (!isParentModuleEnabled(parentModule)) return false;
+         if (isFolder) return true;
          return isSubMenuItemEnabled(parentModule, subMenuLabel);
       }
 
@@ -730,6 +732,11 @@ const Dashboard = () => {
    // opts.askBook: the user opened the screen (toolbar / menu / hotkey) — ask for the book every time, as
    // JSM does. Opening a particular bill from a ledger / report keeps the book already chosen.
    const toggleModal = (key, val, opts = {}) => {
+      // Toolbar, number keys and the rail open screens directly: the administrator's module switch applies there too.
+      if (val === true && key && !isModuleAllowed(key)) {
+         toast.info('This screen is switched off for your company. Contact your administrator.');
+         return;
+      }
       if (val === true && CORE_MODULES_WITH_BOOKS.includes(key)) {
          const available = getAvailableBooksForModule(key);
 
@@ -1461,7 +1468,7 @@ const Dashboard = () => {
       const companyItems = (menuData.Company || []).filter(isMenuItemAllowed);
       if (companyItems.length) filtered.Company = companyItems;
       return filtered;
-   }, [permissions, moduleConfig, bundle, user?.role, showRecordsHub]);
+   }, [permissions, moduleConfig, bundle, user?.role, showRecordsHub, hasModule]);
 
    // JSM's menu bar order; Records (MERN only) comes last, before Exit.
    const JSM_MENU_ORDER = ['Master', 'Transaction', 'Inventory', 'Reports', 'Others Reports', 'Utilities', 'Setup System', 'Company', 'Records'];
@@ -1498,6 +1505,10 @@ const Dashboard = () => {
    }, [moduleConfig, bundle, user?.role, isCaUser]);
 
    const openModalDirect = (key) => {
+      if (key && !isModuleAllowed(key)) {
+         toast.info('This screen is switched off for your company. Contact your administrator.');
+         return;
+      }
       yieldOtherWindows(key);
       setModals(prev => ({ ...prev, [key]: true }));
    };
@@ -1630,6 +1641,10 @@ const Dashboard = () => {
 
    const runToolbarItem = (t) => {
       setActiveMenuKey(t.id);
+      if (t.id === 'outstanding' && !isModuleAllowed('outstanding')) {
+         toast.info('This screen is switched off for your company. Contact your administrator.');
+         return;
+      }
       if (t.id === 'zTrial') setModals(prev => ({ ...prev, zTrial: true }));
       else if (t.id === 'outstanding') {
          yieldOtherWindows('outstanding');

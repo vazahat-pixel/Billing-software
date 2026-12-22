@@ -649,10 +649,11 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       serialNo: job.serialNo || autoSr,
       date: job.receiveDate ? String(job.receiveDate).split('T')[0] : (job.issueDate ? String(job.issueDate).split('T')[0] : today()),
       reverseCharge: 'No',
-      billChNo: job.billChNo || job.challanNo || job.jobCardNo || '',
+      // the receipt's own bill number / type (saved since 12-22); older receipts fall back to the challan
+      billChNo: job.billGpNo || job.billChNo || job.challanNo || job.jobCardNo || '',
       broker: '',
       hsnCd: '',
-      type: 'INVOICE IN STATE',
+      type: job.billType || 'INVOICE IN STATE',
       partyId: job.workerId?._id || job.workerId || '',
       gstin: job.workerId?.gstin || '',
       book: selectedBook || 'JOB WORK RECEIVE BOOK',
@@ -668,11 +669,25 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
       }
     }
 
+    // the bill footer as it was typed (saved with the receipt since 12-22)
+    const bf = job.billFooter || null;
+    const txt = (v) => (Number(v) ? String(v) : '');
     setFooter({
       ...emptyFooter(),
-      taxRate: derivedTaxRate,
-      remark: job.remark || '',
+      taxRate: bf && bf.taxRate != null ? String(bf.taxRate) : derivedTaxRate,
+      remark: (bf && bf.remark) || job.remark || '',
+      ...(bf ? {
+        addLabel: bf.addPer || '', addAmt: txt(bf.addAmt),
+        lessLabel: bf.lessPer || '', lessAmt: txt(bf.lessAmt),
+        otherLess1Label: bf.otherLess1Per || '', otherLess1Amt: txt(bf.otherLess1Amt),
+        otherLess2Label: bf.otherLess2Per || '', otherLess2Amt: txt(bf.otherLess2Amt),
+        tdsOnAmount: txt(bf.tdsOnAmount), tdsPercent: txt(bf.tdsPercent),
+        roundOff: bf.roundOff != null ? String(bf.roundOff) : '',
+        rcmCharge: txt(bf.rcmCharge), dueDays: txt(bf.dueDays),
+        dueDate: bf.dueDate ? String(bf.dueDate).slice(0, 10) : '',
+      } : {}),
     });
+    if (bf) setHeader((h) => ({ ...h, hsnCd: bf.hsn || h.hsnCd, reverseCharge: bf.reverseCharge || h.reverseCharge, broker: bf.broker || h.broker }));
     setLines(() => {
       const line = jobToLine(job);
       line.recPcs = job.receivedPcs ?? '';
@@ -699,10 +714,33 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
 
     setSaving(true);
     let ok = 0;
+    // JSM posts the bill: party Cr NET_TOT (taxable after Add / Less + GST + round off), TDS Dr party / Cr TDS ON
+    // JOBWORK. Each challan line carries its share of the taxable and GST (the last line takes the paise left over),
+    // the first line the bill's round off and TDS; every line keeps the footer as typed, to show it again.
+    const recGross = receivable.reduce((sum, l) => sum + (Number(l.jobAmt) || 0), 0);
+    const shareOf = (total, l, i, done) => (i === receivable.length - 1
+      ? Number((total - done).toFixed(2))
+      : Number(((recGross > 0 ? (Number(l.jobAmt) || 0) / recGross : 1 / receivable.length) * total).toFixed(2)));
+    const billFooter = {
+      addPer: footer.addLabel || '', addAmt: Number(footer.addAmt) || 0,
+      lessPer: footer.lessLabel || '', lessAmt: Number(footer.lessAmt) || 0,
+      otherLess1Per: footer.otherLess1Label || '', otherLess1Amt: Number(footer.otherLess1Amt) || 0,
+      otherLess2Per: footer.otherLess2Label || '', otherLess2Amt: Number(footer.otherLess2Amt) || 0,
+      tdsOnAmount: Number(footer.tdsOnAmount) || 0, tdsPercent: Number(footer.tdsPercent) || 0, tdsAmount: calc.tdsAmt,
+      taxRate: Number(footer.taxRate) || 0, roundOff: calc.roundOff, gross: Number(calc.gross) || 0,
+      taxable: calc.taxable, gst: calc.totalGst, net: calc.net, final: calc.final,
+      remark: footer.remark || '', hsn: header.hsnCd || '', reverseCharge: header.reverseCharge || 'No',
+      rcmCharge: Number(footer.rcmCharge) || 0, dueDays: Number(footer.dueDays) || 0, dueDate: footer.dueDate || null,
+      broker: header.broker || '', lineCount: receivable.length,
+    };
+    let taxDone = 0;
+    let gstDone = 0;
     try {
-      for (const line of receivable) {
-        const gstShare =
-          calc.gross > 0 ? (line.jobAmt / calc.gross) * calc.totalGst : calc.totalGst / receivable.length;
+      for (const [lineIdx, line] of receivable.entries()) {
+        const taxShare = shareOf(calc.taxable, line, lineIdx, taxDone);
+        const gstShare = shareOf(calc.totalGst, line, lineIdx, gstDone);
+        taxDone = Number((taxDone + taxShare).toFixed(2));
+        gstDone = Number((gstDone + gstShare).toFixed(2));
 
         const recMts = Number(line.recMts) || 0;
         const recPcs = Number(line.recPcs) || 0;
@@ -722,25 +760,40 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
           jobId: line.jobId,
           receivedQty: recMts,
           receivedPcs: recPcs,
-          charges: Number(line.jobAmt) || 0,
-          gstAmount: Number(gstShare.toFixed(2)) || 0,
+          charges: taxShare,
+          gstAmount: gstShare,
+          // bill-level figures posted once, on the first line (JSM)
+          roundOff: ok === 0 ? calc.roundOff : 0,
+          postBillFooter: true,
+          billFooter,
           serialNo: header.serialNo || getNextSerialNo(),
+          // the bill's own number / date / type: without them the receipt reopened with none of its details
+          billGpNo: String(header.billChNo || '').trim() || undefined,
+          receiveDate: header.date || undefined,
+          billType: header.type || undefined,
           srNo: ok + 1,
           isFinal,
           // TDS is a bill-level figure: kept on the first line, 0 on the rest (TDS reports count it once).
           tdsBase: ok === 0 ? (Number(footer.tdsOnAmount) || Number(calc.taxable) || 0) : 0,
+          tdsLedgerName: 'TDS ON JOBWORK',
           tdsPercent: ok === 0 ? Number(footer.tdsPercent) || 0 : 0,
           tdsAmount: ok === 0 ? Number(calc.tdsAmt) || 0 : 0,
         });
         ok += 1;
       }
       toast.success(`Job receipt saved — ${ok} challan(s) received`);
-      handleNew();
+      // JSM keeps the saved bill on screen (in View), with New focused for the next one
+      const savedKey = { partyId: String(header.partyId || ''), billNo: String(header.billChNo || '').trim(), date: header.date };
+      await fetchJobs();
+      const bills = buildReceiptBills((useStore.getState().jobWorkEntries || []).filter(isJobWorkEntry));
+      const saved = savedKey.billNo
+        ? [...bills].reverse().find((b) => String(b.partyId) === savedKey.partyId && String(b.billNo || '').trim() === savedKey.billNo)
+        : null;
+      if (saved) loadBill(saved); else handleNew();
       setMode('View');
       requestAnimationFrame(() => {
         document.querySelector('[data-erp-job-receipt-new="true"]')?.focus();
       });
-      await fetchJobs();
     } catch (err) {
       toast.error(err, { fallback: ok > 0 ? `Partial save: ${ok} received, then failed` : 'Failed to save job receipt' });
     } finally {
@@ -1444,6 +1497,8 @@ const JobReceiptModal = ({ isOpen, onClose, selectedBook = null, onOpenPayment =
                         type="number"
                         className="classic-erp-input w-16 text-right font-mono"
                         value={footer.roundOff}
+                        placeholder={Number(calc.roundOff || 0).toFixed(2)}
+                        title="Blank = rounded to the rupee, as JSM"
                         onChange={(e) => setFooter({ ...footer, roundOff: e.target.value })}
                         disabled={locked}
                         step="0.01"

@@ -33,7 +33,7 @@ const GST_TREATMENTS = ['Registered', 'Unregistered', 'Export', 'SEZ', 'DeemedEx
 
 const BLANK_F = {
   vNo: '', date: todayISO(), partyId: '', gstin: '',
-  billNo: '', billDate: '',
+  billNo: '', billDate: '', portalBillNo: '',
   againstInvoiceId: '', againstInvoiceNo: '',
   reverseCharge: false,
   gstTreatment: 'Registered',
@@ -290,24 +290,39 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
     const displayAmount = storedMode === 'Inclusive'
       ? round2((n.taxableAmount || 0) + (n.gstAmount || 0))
       : (n.amount ?? n.taxableAmount ?? '');
+    // Notes imported from JSM carry the head / adjusted bill by name: show them as JSM's form does
+    const st = useStore.getState();
+    const party = (st.parties || []).find((p) => String(p._id || p.id) === String(n.partyId || ''));
+    const nameKey = (x) => String(x || '').trim().toUpperCase();
+    const headName = n.accountHeadName
+      || [n.jsmDrAccount, n.jsmCrAccount].find((x) => x && nameKey(x) !== nameKey(n.partyName));
+    const headLedger = !n.accountHeadLedgerId && headName
+      ? (st.ledgers || []).find((l) => nameKey(l.name) === nameKey(headName))
+      : null;
+    const reasonCode = REASON_CODES.some((r) => r.value && r.value === n.reasonCode)
+      ? n.reasonCode
+      : ((String(n.reason || n.reasonCode || '').match(/^\d{2}/) || [''])[0]);
+    const adjNo = n.againstInvoiceNo
+      || [...new Set((n.billAdjustments || []).map((b) => b.invoiceNo).filter(Boolean))].join(', ');
 
     setF({
       vNo: n.vNo || n.noteNo || '',
       date: n.date ? new Date(n.date).toISOString().split('T')[0] : todayISO(),
       partyId: String(n.partyId || ''),
-      gstin: n.partyGstin || '',
+      gstin: n.partyGstin || party?.gstin || '',
       billNo: n.billNo || '',
       billDate: n.billDate ? new Date(n.billDate).toISOString().split('T')[0] : '',
       againstInvoiceId: String(n.againstInvoiceId || ''),
-      againstInvoiceNo: n.againstInvoiceNo || '',
+      againstInvoiceNo: adjNo || '',
+      portalBillNo: n.portalBillNo || '',
       reverseCharge: !!n.reverseCharge,
       gstTreatment: n.gstTreatment || 'Registered',
       itcEligibility: n.itcEligibility || '',
       hsnSac: n.hsnSac || '',
-      reasonCode: n.reasonCode || '',
+      reasonCode,
       reason: n.reason || '',
       quc: n.quc || 'OTH-OTHERS',
-      accountHeadLedgerId: String(n.accountHeadLedgerId || ''),
+      accountHeadLedgerId: String(n.accountHeadLedgerId || headLedger?._id || headLedger?.id || ''),
       amount: displayAmount,
       amountMode: storedMode,
       gstRate: n.gstRate || 0,
@@ -434,6 +449,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
       billDate: f.billDate || undefined,
       againstInvoiceId: f.againstInvoiceId || undefined,
       againstInvoiceNo: f.againstInvoiceNo || '',
+      portalBillNo: f.portalBillNo || '',
       amount: round2(f.amount),
       amountMode: f.amountMode,
       gstRate: Number(f.gstRate) || 0,
@@ -479,7 +495,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
 
   return (
     <>
-      <ErpWindowedModal isOpen={isOpen} onClose={onClose} title={title} windowId={`note-${noteSide}-${noteType}`} defaultMode="maximized" bare>
+      <ErpWindowedModal isOpen={isOpen} onClose={onClose} title={title} windowId={`note-${noteSide}-${noteType}`} initialSize={NOTE_WINDOW_SIZE} bare>
         {({ WindowControls }) => (
           <div className="classic-erp-window note-window flex flex-col h-full min-h-0 !max-h-none" data-erp-bill data-erp-mode={mode}>
             <ErpBusyOverlay show={bootLoading} message="Loading masters…" />
@@ -492,7 +508,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
             </div>
 
             {/* Compact dense form body */}
-            <div className="classic-erp-body note-body flex-1 overflow-y-auto flex flex-col gap-1.5 p-2 bg-[#dbe7f5]">
+            <div className="classic-erp-body note-body flex-1 overflow-y-auto flex flex-col gap-1 bg-[#dbe7f5]">
               {/* Row 1 — GSTIN / Note type / Reverse charge */}
               <div className="note-row note-row--3">
                 <div className="classic-erp-field">
@@ -588,7 +604,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
               </div>
 
               {/* Row 5 — Head / Amount / Tax Mode */}
-              <div className="note-row note-row--3">
+              <div className="note-row note-row--4">
                 <div className="classic-erp-field">
                   <L>HEAD</L>
                   <ERPCombobox
@@ -604,6 +620,10 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
                 <div className="classic-erp-field classic-erp-field--sm">
                   <L>AMOUNT</L>
                   <input type="number" className="classic-erp-input text-right font-bold" value={f.amount} onChange={setField('amount')} disabled={locked} />
+                </div>
+                <div className="classic-erp-field classic-erp-field--sm">
+                  <L>2A BillNo</L>
+                  <input type="text" className="classic-erp-input" data-note-2a="" value={f.portalBillNo || ''} onChange={setField('portalBillNo')} disabled={locked} />
                 </div>
                 <div className="classic-erp-field">
                   <L>TAX MODE</L>
@@ -692,7 +712,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
               <div className="note-row note-row--2">
                 <div className="classic-erp-field" style={{ alignItems: 'start' }}>
                   <L>NARATTION</L>
-                  <textarea className="classic-erp-input" rows={3} value={f.narration} onChange={setField('narration')} disabled={locked} />
+                  <textarea className="classic-erp-input note-narration" rows={3} value={f.narration} onChange={setField('narration')} disabled={locked} />
                 </div>
                 <div className="note-adjust">
                   <button type="button" className="classic-erp-btn note-adjust-btn" onClick={openBillLookup} disabled={locked}
@@ -729,7 +749,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
 
               {error && <p className="text-red-600 font-bold text-xs uppercase px-1">{error}</p>}
 
-              <div className="classic-erp-field" style={{ maxWidth: 380, gridTemplateColumns: '48px 1fr auto', gap: 8 }}>
+              <div className="classic-erp-field note-find" style={{ maxWidth: 380, gridTemplateColumns: '48px 1fr auto', gap: 8 }}>
                 <L>Find:</L>
                 <input type="text" className="classic-erp-input" placeholder="Note No / Party" value={findQuery}
                   onChange={(e) => setFindQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleFind()} />
@@ -799,6 +819,9 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
   );
 };
 
+// Compact floating window (JSM-sized); Maximize still gives the full screen.
+const NOTE_WINDOW_SIZE = { w: 1000, h: 500 };
+
 const noteStyles = `
   .note-window {
     width: 100%;
@@ -807,17 +830,21 @@ const noteStyles = `
     margin: 0;
     box-shadow: none;
   }
-  .note-body { padding: 4px 6px; background: #dbe7f5; font-size: 11px; }
-  .note-row { display: grid; gap: 6px; align-items: start; }
+  .note-window .note-body { padding: 5px 8px !important; gap: 4px !important; align-items: stretch !important; background: #dbe7f5; font-size: 11px; }
+  .note-window .note-body > * { width: 100% !important; max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; }
+  .note-window .note-body > .note-find { max-width: 420px !important; }
+  .note-row { display: grid; gap: 4px 8px; align-items: center; }
+  .note-window .classic-erp-field { min-height: 22px !important; }
   .note-row--2 { grid-template-columns: 1.4fr 1fr; }
   .note-row--3 { grid-template-columns: 1.2fr 1fr 0.9fr; }
-  .note-row--4 { grid-template-columns: repeat(4, 1fr); }
+  .note-row--4 { grid-template-columns: 1.25fr 0.8fr 0.8fr 1.15fr; }
   .note-gstin { background: #fde8cf; }
   .note-hsn { background: #fde8cf; }
 
-  /* Fix label overflow/overlap inside note-window */
+  /* Labels take the room they need (never cut with "…"); the box beside it shrinks instead */
   .note-window .classic-erp-field {
-    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px;
     align-items: center;
     min-width: 0;
     overflow: visible;
@@ -825,13 +852,10 @@ const noteStyles = `
   .note-window .classic-erp-field > .classic-erp-label {
     font-size: 10px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-    max-width: 72px;
+    min-width: 46px;
     display: block;
     text-align: right;
-    padding-right: 2px;
+    padding-right: 1px;
   }
   .note-window .classic-erp-field > .classic-erp-input,
   .note-window .classic-erp-field > .classic-erp-select,
@@ -841,28 +865,40 @@ const noteStyles = `
     width: 100%;
     overflow: hidden;
   }
+  .note-window input.classic-erp-input,
+  .note-window select.classic-erp-select,
+  .note-window .classic-erp-control select,
+  .note-window .erp-combobox-input {
+    height: 22px !important;
+    min-height: 22px !important;
+    font-size: 11.5px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  .note-window textarea.note-narration { height: 46px; min-height: 46px; resize: vertical; font-size: 11.5px; }
 
-  .note-calc-grid { display: grid; grid-template-columns: 1.1fr 1.2fr 1fr; gap: 6px; margin-top: 2px; }
-  .note-gst-box, .note-tds-box { display: flex; flex-direction: column; gap: 3px; }
-  .note-gst-row { display: grid; grid-template-columns: 58px 52px 1fr; gap: 4px; align-items: center; }
+  .note-calc-grid { display: grid; grid-template-columns: 1.05fr 1.1fr 1fr; gap: 6px; margin-top: 1px; }
+  .note-gst-box, .note-tds-box { display: flex; flex-direction: column; gap: 3px; padding: 4px !important; }
+  .note-gst-row { display: grid; grid-template-columns: max-content 48px minmax(0, 1fr); gap: 4px; align-items: center; }
   .note-gst-row > .classic-erp-label {
     font-size: 10px;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 58px;
     text-align: right;
     display: block;
   }
   .note-totals { display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; font-weight: 700; }
-  .note-totals > div { display: flex; justify-content: space-between; gap: 6px; padding: 1.5px 5px; background: #fff; border: 1px solid #94a3b8; border-radius: 2px; overflow: hidden; }
-  .note-totals > div > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+  .note-totals > div { display: flex; justify-content: space-between; gap: 6px; padding: 1px 5px; background: #fff; border: 1px solid #94a3b8; border-radius: 2px; }
+  .note-totals > div > span { white-space: nowrap; font-size: 10px; }
   .note-totals > div > b { white-space: nowrap; font-family: monospace; }
   .note-totals .note-rcm { background: #fff59d; }
   .note-totals .note-rcm b { color: #b91c1c; }
   .note-totals .note-net b, .note-totals .note-final b { color: #0f172a; }
   .note-totals .note-final { border-color: #1d4ed8; border-width: 2px; }
   .note-adjust { display: flex; flex-direction: column; gap: 3px; }
-  .note-adjust-btn { align-self: flex-start; font-weight: 700; }
+  .note-adjust-btn { align-self: flex-start; font-weight: 700; height: 22px; padding-top: 0; padding-bottom: 0; }
+  .note-window .classic-erp-form-footer { padding-top: 4px; padding-bottom: 4px; }
+  .note-window .classic-erp-form-footer .classic-erp-btn { height: 26px; padding-top: 0; padding-bottom: 0; }
 `;
 
 

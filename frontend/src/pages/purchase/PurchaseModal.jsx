@@ -15,7 +15,6 @@ import BillSaveNextActions from '../../components/BillSaveNextActions';
 import BillAutoFill from '../../components/BillAutoFill';
 import PurchasePrint from './PurchasePrint';
 import { warehousesApi } from '../../api';
-import { peekBillNo } from '../../utils/nextBillNo';
 import { ERPCombobox } from '../../components/erp';
 import ErpWindowControls from '../../components/erp/ErpWindowControls';
 import ErpKeyboardHintBar, { FORM_KEYBOARD_HINTS } from '../../components/erp/ErpKeyboardHintBar';
@@ -70,6 +69,48 @@ const blankLine = () => ({
   lotNo: '',
   weaverName: '',
 });
+
+/** The bill's serial in its book: JSM's SRAL_NO, else the part of the number before "/" ("31/1105" -> 31). */
+const purchaseSerial = (p) => {
+  if (Number(p?.jsmSralNo) > 0) return Number(p.jsmSralNo);
+  const n = parseInt(String(p?.vNo || p?.invoiceNo || '').replace(/-OFF.*$/i, '').split('/')[0].replace(/\D/g, ''), 10);
+  return Number.isNaN(n) ? 0 : n;
+};
+
+/** One book's bills of the current financial year, in JSM serial order (Find / Prev / Next / opening bill). */
+const purchasesOfBook = (allIn, book) => {
+    const all = Array.isArray(allIn) ? allIn : [];
+    if (!all.length) return [];
+
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const currentBookNorm = norm(book);
+
+    // JSM keeps one company per year: the bill list is the current financial year's (April-March)
+    const now = new Date(); const fyStart = new Date(Date.UTC(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1, 3, 1));
+    let list = all.filter((p) => {
+      if (p.date && new Date(p.date) < fyStart && all.some((x) => x.date && new Date(x.date) >= fyStart)) return false;
+      if (!currentBookNorm) return true;
+      if (!p.bookId) return true;
+      const bNorm = norm(p.bookId);
+      return bNorm === currentBookNorm || bNorm.includes(currentBookNorm) || currentBookNorm.includes(bNorm);
+    });
+
+    // A book with no bills yet shows none (it used to show every book's bills mixed together).
+
+    return [...list].sort((a, b) => {
+      const getSeq = (p) => {
+        // JSM's own serial of the bill in its book (SRAL_NO); "1/149" style numbers must not read as 1149
+        if (Number(p.jsmSralNo) > 0) return Number(p.jsmSralNo);
+        const raw = cleanVNo(String(p.vNo || p.invoiceNo || '').split('/')[0]);
+        const n = parseInt(String(raw).replace(/\D/g, ''), 10);
+        return isNaN(n) ? 0 : n;
+      };
+      const numA = getSeq(a);
+      const numB = getSeq(b);
+      if (numA && numB && numA !== numB) return numA - numB;
+      return new Date(a.date || a.createdAt || 0) - new Date(b.date || b.createdAt || 0);
+    });
+};
 
 const PurchaseModal = ({
   isOpen,
@@ -130,39 +171,7 @@ const PurchaseModal = ({
   });
 
   // Sorted list of bills in this book / company for Find and voucher navigation
-  const bookPurchases = useMemo(() => {
-    const all = Array.isArray(purchases) ? purchases : [];
-    if (!all.length) return [];
-
-    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const currentBookNorm = norm(header.book);
-
-    // JSM keeps one company per year: the bill list is the current financial year's (April-March)
-    const now = new Date(); const fyStart = new Date(Date.UTC(now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1, 3, 1));
-    let list = all.filter((p) => {
-      if (p.date && new Date(p.date) < fyStart && all.some((x) => x.date && new Date(x.date) >= fyStart)) return false;
-      if (!currentBookNorm) return true;
-      if (!p.bookId) return true;
-      const bNorm = norm(p.bookId);
-      return bNorm === currentBookNorm || bNorm.includes(currentBookNorm) || currentBookNorm.includes(bNorm);
-    });
-
-    // A book with no bills yet shows none (it used to show every book's bills mixed together).
-
-    return [...list].sort((a, b) => {
-      const getSeq = (p) => {
-        // JSM's own serial of the bill in its book (SRAL_NO); "1/149" style numbers must not read as 1149
-        if (Number(p.jsmSralNo) > 0) return Number(p.jsmSralNo);
-        const raw = cleanVNo(String(p.vNo || p.invoiceNo || '').split('/')[0]);
-        const n = parseInt(String(raw).replace(/\D/g, ''), 10);
-        return isNaN(n) ? 0 : n;
-      };
-      const numA = getSeq(a);
-      const numB = getSeq(b);
-      if (numA && numB && numA !== numB) return numA - numB;
-      return new Date(a.date || a.createdAt || 0) - new Date(b.date || b.createdAt || 0);
-    });
-  }, [purchases, header.book]);
+  const bookPurchases = useMemo(() => purchasesOfBook(purchases, header.book), [purchases, header.book]);
 
   const filteredPurchases = useMemo(() => {
     const q = findSearch.trim().toLowerCase();
@@ -548,7 +557,8 @@ const PurchaseModal = ({
       book: pur.bookId || selectedBook || 'PURCHASE BOOK',
       gstin: pur.supplierId?.gstin || '',
       city: pur.station || '',
-      vNo: cleanVNo(pur.vNo || pur.invoiceNo) || '1',
+      vNo: String(purchaseSerial(pur) || cleanVNo(pur.vNo || pur.invoiceNo) || '1'),
+      invoiceNo: pur.invoiceNo || '',
       billNo: pur.supplierInvoiceNo || pur.billNo || '',
       billDate: pur.date ? String(pur.date).split('T')[0] : today(),
       challanNo: pur.challanNo || '',
@@ -622,12 +632,12 @@ const PurchaseModal = ({
         const lastBill = bookPurchases[bookPurchases.length - 1];
         loadPurchaseData(lastBill);
         setMode('View');
-        toast.info(`Bill #${cleanVNo(lastBill.vNo || lastBill.invoiceNo) || lastBill.supplierInvoiceNo || ''} (${bookPurchases.length}/${bookPurchases.length})`);
+        toast.info(`Bill #${purchaseSerial(lastBill) || lastBill.supplierInvoiceNo || ''} (${bookPurchases.length}/${bookPurchases.length})`);
       } else {
         const firstBill = bookPurchases[0];
         loadPurchaseData(firstBill);
         setMode('View');
-        toast.info(`Bill #${cleanVNo(firstBill.vNo || firstBill.invoiceNo) || firstBill.supplierInvoiceNo || ''} (1/${bookPurchases.length})`);
+        toast.info(`Bill #${purchaseSerial(firstBill) || firstBill.supplierInvoiceNo || ''} (1/${bookPurchases.length})`);
       }
       return;
     }
@@ -637,7 +647,7 @@ const PurchaseModal = ({
       const nextBill = bookPurchases[nextIdx];
       loadPurchaseData(nextBill);
       setMode('View');
-      toast.info(`Bill #${cleanVNo(nextBill.vNo || nextBill.invoiceNo) || nextBill.supplierInvoiceNo || ''} (${nextIdx + 1}/${bookPurchases.length})`);
+      toast.info(`Bill #${purchaseSerial(nextBill) || nextBill.supplierInvoiceNo || ''} (${nextIdx + 1}/${bookPurchases.length})`);
     } else if (nextIdx >= bookPurchases.length && dir > 0) {
       toast.info(`Last bill reached (${bookPurchases.length}/${bookPurchases.length})`);
     } else if (nextIdx < 0) {
@@ -666,8 +676,10 @@ const PurchaseModal = ({
         setMode('View');
       } else if (readOnly) {
         setMode('View');
-      } else if (bookPurchases.length > 0) {
-        const last = bookPurchases[bookPurchases.length - 1];
+      } else if (purchasesOfBook(purchases, selectedBook || header.book).length > 0) {
+        // the book just picked (header.book still holds the book of the last time this window was open)
+        const list = purchasesOfBook(purchases, selectedBook || header.book);
+        const last = list[list.length - 1];
         loadPurchaseData(last);
         setMode('View');
       } else {
@@ -1151,53 +1163,29 @@ const PurchaseModal = ({
     }, 150);
   };
 
+  // JSM numbers purchase bills per book and per year (SRAL_NO): the next bill of this book is its last serial + 1.
+  // bookPurchases is already this book's bills of the current financial year.
   const getNextVNo = React.useCallback(async () => {
-    let maxNum = 0;
-    const getSeq = (p) => {
-      // ONLY internal voucher sequence — NEVER supplier bill numbers!
-      const raw = cleanVNo(p.vNo || p.invoiceNo);
-      const clean = String(raw || '').replace(/-OFF.*$/i, '').trim();
-      const n = parseInt(clean.replace(/\D/g, ''), 10);
-      if (isNaN(n)) return 0;
-      if (n >= 2000000000 && n <= 2099999999) return (n % 10000) || 0;
-      if (n >= 100000) {
-        const match = clean.match(/(\d+)$/);
-        if (match) {
-          const trail = parseInt(match[1], 10);
-          if (!isNaN(trail) && trail < 100000) return trail;
-        }
-        return 0;
-      }
-      return n;
-    };
-
-    (purchases || []).forEach((p) => {
-      const val = getSeq(p);
-      if (val > maxNum) maxNum = val;
-    });
-    (bookPurchases || []).forEach((p) => {
-      const val = getSeq(p);
-      if (val > maxNum) maxNum = val;
-    });
-    let peekedNum = 0;
-    try {
-      const peeked = await peekBillNo('purchase');
-      const cleanPeek = cleanVNo(peeked);
-      const cleanStr = String(cleanPeek || '').replace(/-OFF.*$/i, '').trim();
-      const parsed = parseInt(cleanStr.replace(/\D/g, ''), 10);
-      if (!isNaN(parsed)) {
-        if (parsed >= 2000000000 && parsed <= 2099999999) {
-          peekedNum = (parsed % 10000) || 0;
-        } else if (parsed < 100000) {
-          peekedNum = parsed;
-        }
-      }
-    } catch {
-      peekedNum = 0;
-    }
-    const nextVal = Math.max(peekedNum, maxNum + 1, (bookPurchases?.length || 0) + 1);
-    return String(nextVal > 0 ? nextVal : 1);
+    const list = bookPurchases || [];
+    const withSral = list.filter((p) => Number(p.jsmSralNo) > 0);
+    const seqs = (withSral.length ? withSral : list)
+      .map((p) => purchaseSerial(p))
+      .filter((n) => n > 0 && n < 100000);
+    return String((seqs.length ? Math.max(...seqs) : 0) + 1);
   }, [purchases, bookPurchases]);
+
+  // Same rule as the JSM import: the plain serial when free, else serial/book (and /2, /3 ... if needed)
+  const uniquePurchaseNo = (serial, book) => {
+    const base = String(serial || '').trim();
+    if (!base || base === 'AUTO') return undefined;
+    const taken = new Set((purchases || []).map((p) => String(p.invoiceNo || '').trim()));
+    if (!taken.has(base)) return base;
+    const tag = String(book || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').map((w) => w.slice(0, 4)).join('');
+    const fy = (() => { const d = new Date(); return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; })();
+    for (const v of [`${base}/${tag}`, `${base}/${tag}/${fy}`]) if (!taken.has(v)) return v;
+    let i = 2; while (taken.has(`${base}/${tag}/${i}`)) i += 1;
+    return `${base}/${tag}/${i}`;
+  };
 
   const handleNew = async () => {
     const nextNo = await getNextVNo();
@@ -1332,7 +1320,9 @@ const PurchaseModal = ({
       const payload = {
         supplierId: header.party,
         supplierName: parties.find(p => p._id === header.party || p.id === header.party)?.name || '',
-        invoiceNo: header.vNo === 'AUTO' ? undefined : header.vNo,
+        // invoiceNo is the bill's unique key in the company (all books, all years); the book serial is jsmSralNo
+        invoiceNo: mode === 'Edit' && header.invoiceNo ? header.invoiceNo : uniquePurchaseNo(header.vNo, header.book),
+        jsmSralNo: Number(header.vNo) > 0 ? Number(header.vNo) : undefined,
         supplierInvoiceNo: header.billNo,
         date: header.billDate,
         challanNo: header.challanNo,
@@ -1432,7 +1422,7 @@ const PurchaseModal = ({
       notifyError(err, 'Failed to save purchase bill');
       // Duplicate voucher — reset to AUTO so next Save gets a fresh number
       if (status === 409 || code === 'CONFLICT') {
-        const next = await peekBillNo('purchase');
+        const next = await getNextVNo();
         setHeader((h) => ({ ...h, vNo: next }));
         if (mode !== 'Edit') setMode('Add');
       }

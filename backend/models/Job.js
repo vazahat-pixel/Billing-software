@@ -110,6 +110,13 @@ const JobSchema = new mongoose.Schema({
   // lrNo / markaNo / hsnCode, but without schema fields they were dropped on save).
   broker: { type: String, trim: true, default: '' },
   issueKgs: { type: Number, default: 0, min: 0 },
+  // Cut as typed on the Job Issue line (JSM keeps it as entered; it is not worked out from Qty / Pcs)
+  issueCut: { type: Number },
+  // invoice type of the receipt bill (TAX INVOICE (IN STATE) ...): set on receive, it was dropped before
+  billType: { type: String, trim: true, default: undefined },
+  // Job Receive bill footer as typed (Add / Less / Other Less with %, TDS, round off, remark, HSN ...),
+  // so the receipt reopens as it was entered (JSM I_JOB_RECEIPT keeps these on the bill)
+  billFooter: { type: mongoose.Schema.Types.Mixed, default: undefined },
   masterName: { type: String, trim: true, default: '' },
   transport: { type: String, trim: true, default: '' },
   lrNo: { type: String, trim: true, default: '' },

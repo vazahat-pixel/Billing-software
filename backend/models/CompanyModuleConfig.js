@@ -22,6 +22,9 @@ const CompanyModuleConfigSchema = new mongoose.Schema({
         of: mongoose.Schema.Types.Mixed,
         default: {}
     },
+    // What the platform administrator switched off ({ modules: { gst: true }, subMenus: { sales: { 'Visit Log': true } },
+    // fields: { ... } }). The company's own Settings screen cannot switch these back on.
+    adminLock: { type: mongoose.Schema.Types.Mixed, default: undefined },
     ...configMetaSchema
 }, { timestamps: true });
 

@@ -179,7 +179,10 @@ async function central(path, { method = 'GET', body } = {}) {
   if (!res.ok) {
     const err = new Error(json?.message || `Cloud replied HTTP ${res.status}`);
     err.status = res.status;
-    err.code = json?.code;
+    err.code = json?.errorCode || json?.code;
+    if (err.code === 'COMPANY_LOCKED') {
+      err.lockedCompanyId = (json?.errors || []).find((e) => e?.field === 'company')?.message || null;
+    }
     throw err;
   }
   return json?.data ?? json;
@@ -627,6 +630,62 @@ async function status() {
   };
 }
 
+// ---------------------------------------------------------------------------
+// suspended by the administrator
+// ---------------------------------------------------------------------------
+
+/**
+ * The cloud refuses every call of a suspended company, so the changed company record can never come
+ * down by the normal download. This PC then marks that company suspended on its own copy (the same
+ * check every screen here already obeys), without queueing the change for upload, and keeps what it
+ * had so it can put it back. Entries waiting to upload stay queued untouched.
+ */
+async function markSuspendedHere(companyId) {
+  if (!companyId || !mongoose.isValidObjectId(String(companyId))) return false;
+  const _id = new mongoose.Types.ObjectId(String(companyId));
+  const doc = await db().collection('companies').findOne({ _id });
+  if (!doc || doc.status === 'suspended') return false;
+  const saved = await getState('mirror:suspended', {});
+  const key = String(_id);
+  await setState('mirror:suspended', {
+    [key]: saved[key] || { status: doc.status ?? null, at: new Date().toISOString() },
+  });
+  const next = { ...doc, status: 'suspended' };
+  capture.ignoreNextChange('companies', _id, next);
+  await db().collection('companies').replaceOne({ _id }, next);
+  return true;
+}
+
+/**
+ * The cloud answers again: whatever this PC marked suspended itself is put back, unless the download
+ * already brought the company's real record.
+ */
+async function restoreSuspendedHere() {
+  const saved = await getState('mirror:suspended', {});
+  const ids = Object.keys(saved);
+  if (!ids.length) return 0;
+  let restored = 0;
+  for (const key of ids) {
+    if (!mongoose.isValidObjectId(key)) continue;
+    const _id = new mongoose.Types.ObjectId(key);
+    const doc = await db().collection('companies').findOne({ _id });
+    if (doc && doc.status === 'suspended') {
+      const next = { ...doc };
+      if (saved[key]?.status == null) delete next.status;
+      else next.status = saved[key].status;
+      capture.ignoreNextChange('companies', _id, next);
+      await db().collection('companies').replaceOne({ _id }, next);
+      restored += 1;
+    }
+  }
+  await db().collection(STATE).updateOne(
+    { key: 'mirror:suspended' },
+    { $set: { key: 'mirror:suspended', value: {}, updatedAt: new Date() } },
+    { upsert: true }
+  );
+  return restored;
+}
+
 let ticking = null;
 
 async function tickOnce() {
@@ -648,8 +707,12 @@ async function tickOnce() {
       if (!pulled.lockRead) await getLock({ refresh: true });
     } catch (err) { firstErr = firstErr || err; }
     if (firstErr) throw firstErr;
+    await restoreSuspendedHere().catch((e) => console.warn('[mirror] could not restore company status:', e?.message));
     await setState('mirror:tick', { at: new Date().toISOString(), online: true, lastError: null });
   } catch (err) {
+    if (err?.code === 'COMPANY_LOCKED') {
+      await markSuspendedHere(err.lockedCompanyId).catch((e) => console.warn('[mirror] could not mark company suspended:', e?.message));
+    }
     // Only a failed connection means "no internet"; anything else is shown as itself.
     const msg = `${err?.message || ''} ${err?.cause?.code || ''} ${err?.name || ''}`;
     const offline = !err.status && /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|UND_ERR|AbortError|TimeoutError|network/i.test(msg);
@@ -673,4 +736,5 @@ function tick() {
 module.exports = {
   assertThisPcCompany,
   importSnapshot, push, pull, tick, status, pendingCount, getLock, setLock, isSnapshotDone, central,
+  markSuspendedHere, restoreSuspendedHere,
 };

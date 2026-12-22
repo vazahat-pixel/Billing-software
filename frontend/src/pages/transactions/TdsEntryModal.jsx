@@ -24,6 +24,20 @@ const fromDoc = (d) => ({
 });
 
 /**
+ * JSM's order for + / -: the entry's Serial No (SRAL_NO) — the year's entries one after another (78, 77, 76 ...).
+ * Entries saved here have no JSM serial: they follow, in date order (they are made after the imported ones).
+ */
+const tdsOrder = (list, fyStart) => {
+  const yr = list.filter((e) => isoOf(e.transactionDate) >= fyStart);
+  const ser = (e) => Number(e.jsmSralNo);
+  const byDate = (a, b) => isoOf(a.transactionDate).localeCompare(isoOf(b.transactionDate))
+    || String(a.refNo || '').localeCompare(String(b.refNo || ''), undefined, { numeric: true });
+  const numbered = yr.filter((e) => ser(e) > 0).sort((a, b) => ser(a) - ser(b) || byDate(a, b));
+  const rest = yr.filter((e) => !(ser(e) > 0)).sort(byDate);
+  return [...numbered, ...rest];
+};
+
+/**
  * Tds Entry — JSM Tran_Jv_TdsEntry style voucher screen:
  * New / Edit / Save / Cancel / Find / Delete / Exit, +/- to move between saved entries.
  * Saved entries (including the ones imported from JSM) are shown read-only; New posts a fresh entry.
@@ -46,11 +60,7 @@ const TdsEntryModal = ({ isOpen, onClose }) => {
 
   // JSM keeps one company per year: this screen lists the current financial year (April-March) only
   const fyStart = useMemo(() => { const d = new Date(); const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return `${y}-04-01`; }, []);
-  const sorted = useMemo(
-    () => [...entries].filter((e) => isoOf(e.transactionDate) >= fyStart).sort((a, b) => isoOf(a.transactionDate).localeCompare(isoOf(b.transactionDate))
-      || String(a.refNo || '').localeCompare(String(b.refNo || ''), undefined, { numeric: true })),
-    [entries, fyStart]
-  );
+  const sorted = useMemo(() => tdsOrder(entries, fyStart), [entries, fyStart]);
 
   const loadEntries = useCallback(async () => {
     const list = await tdsApi.list({ deductionType: 'TDS' }).catch(() => []);
@@ -69,8 +79,7 @@ const TdsEntryModal = ({ isOpen, onClose }) => {
     setMode('view');
     setPos(-1);
     loadEntries().then((list) => {
-      const yr = [...list].filter((e) => isoOf(e.transactionDate) >= fyStart).sort((a, b) => isoOf(a.transactionDate).localeCompare(isoOf(b.transactionDate))
-        || (Number(a.jsmSralNo) || 0) - (Number(b.jsmSralNo) || 0) || String(a.refNo || '').localeCompare(String(b.refNo || ''), undefined, { numeric: true }));
+      const yr = tdsOrder(list, fyStart);
       if (yr.length) { setPos(yr.length - 1); setForm(fromDoc(yr[yr.length - 1])); }
     });
     setFindOpen(false);
@@ -158,8 +167,8 @@ const TdsEntryModal = ({ isOpen, onClose }) => {
       });
       toast.success(`TDS ₹${tdsAmount} deducted u/s ${form.section}`);
       const list = await loadEntries();
-      const next = [...list].sort((a, b) => isoOf(a.transactionDate).localeCompare(isoOf(b.transactionDate))
-        || String(a.refNo || '').localeCompare(String(b.refNo || ''), undefined, { numeric: true }));
+      // the same list + / - walk (this year, serial order), so the position shown is right after a save
+      const next = tdsOrder(list, fyStart);
       const id = doc?._id || doc?.data?._id;
       const i = id ? next.findIndex((x) => String(x._id) === String(id)) : -1;
       if (i >= 0) { setPos(i); setForm(fromDoc(next[i])); }

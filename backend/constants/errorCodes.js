@@ -12,6 +12,8 @@ module.exports = {
   SUBSCRIPTION_INACTIVE: 'SUBSCRIPTION_INACTIVE',
   LICENSE_INVALID: 'LICENSE_INVALID',
   FEATURE_LOCKED: 'FEATURE_LOCKED',
+  /** The company (or the main company of its group) was suspended by the platform administrator. */
+  COMPANY_LOCKED: 'COMPANY_LOCKED',
   PERIOD_LOCKED: 'PERIOD_LOCKED',
   TRANSACTION_FAILED: 'TRANSACTION_FAILED',
   RATE_LIMITED: 'RATE_LIMITED',

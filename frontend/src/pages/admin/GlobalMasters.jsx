@@ -7,6 +7,7 @@ import {
 import { adminApi } from '../../api/admin.api';
 import { erpConfirm } from '../../utils/confirm';
 import { notifyError, notifySuccess } from '../../utils/notify';
+import { getDefaultBooksForModule } from '../../utils/defaultBooks';
 
 /**
  * Super admin: books and GST slabs every company sees.
@@ -24,6 +25,25 @@ const BUILT_IN_BOOKS = {
   jobIssue: 'JOB WORK ISSUE BOOK', jobRec: 'JOB WORK RECEIVE BOOK',
 };
 const BUILT_IN_SLABS = 'GST 5%, GST 12%, GST 18%, GST 28%, GST FREE, GST JOBWORK, GST MILL';
+/** The slabs the Item master offers by default (ItemMasterModal GST_OPTIONS). */
+const BUILT_IN_SLAB_RATES = [['GST 5%', 5], ['GST 12%', 12], ['GST 18%', 18], ['GST 28%', 28], ['GST FREE', 0], ['GST JOBWORK', 5], ['GST MILL', 5]];
+
+/** Rows for what the software already has, shown read-only above the admin's own entries. */
+const builtInRows = (kind, globals) => {
+  if (kind === 'book') {
+    return MODULES.flatMap(([m]) => getDefaultBooksForModule(m)).map((b) => ({
+      _id: `builtin-${b.module}-${b.code}`, kind, module: b.module, name: b.name, code: b.code, builtIn: true, sortOrder: 0,
+    }));
+  }
+  if (kind === 'taxSlab') {
+    // a global slab with the same name replaces the built-in one
+    const replaced = new Set(globals.map((g) => String(g.name || '').trim().toUpperCase()));
+    return BUILT_IN_SLAB_RATES.filter(([n]) => !replaced.has(n)).map(([name, rate]) => ({
+      _id: `builtin-slab-${name}`, kind, name, igstRate: rate, sgstRate: rate / 2, cgstRate: rate / 2, cessRate: 0, builtIn: true,
+    }));
+  }
+  return [];
+};
 
 const blank = (kind) => {
   if (kind === 'book') return { kind, name: '', code: '', module: 'sales', isActive: true, sortOrder: 100 };
@@ -59,7 +79,10 @@ export default function GlobalMasters() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const list = useMemo(() => rows.filter((r) => r.kind === tab), [rows, tab]);
+  const list = useMemo(() => {
+    const own = rows.filter((r) => r.kind === tab);
+    return [...builtInRows(tab, own), ...own];
+  }, [rows, tab]);
 
   const save = async () => {
     const body = { ...edit, name: String(edit.name || '').trim() };
@@ -105,18 +128,19 @@ export default function GlobalMasters() {
     }
   };
 
-  const actions = (r) => (
+  const actions = (r) => (r.builtIn ? <AdminBadge variant="info">Built-in · every company</AdminBadge> : (
     <div style={{ display: 'flex', gap: 6 }}>
       <AdminButton variant="ghost" icon={Edit3} onClick={() => setEdit({ ...r })}>Edit</AdminButton>
       <AdminButton variant="danger" icon={Trash2} onClick={() => remove(r)}>Delete</AdminButton>
     </div>
-  );
+  ));
+  const shownCell = (r) => (r.builtIn ? 'Always' : <AdminToggle checked={r.isActive} onChange={() => toggle(r)} />);
 
   const bookCols = [
     { key: 'module', label: 'Module', render: (r) => modName(r.module) },
     { key: 'name', label: 'Book Name' },
     { key: 'code', label: 'Code' },
-    { key: 'isActive', label: 'Shown', render: (r) => <AdminToggle checked={r.isActive} onChange={() => toggle(r)} /> },
+    { key: 'isActive', label: 'Shown', render: shownCell },
     { key: 'a', label: 'Actions', render: actions },
   ];
   const slabCols = [
@@ -125,13 +149,13 @@ export default function GlobalMasters() {
     { key: 'sgstRate', label: 'SGST %' },
     { key: 'cgstRate', label: 'CGST %' },
     { key: 'cessRate', label: 'Cess %' },
-    { key: 'isActive', label: 'Shown', render: (r) => <AdminToggle checked={r.isActive} onChange={() => toggle(r)} /> },
+    { key: 'isActive', label: 'Shown', render: shownCell },
     { key: 'a', label: 'Actions', render: actions },
   ];
 
   const nameCols = [
     { key: 'name', label: 'Name' },
-    { key: 'isActive', label: 'Shown', render: (r) => <AdminToggle checked={r.isActive} onChange={() => toggle(r)} /> },
+    { key: 'isActive', label: 'Shown', render: shownCell },
     { key: 'a', label: 'Actions', render: actions },
   ];
 

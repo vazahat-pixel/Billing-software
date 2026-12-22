@@ -962,7 +962,13 @@ function buildPlan(tablesIn, { companyId, allCompanies = null }) {
     const doc = { _id: id, companyId, jsmType: tyName(n), noteType, noteSide: side, expInc: str(n.EXP_INC).toUpperCase(), noteNo: uniqueNo(str(n.VOU_NO) || String(num(n.ENT_NO)), noteNos, [noteType[0] + side[0], path], yearIdx.get(path)), vNo: str(n.VOU_NO), partyLedgerId: pa.ledgerId, partyId: pa.partyId, partyName: str(pa.row.AC_NAME),
       date: at, billNo: str(n.NCBILL_NO), portalBillNo: str(n.A2_BILLNO), billDate: date(n.BILL_DATE), amount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)), taxableAmount: r2(num(n.DR_AMOUNT) || num(n.CR_AMOUNT)),
       gstRate: num(n.TOTGST_PER), cgst: cg, sgst: sg, igst: ig, gstAmount: r2(cg + sg + ig), roundOff: num(n.ROUND_OFF), netAmount: r2(num(n.NET_AMOUNT)), finalAmount: r2(num(n.FINAL_AMT)), tdsAmount: r2(num(n.TDS_AMT)), tdsPercent: num(n.TDS_PER), tdsRemark: str(n.TDS_REMARK), ...(num(n.TDS_AMT) && acc.get(str(n.TDS_CODE))?.ledgerId ? { tdsLedgerId: acc.get(str(n.TDS_CODE)).ledgerId } : {}),
-      jsmDrAccount: accName(n.DR_CODE), jsmCrAccount: accName(n.CR_CODE), reasonCode: str(n.Reason_IssNote), reason: str(n.Reason_IssNote), quc: str(n.QUC), hsnSac: str(n.HSN_CODE), narration: str(n.REMARK_1), ...(str(n.REMARK_2) && str(n.REMARK_2) !== 'NULL' ? { remark2: str(n.REMARK_2) } : {}), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at,
+      jsmDrAccount: accName(n.DR_CODE), jsmCrAccount: accName(n.CR_CODE), reasonCode: (str(n.Reason_IssNote).match(/^\d{2}/) || [''])[0], reason: str(n.Reason_IssNote),
+      // JSM's form: GSTIN of the party, ITC eligibility (GST_TYPE), the head (the account that is not the party), adjusted bill, reverse charge
+      partyGstin: (() => { const g = str(pa.row.NW_GST_NO || pa.row.GST_NO).toUpperCase(); return /^[0-9A-Z]{15}$/.test(g) ? g : ''; })(),
+      itcEligibility: ['Inputs', 'Capital goods', 'Input services', 'Ineligible', 'Ineligible (Others)'].find((x) => x.toLowerCase() === str(n.GST_TYPE).toLowerCase()) || '',
+      ...(() => { const h = [acc.get(str(n.DR_CODE)), acc.get(str(n.CR_CODE))].find((x) => x && x.ledgerId && String(x.ledgerId) !== String(pa.ledgerId)); return h ? { accountHeadLedgerId: h.ledgerId, accountHeadName: str(h.row.AC_NAME) } : {}; })(),
+      ...(str(n.NOTE_ADJ_BILLNO) ? { againstInvoiceNo: str(n.NOTE_ADJ_BILLNO).replace(/^BillNo\.?\s*/i, '') } : {}),
+      reverseCharge: /^y/i.test(str(n.RVRS_CHRG_YN)), quc: str(n.QUC), hsnSac: str(n.HSN_CODE), narration: str(n.REMARK_1), ...(str(n.REMARK_2) && str(n.REMARK_2) !== 'NULL' ? { remark2: str(n.REMARK_2) } : {}), status: 'Posted', isReversed: false, createdAt: at, updatedAt: at,
       billAdjustments: jvBillAdj.get(`${path}|${num(n.ENT_NO)}`) || [] };
     docs.DebitCreditNote.push(doc); keys.DebitCreditNote[`${path}:T_JV_GST:${num(n.ENT_NO)}`] = id;
   }

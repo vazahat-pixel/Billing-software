@@ -118,13 +118,71 @@ const flat = (data, tab) => {
 
 const SALES_TABS = new Set(['B2B', 'B2CL', 'B2CS']);
 
-const Grid = ({ cols, rows, tab, onOpenInvoice }) => {
+/**
+ * JSM DataGridView: one current cell, moved with the keyboard — Up / Down / Left / Right, Home / End (row start / end),
+ * Ctrl+Home / Ctrl+End (first / last row), PageUp / PageDown; Enter on a sales row opens its bill. A click selects the cell.
+ */
+const Grid = React.forwardRef(({ cols, rows, tab, onOpenInvoice }, ref) => {
   const th = 'px-1.5 py-[2px] border border-[#888] text-left text-[11px] font-bold whitespace-nowrap bg-[#e0e0e0] text-black';
   const td = (num) => `px-1.5 py-[1px] border border-[#ccc] text-[11px] whitespace-nowrap${num ? ' text-right tabular-nums' : ''}`;
+  const [cur, setCur] = useState({ r: 0, c: 0 });
+  const boxRef = useRef(null);
+  React.useImperativeHandle(ref, () => ({ focus: () => boxRef.current?.focus() }), []);
+  // a new tab / new data starts again on the first cell, as JSM's grid does
+  useEffect(() => { setCur({ r: 0, c: 0 }); }, [rows, tab]);
+  // keep the current cell in view (below the sticky header)
+  useEffect(() => {
+    const box = boxRef.current;
+    const cell = box?.querySelector(`[data-g1-cell="${cur.r}-${cur.c}"]`);
+    if (!box || !cell) return;
+    const head = box.querySelector('thead')?.getBoundingClientRect().height || 0;
+    const b = box.getBoundingClientRect(); const x = cell.getBoundingClientRect();
+    if (x.top < b.top + head) box.scrollTop -= (b.top + head) - x.top;
+    else if (x.bottom > b.bottom) box.scrollTop += x.bottom - b.bottom;
+    if (x.left < b.left) box.scrollLeft -= b.left - x.left;
+    else if (x.right > b.right) box.scrollLeft += x.right - b.right;
+  }, [cur]);
   if (!rows.length) return <div className="p-4 text-[12px] text-[#555]">No records found.</div>;
   const clickable = onOpenInvoice && SALES_TABS.has(tab);
+  const lastR = rows.length - 1;
+  const lastC = cols.length - 1;
+  const pageRows = () => {
+    const box = boxRef.current; const tr = box?.querySelector('tbody tr');
+    return Math.max(1, Math.floor(((box?.clientHeight || 400) - 24) / (tr?.getBoundingClientRect().height || 22)) - 1);
+  };
+  const onKeyDown = (e) => {
+    const clampR = (r) => Math.max(0, Math.min(lastR, r));
+    const clampC = (c) => Math.max(0, Math.min(lastC, c));
+    let next = null;
+    switch (e.key) {
+      case 'ArrowDown': next = { r: clampR(cur.r + 1), c: cur.c }; break;
+      case 'ArrowUp': next = { r: clampR(cur.r - 1), c: cur.c }; break;
+      case 'ArrowRight': next = { r: cur.r, c: clampC(cur.c + 1) }; break;
+      case 'ArrowLeft': next = { r: cur.r, c: clampC(cur.c - 1) }; break;
+      case 'Home': next = e.ctrlKey ? { r: 0, c: cur.c } : { r: cur.r, c: 0 }; break;
+      case 'End': next = e.ctrlKey ? { r: lastR, c: cur.c } : { r: cur.r, c: lastC }; break;
+      case 'PageDown': next = { r: clampR(cur.r + pageRows()), c: cur.c }; break;
+      case 'PageUp': next = { r: clampR(cur.r - pageRows()), c: cur.c }; break;
+      case 'Enter': {
+        const row = rows[cur.r];
+        if (clickable && row?.invoiceNo) { e.preventDefault(); e.stopPropagation(); onOpenInvoice(row.invoiceNo); }
+        return;
+      }
+      default: return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    setCur(next);
+  };
   return (
-    <div className="overflow-auto flex-1 min-h-0">
+    <div
+      ref={boxRef}
+      tabIndex={0}
+      data-enter-nav="off"
+      data-g1-grid=""
+      onKeyDown={onKeyDown}
+      className="overflow-auto flex-1 min-h-0 outline-none focus-visible:ring-1 focus-visible:ring-[#000080]"
+    >
       <table className="border-collapse w-max min-w-full">
         <thead className="sticky top-0 z-10">
           <tr>{cols.map((c) => <th key={c.key} className={th} style={{ minWidth: c.w }}>{c.label}</th>)}</tr>
@@ -133,13 +191,23 @@ const Grid = ({ cols, rows, tab, onOpenInvoice }) => {
           {rows.map((r, i) => (
             <tr
               key={i}
-              className={`${i % 2 === 0 ? 'bg-white' : 'bg-[#f7f7f7]'}${clickable && r.invoiceNo ? ' cursor-pointer hover:bg-blue-50' : ''}`}
+              className={`${i === cur.r ? 'bg-[#cce4ff]' : (i % 2 === 0 ? 'bg-white' : 'bg-[#f7f7f7]')}${clickable && r.invoiceNo ? ' cursor-pointer hover:bg-blue-50' : ''}`}
               onClick={clickable && r.invoiceNo ? () => onOpenInvoice(r.invoiceNo) : undefined}
             >
-              {cols.map((c) => {
+              {cols.map((c, ci) => {
                 const v = r[c.key];
                 const disp = c.fmt ? c.fmt(v) : (v ?? '');
-                return <td key={c.key} className={td(c.num)}>{String(disp)}</td>;
+                const on = i === cur.r && ci === cur.c;
+                return (
+                  <td
+                    key={c.key}
+                    data-g1-cell={`${i}-${ci}`}
+                    className={`${td(c.num)}${on ? ' !bg-[#000080] !text-white' : ''}`}
+                    onMouseDown={() => setCur({ r: i, c: ci })}
+                  >
+                    {String(disp)}
+                  </td>
+                );
               })}
             </tr>
           ))}
@@ -147,7 +215,8 @@ const Grid = ({ cols, rows, tab, onOpenInvoice }) => {
       </table>
     </div>
   );
-};
+});
+Grid.displayName = 'Gstr1Grid';
 
 /** JSM-style GSTR-1 window: header bar + B2B/B2CL/… tabs + JSM column names + Generate Excel / Exit */
 export { COLS_MAP as GSTR1_COLS_MAP, flat as flatGstr1 };
@@ -221,9 +290,14 @@ const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
     }, 0);
   };
 
+  const gridRef = useRef(null);
   const load = async () => {
     setLoading(true);
-    try { setData(await fetchGstr1(from, to)); }
+    try {
+      setData(await fetchGstr1(from, to));
+      // JSM: once loaded, the keyboard is in the grid (arrows move cell by cell)
+      setTimeout(() => gridRef.current?.focus(), 60);
+    }
     catch (err) { notifyError(err, 'GSTR-1 load failed'); }
     finally { setLoading(false); }
   };
@@ -283,7 +357,7 @@ const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
         {/* Tab bar */}
         <div className="shrink-0 flex items-end px-2 pt-1 border-b border-[#777] bg-[#d4d0c8]">
           {TABS.map((t) => (
-            <button key={t} type="button" onClick={() => setTab(t)} className={tab === t ? activeHdr : inactiveHdr}>
+            <button key={t} type="button" onClick={() => { setTab(t); setTimeout(() => gridRef.current?.focus(), 30); }} className={tab === t ? activeHdr : inactiveHdr}>
               {t}
             </button>
           ))}
@@ -296,7 +370,7 @@ const Gstr1JsmReport = ({ isOpen, onClose, onOpenInvoice }) => {
               {loading ? 'Loading data…' : 'Press LoadData to fetch GSTR-1 data'}
             </div>
           ) : (
-            <Grid cols={cols} rows={rows} tab={tab} onOpenInvoice={onOpenInvoice} />
+            <Grid ref={gridRef} cols={cols} rows={rows} tab={tab} onOpenInvoice={onOpenInvoice} />
           )}
         </div>
 

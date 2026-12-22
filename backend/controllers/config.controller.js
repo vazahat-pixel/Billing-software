@@ -14,12 +14,15 @@ exports.getActiveConfig = async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'Company account is locked or suspended',
-        code: 'COMPANY_LOCKED'
+        code: 'COMPANY_LOCKED',
+        errorCode: 'COMPANY_LOCKED',
+        errors: [{ field: 'company', message: String(companyId) }]
       });
     }
 
     const bundle = await configService.getActiveConfigBundle(companyId);
-    res.set('Cache-Control', 'private, max-age=5');
+    // Not kept by the browser, so an administrator's module switch shows on the next load.
+    res.set('Cache-Control', 'no-store');
     res.set('X-Config-Version', String(bundle.bundleVersion));
     res.set('X-Config-Hash', bundle.configHash);
     res.status(200).json({ success: true, data: bundle });
@@ -312,7 +315,9 @@ exports.getEntitlements = async (req, res) => {
       usageService.summary(companyId).catch(() => null),
     ]);
 
-    res.set('Cache-Control', 'private, max-age=15');
+    // Not kept by the browser: an administrator's module switch / suspend must show on the next
+    // check. The resolver keeps its own short cache, dropped on every change.
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       success: true,
       data: {

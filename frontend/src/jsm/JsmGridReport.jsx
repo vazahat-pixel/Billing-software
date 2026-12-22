@@ -111,6 +111,15 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
     return () => clearTimeout(t);
   }, [autoAction]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A report JSM shows only as its typed page (Interest Ledger) opens straight in the preview; closing the
+  // preview closes the report, back to its options, as JSM does.
+  const autoPreviewRef = useRef(false);
+  useEffect(() => {
+    if (!grid.print?.autoPreview || autoAction) return;
+    autoPreviewRef.current = true;
+    setPreview(printModel());
+  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const exportExcel = () => {
     if (typeof onExcel === 'function' && onExcel(result) !== false) return;
     const aoa = [columns.map((c) => c.caption), ...lines.map((l) => l.cells)];
@@ -282,7 +291,7 @@ export default function JsmGridReport({ result, layouts, fallbackColumns, compan
         <Btn b={BUTTONS[4]} onClick={print} />
         <Btn b={BUTTONS[5]} onClick={onClose} />
       </div>
-      {preview && <ReportPreview model={preview} onClose={() => { setPreview(null); setTimeout(() => winRef.current?.focus(), 0); }} />}
+      {preview && <ReportPreview model={preview} onClose={() => { setPreview(null); if (autoPreviewRef.current) { autoPreviewRef.current = false; onClose?.(); return; } setTimeout(() => winRef.current?.focus(), 0); }} />}
       {setOpen && (
         <div className="jsmg-columnset">
           {allColumns.map((c) => (

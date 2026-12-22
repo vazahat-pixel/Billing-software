@@ -3,6 +3,7 @@ import useStore from '../../store/useStore';
 import { initSyncListener, announce as announceSyncQueue } from '../../utils/syncQueue';
 import { subscribeNetworkStatus, isOffline as isNetworkOffline } from '../../utils/networkStatus';
 import SessionExpiredModal from './SessionExpiredModal';
+import CompanyLockedModal from './CompanyLockedModal';
 import AppLockScreen from '../AppLock/AppLockScreen';
 import MirrorDownloadOverlay from '../desktop/MirrorDownloadOverlay';
 import MirrorSyncPopup from '../desktop/MirrorSyncPopup';
@@ -180,6 +181,7 @@ const AuthBootstrap = ({ children }) => {
     <div className="erp-motion-fade-in min-h-full">
       {children}
       <SessionExpiredModal />
+      {token ? <CompanyLockedModal /> : null}
       {token ? <AppLockScreen /> : null}
       {token && desktopLocal ? <MirrorDownloadOverlay /> : null}
       {token && desktopLocal ? <MirrorSyncPopup /> : null}

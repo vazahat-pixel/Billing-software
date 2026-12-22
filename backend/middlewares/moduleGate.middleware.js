@@ -73,6 +73,21 @@ const requireModule = (moduleKey) => {
         plan: ent.plan?.name || null,
       };
 
+      // Switched off by the administrator (the plan has it, Module Control turned it off): nothing can
+      // be saved or changed in it, whatever the rollout flag or tenant policy says. Reading still works
+      // so old entries and reports stay viewable; the menu hides the module.
+      const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || 'GET').toUpperCase());
+      if (soldButOff && isWrite) {
+        logger.warn('module.gate.blocked (switched off by admin)', detail);
+        return next(
+          new AppError(reason, {
+            statusCode: 403,
+            errorCode: ErrorCodes.FEATURE_LOCKED,
+            errors: [{ field: 'module', message: moduleKey }],
+          })
+        );
+      }
+
       if (!isEnforcing()) {
         // Shadow mode — record and let the request through.
         logger.warn('module.gate.shadow (would block)', detail);

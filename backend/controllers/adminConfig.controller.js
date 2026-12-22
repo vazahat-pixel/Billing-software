@@ -42,7 +42,7 @@ exports.getConfigLogs = async (req, res) => {
 
 exports.saveModuleConfig = async (req, res) => {
   try {
-    const updated = await configService.saveModuleConfig(req.params.id, req.body, actorId(req), req);
+    const updated = await configService.saveModuleConfig(req.params.id, req.body, actorId(req), req, { byAdmin: true });
     res.json({ success: true, data: updated });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

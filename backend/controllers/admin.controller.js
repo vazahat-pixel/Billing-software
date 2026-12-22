@@ -190,7 +190,8 @@ exports.getAllCompanies = async (req, res) => {
                     startDate: sub.startDate,
                     endDate: sub.endDate,
                     billingCycle: sub.billingCycle,
-                    planName: sub.planId?.name || c.planId?.name || 'Basic',
+                    // The company's own plan decides what it may use (entitlements read Company.planId).
+                    planName: c.planId?.name || sub.planId?.name || null,
                 } : null,
                 demo: {
                     startedAt: c.demoStartedAt || sub?.startDate || c.createdAt,

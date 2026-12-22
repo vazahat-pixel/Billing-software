@@ -29,7 +29,11 @@ async function loadMillReceiptRows(companyId, bookModule = 'millRec') {
     const date = j.receiveDate ? new Date(j.receiveDate) : (j.issueDate ? new Date(j.issueDate) : null);
     const qty = Number(j.receivedQty || 0);
     const rate = Number(j.jobRate || 0);
-    const amount = Number(j.processCharges || 0) || round(qty * rate);
+    // a receipt saved with its bill footer keeps the taxable (after Add / Less) in processCharges: the line's
+    // own amount is its share of the bill's gross
+    const bf = j.billFooter && Number(j.billFooter.taxable) > 0 ? j.billFooter : null;
+    const amount = bf ? round(Number(j.processCharges || 0) * Number(bf.gross || 0) / Number(bf.taxable))
+      : (Number(j.processCharges || 0) || round(qty * rate));
     const bookName = processBook(kind, j.bookName, book);
     const grey = itemLabel(j.lotId?.itemId?.name);
     return {

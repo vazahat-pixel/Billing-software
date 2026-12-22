@@ -124,12 +124,18 @@ const authMiddleware = async (req, res, next) => {
         const onAdminSurface = /\/admin(\/|$)/.test(req.originalUrl || req.path || '');
         const platformAdmin = user.role === 'super_admin' && (req.superAdminFallback || onAdminSurface);
         if (!platformAdmin) {
-          if (company.status === 'suspended' || company.status === 'expired' || company.isActive === false) {
+          if (company.status === 'suspended' || company.isActive === false) {
+            return next(AppError.companyLocked('Your company account is locked or inactive. Please contact support.', company._id));
+          }
+          if (company.status === 'expired') {
             return next(AppError.forbidden('Your company account is locked or inactive. Please contact support.'));
           }
           if (company.masterCompanyId) {
             const master = await Company.findById(company.masterCompanyId).select('status isActive').lean();
-            if (master && (master.status === 'suspended' || master.status === 'expired' || master.isActive === false)) {
+            if (master && (master.status === 'suspended' || master.isActive === false)) {
+              return next(AppError.companyLocked('The parent main company account has been suspended by administrator. Access to all sub-companies is locked.', master._id));
+            }
+            if (master && master.status === 'expired') {
               return next(AppError.forbidden('The parent main company account has been suspended by administrator. Access to all sub-companies is locked.'));
             }
           }

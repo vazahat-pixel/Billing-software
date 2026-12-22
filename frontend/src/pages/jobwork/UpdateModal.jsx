@@ -540,17 +540,13 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
 
       const pcs = Number(merged.pcs) || 0;
       let qty = Number(merged.qty) || 0;
-      let cut = Number(merged.cut) || 0;
+      const cut = Number(merged.cut) || 0;
 
       if (patch.hasOwnProperty('pcs') || patch.hasOwnProperty('cut')) {
         qty = pcs * cut;
         merged.qty = qty > 0 ? String(qty) : merged.qty;
-      } else if (patch.hasOwnProperty('qty')) {
-        if (pcs > 0) {
-          cut = Number((qty / pcs).toFixed(3));
-          merged.cut = cut > 0 ? String(cut) : merged.cut;
-        }
       }
+      // Qty typed by hand leaves Cut as it is (JSM): Cut is only what the user types
 
       next[idx] = merged;
       return next;
@@ -790,7 +786,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
         chlnNo: j.purchaseBillNo || '',
         itemName: j.lotId?.itemName || j.lotId?.itemId?.name || j.itemName || '',
         pcs: String(j.issuePcs || 0),
-        cut: j.issuePcs > 0 ? String((j.issueQty / j.issuePcs).toFixed(3)) : '',
+        cut: j.issueCut != null ? (Number(j.issueCut) > 0 ? String(j.issueCut) : '') : (j.issuePcs > 0 ? String((j.issueQty / j.issuePcs).toFixed(3)) : ''),
         qty: String(j.issueQty || 0),
         rate: String(j.jobRate || 0),
         fabRate: String(j.purchaseRate || 0),
@@ -999,6 +995,7 @@ export default function UpdateModal({ isOpen, onClose, selectedBook = null, init
           workKind: 'Job',
           issueQty: Number(line.qty) || 0,
           issuePcs: Number(line.pcs) || 0,
+          issueCut: Number(line.cut) > 0 ? Number(line.cut) : 0,
           weaver: '',
           purchaseBillNo: line.chlnNo || '',
           purchaseRate: Number(line.fabRate) || 0,

@@ -71,8 +71,11 @@ const subscriptionMiddleware = async (req, res, next) => {
     }
 
     const company = await Company.findById(req.user.companyId);
-    if (!company || !company.isActive || company.status === 'suspended') {
+    if (!company) {
       return next(AppError.forbidden('Account locked or inactive. Please contact support.'));
+    }
+    if (!company.isActive || company.status === 'suspended') {
+      return next(AppError.companyLocked('Account locked or inactive. Please contact support.', company._id));
     }
 
     const subscription = await Subscription.findOne({ companyId: req.user.companyId });

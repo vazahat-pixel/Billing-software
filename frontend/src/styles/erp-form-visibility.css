@@ -798,9 +798,16 @@ textarea.classic-erp-input {
   transform: translateX(-50%) !important;
   margin: 0 !important;
 }
+/* Job Issue / Mill Issue / Job Receipt grids fit the window: every column on screen, no sideways scroll.
+   (They were caught in the Mill Receive rule below on 2026-10-28 and went 1813px wide.) */
 .classic-erp-window.erp-job-issue-window .classic-erp-table,
 .classic-erp-window.erp-mill-issue-window .classic-erp-table,
-.classic-erp-window.erp-job-receipt-window .classic-erp-table,
+.classic-erp-window.erp-job-receipt-window .classic-erp-table {
+  min-width: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  table-layout: fixed !important;
+}
 /* Mill Receive grid: JSM column widths (px) with sideways scroll, as in JSM's Dgv1. */
 .mill-receive-grid {
   min-width: 1813px !important;
