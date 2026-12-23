@@ -203,7 +203,8 @@ const SignupPage = () => {
                 password: formData.password,
                 companyName: formData.companyName.trim(),
                 verificationToken: activeToken || undefined,
-                planId: formData.planId || undefined,
+                // The desktop's plan list is its own local copy; the cloud picks its default plan (10-day trial).
+                planId: cloud ? undefined : (formData.planId || undefined),
             });
 
             if (cloud) {

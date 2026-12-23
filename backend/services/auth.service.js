@@ -50,8 +50,12 @@ exports.register = async (name, email, password, companyName, options = {}) => {
     // 2. Resolve plan — prefer caller planId, else public Basic/first active public plan
     let plan = null;
     if (options.planId) {
-        plan = await Plan.findOne({ _id: options.planId, isActive: true });
-        if (!plan) throw new Error('Selected plan is not available');
+        // A plan id this server does not know (e.g. the offline desktop sent the id of its own local
+        // plan) must not stop the sign-up: the default plan with the 10-day trial is used instead.
+        const mongoose = require('mongoose');
+        if (mongoose.isValidObjectId(String(options.planId))) {
+            plan = await Plan.findOne({ _id: options.planId, isActive: true });
+        }
     }
     if (!plan) {
         plan = await Plan.findOne({ name: 'Basic', isActive: true });
