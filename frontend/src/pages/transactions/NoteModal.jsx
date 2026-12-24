@@ -190,12 +190,19 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialNoteId, notes]);
 
+  // JSM's note takes any account: debit notes are raised on job workers and brokers too (client data: 27
+  // of 159 notes). Listing only Customers/Suppliers left the party box of those notes empty.
+  // The side's own type is listed first.
   const partyOptions = useMemo(() => {
     const want = isSales ? 'Customer' : 'Supplier';
-    return (parties || [])
-      .filter((p) => !p.type || p.type === want || p.type === 'Both')
-      .map((p) => ({ value: String(p._id || p.id), label: p.name }));
-  }, [parties, isSales]);
+    const first = (p) => (!p.type || p.type === want || p.type === 'Both' ? 0 : 1);
+    return [...(parties || [])]
+      .sort((a, b) => first(a) - first(b))
+      .map((p) => ({ value: String(p._id || p.id), label: p.name }))
+      // a note whose account is not in the party list still shows its stored name
+      .concat(f.partyId && f.partyName && !(parties || []).some((p) => String(p._id || p.id) === String(f.partyId))
+        ? [{ value: String(f.partyId), label: f.partyName }] : []);
+  }, [parties, isSales, f.partyId, f.partyName]);
 
   const selectedParty = useMemo(
     () => (parties || []).find((p) => String(p._id || p.id) === String(f.partyId)),
@@ -309,6 +316,7 @@ const NoteModal = ({ isOpen, onClose, initialType = 'Credit', initialSide = 'Sal
       vNo: n.vNo || n.noteNo || '',
       date: n.date ? new Date(n.date).toISOString().split('T')[0] : todayISO(),
       partyId: String(n.partyId || ''),
+      partyName: n.partyName || '',
       gstin: n.partyGstin || party?.gstin || '',
       billNo: n.billNo || '',
       billDate: n.billDate ? new Date(n.billDate).toISOString().split('T')[0] : '',

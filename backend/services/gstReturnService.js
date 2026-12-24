@@ -141,6 +141,23 @@ class GstReturnService {
       .lean();
   }
 
+  /** Mill / job-work issue challans of the period (GSTR-1 DOCS "Delivery Challan for job work"). */
+  async _jobChallansInPeriod(companyId, startDate, endDate) {
+    const Job = require('../models/Job');
+    const validDate = (d) => d instanceof Date && !Number.isNaN(d.getTime());
+    if (!require('mongoose').isValidObjectId(companyId) || !validDate(startDate) || !validDate(endDate)) return [];
+    const jobs = await Job.find({
+      companyId,
+      status: { $ne: 'Cancelled' },
+      jsmCarried: { $ne: true }, // an earlier year's challan carried in for its receipts, not issued now
+      issueDate: { $gte: startDate, $lte: endDate },
+    }).select('challanNo jobCardNo workKind processType').lean();
+    return jobs.map((j) => ({
+      no: j.challanNo || j.jobCardNo || '',
+      job: j.workKind === 'Job' || (!j.workKind && j.processType === 'Job Work'),
+    }));
+  }
+
   _isImportPurchase(p) {
     const type = String(p.type || '').toUpperCase();
     const itc = String(p.itcEligibility || '').toUpperCase();
@@ -596,22 +613,35 @@ class GstReturnService {
     const debitNotes = notes.filter((n) => n.noteType === 'Debit');
     const salesReturns = returns.filter((r) => r.returnType === 'Sales');
     const invoiceSeries = buildDocSeries(sales, cancelledSales, 'Invoices for outward supply');
-    const creditSeries = buildDocSeries(
-      [
-        ...creditNotes.map((n) => ({ invoiceNo: n.noteNo })),
-        ...salesReturns.map((r) => ({ invoiceNo: r.invoiceNo || r.returnNo })),
-      ],
-      [],
-      'Credit Note'
-    );
-    const debitSeries = buildDocSeries(debitNotes.map((n) => ({ invoiceNo: n.noteNo })), [], 'Debit Note');
     const emptyDocRow = (docType) => ({
       docType, from: '', to: '', totnum: 0, cancel: 0, net_issue: 0,
     });
+    // JSM (Rpt_Jsm_GSTR1 LoadData, DOCS): every row but the invoices is MIN(no) .. MAX(no) of a plain number,
+    // Total = MAX - MIN + 1, Cancelled 0 — notes by their voucher no (VOU_NO, not "33/CS"), returns by serial
+    // (SRAL_NO), job-work challans by challan no; a register with nothing in the period still prints its row.
+    const leadNo = (v) => { const m = String(v ?? '').trim().match(/^\d+/); return m ? Number(m[0]) : null; };
+    const jsmRange = (docType, values) => {
+      const nums = values.map(leadNo).filter((x) => x !== null);
+      if (!nums.length) return [];
+      const lo = Math.min(...nums);
+      const hi = Math.max(...nums);
+      return [{ docType, from: String(lo), to: String(hi), totnum: hi - lo + 1, cancel: 0, net_issue: hi - lo + 1 }];
+    };
+    const debitSeries = jsmRange('Debit Note', debitNotes.map((n) => n.vNo || n.noteNo));
+    const creditSeries = jsmRange('Credit Note', creditNotes.map((n) => n.vNo || n.noteNo));
+    const returnSeries = jsmRange('Credit Note', salesReturns.map((r) => r.jsmSralNoSr ?? (r.invoiceNo || r.returnNo)));
+    // JSM: I_JOB_ISSUE and I_MILL_CH, each its own "Delivery Challan for job work" row (by challan date)
+    const challanRows = await this._jobChallansInPeriod(companyId, startDate, endDate);
+    const jobChallanSeries = jsmRange('Delivery Challan for job work', challanRows.filter((c) => c.job).map((c) => c.no));
+    const millChallanSeries = jsmRange('Delivery Challan for job work', challanRows.filter((c) => !c.job).map((c) => c.no));
+    const orEmpty = (series, docType) => (series.length ? series : [emptyDocRow(docType)]);
     const docsRows = [
       ...invoiceSeries,
-      ...(debitSeries.length ? debitSeries : [emptyDocRow('Debit Note')]),
-      ...(creditSeries.length ? creditSeries : [emptyDocRow('Credit Note')]),
+      ...orEmpty(jobChallanSeries, 'Delivery Challan for job work'),
+      ...orEmpty(millChallanSeries, 'Delivery Challan for job work'),
+      ...orEmpty(debitSeries, 'Debit Note'),
+      ...orEmpty(creditSeries, 'Credit Note'),
+      ...orEmpty(returnSeries, 'Credit Note'),
     ];
 
     const exempRows = Object.values(exempMap).map(e => ({
@@ -656,7 +686,8 @@ class GstReturnService {
         doc_det: [
           { doc_num: 1, docs: invoiceSeries },
           { doc_num: 4, docs: debitSeries },
-          { doc_num: 5, docs: creditSeries },
+          { doc_num: 5, docs: [...creditSeries, ...returnSeries] },
+          { doc_num: 9, docs: [...jobChallanSeries, ...millChallanSeries] },
         ]
           .filter((d) => d.docs.length)
           .map((d) => ({

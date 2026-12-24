@@ -4,6 +4,42 @@ import { salesApi } from '../../api/sales.api';
 import useStore from '../../store/useStore';
 import { toast } from '../../store/useToastStore';
 import SalesPrint from './SalesPrint';
+import { addToSyncQueue, generateLocalId, patchOfflineCache } from '../../utils/offlineDB';
+import { announce } from '../../utils/syncQueue';
+import { isOffline, isNetworkError, canSaveOffline } from '../../utils/offlineHelpers';
+import { useLocalApiAsSourceOfTruth } from '../../utils/desktopMode';
+
+/**
+ * Save LR details. Without internet (web) they are kept on this device and queued like every other
+ * offline entry: the bills show the LR at once and the queue sends the same PUT /sales/lr-bulk when the
+ * internet is back. It used to call the server only, so an LR typed offline was never saved.
+ */
+async function saveLrEntries(entries) {
+  const keepOffline = async () => {
+    await addToSyncQueue({
+      entityType: 'salesLr',
+      action: 'create',
+      endpoint: '/sales/lr-bulk',
+      method: 'put',
+      payload: { entries },
+      opKey: generateLocalId(),
+    });
+    for (const { id, ...fields } of entries) {
+      await patchOfflineCache('sales', id, { ...fields, offlineLocalEdit: true }).catch(() => {});
+    }
+    await announce();
+    return { offline: true };
+  };
+  const canQueue = () => !useLocalApiAsSourceOfTruth() && canSaveOffline(useStore.getState);
+  if (isOffline() && canQueue()) return keepOffline();
+  try {
+    await salesApi.bulkUpdateLr(entries);
+    return { offline: false };
+  } catch (err) {
+    if (isNetworkError(err) && canQueue()) return keepOffline();
+    throw err;
+  }
+}
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -185,8 +221,8 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
     }
     setSaving(true);
     try {
-      await salesApi.bulkUpdateLr(entries);
-      toast.success(`${entries.length} bill(s) ka LR save ho gaya!`);
+      const res = await saveLrEntries(entries);
+      toast.success(`${entries.length} bill(s) ka LR save ho gaya!${res.offline ? ' (offline — internet aate hi upload hoga)' : ''}`);
       const savedIds = new Set(entries.map((e) => String(e.id)));
       entries.forEach((entry) => {
         const bill = pendingBills.find((b) => String(b._id || b.id) === String(entry.id));
@@ -227,8 +263,8 @@ const LrEntryModal = ({ isOpen, onClose, onSaved, onOpenBill, defaultFy }) => {
     }
     setSaving(true);
     try {
-      await salesApi.bulkUpdateLr([buildEntry(id, lr)]);
-      toast.success(`Bill #${bill.invoiceNo} ka LR save!`);
+      const res = await saveLrEntries([buildEntry(id, lr)]);
+      toast.success(`Bill #${bill.invoiceNo} ka LR save!${res.offline ? ' (offline — internet aate hi upload hoga)' : ''}`);
       const updatedRow = { ...bill, ...buildEntry(id, lr) };
       savedKeep.current.set(String(id), updatedRow);
       // Synchronously update Zustand store so sales has the LR info immediately

@@ -294,6 +294,17 @@ async function runGstr1JsonMatch(companyId, p = {}, deps = {}) {
   };
 }
 
+// the row's own window: PU = purchase bill, ML / WK = mill / job receipt, PURTN = purchase return, notes
+const ENT_TYPE_OF = { PU: 'purchase', ML: 'job', WK: 'job', PURTN: 'purchase', DBNOTE: 'note', CRNOTE: 'note', EXP: 'note' };
+// matched = green, not matched (not on the portal / amount differs) = red, on the portal but not in the books = yellow
+const STATUS_STYLE = {
+  MATCH: { background: '#c6efce' },
+  'MATCH AMT DIFF': { background: '#ffc7ce' },
+  'ABSENT IN 2A': { background: '#ffc7ce' },
+  'ABSENT IN 4A': { background: '#ffc7ce' },
+  'ABSENT IN JSM': { background: '#ffeb9c' },
+};
+
 async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
   const books = await loadPurchasesForMatch(companyId, p, deps);
   const portal = deps.portalRows || p.portalRows || [];
@@ -369,6 +380,9 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
       A2_Bill_Amt: x ? round(x.INV_AMT) : 0, A2_Taxable_Amt: x ? round(x.TAX_AMT) : 0,
       A2_Igst: x ? round(x.IGST) : 0, A2_Sgst: x ? round(x.SGST) : 0, A2_Cgst: x ? round(x.CGST) : 0,
       STATUS: status, RCon_date: b.R_CON_DATE, Pu_Type: b.PU_TYPE, RVRS_CHRG_YN: b.RVRS_CHRG_YN,
+      // a click on the row opens the bill / note itself (Dashboard onOpenJsmReportRow)
+      ENT_NO: b.ENT_NO || '', ENT_TYPE: ENT_TYPE_OF[b.PU_TYPE] || 'purchase',
+      __style: STATUS_STYLE[status],
     };
     row.ZGROUP = row[gCol === 'GSTIN_No' ? 'GSTIN_No' : (gCol === 'PARTY' ? 'Party' : 'BOOK')] || '';
     out.push(row);
@@ -382,6 +396,7 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
       A2_BillNo: x.INV_NO, A2_Bill_Date: x.INV_DT || null, A2_Bill_Amt: round(x.INV_AMT), A2_Taxable_Amt: round(x.TAX_AMT),
       A2_Igst: round(x.IGST), A2_Sgst: round(x.SGST), A2_Cgst: round(x.CGST),
       STATUS: 'ABSENT IN JSM', RCon_date: null, Pu_Type: x.SL_TYPE || 'B2B', RVRS_CHRG_YN: 'No',
+      __style: STATUS_STYLE['ABSENT IN JSM'],
     };
     row.ZGROUP = row[gCol === 'GSTIN_No' ? 'GSTIN_No' : (gCol === 'PARTY' ? 'Party' : 'BOOK')] || '';
     out.push(row);
@@ -396,6 +411,8 @@ async function runGstr2Match(companyId, p = {}, deps = {}, mode = '2B') {
       layout: 'RUNTIME_2A_Compare_RPT', variant: 2,
       // group lines read "Party - BROKER" / "Party-TOTAL", after the GROUP BY chosen
       groupColumns: ['ZGROUP'], groupDisplays: [p.groupBy1 || 'GstNo'], captions: {},
+      // the party's name beside its GSTIN (JSM's variant 2 leaves PartyName out)
+      insertColumns: [{ field: 'Party', caption: 'PartyName', kind: 'C', len: 25, before: 'STATUS' }],
       title: `${mode} Matching (Re-Conciliation)`,
       period: `DATE : FROM ${p.fromText || dmy(p.from)} TO ${p.toText || dmy(p.to)}`,
       pageWise: false,

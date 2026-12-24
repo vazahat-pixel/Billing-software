@@ -195,7 +195,8 @@ export function buildGridLines(rows, columns, grid) {
       if (first === 1 || c.mode === 'D') return cellText(c, row[c.field]);
       return '';
     });
-    lines.push({ type: 'detail', cells, row });
+    // a report can colour its own rows (2B Matching: matched green, not matched red, missing in books yellow)
+    lines.push({ type: 'detail', cells, row, ...(row.__style ? { style: row.__style } : {}) });
     columns.forEach((c, i) => {
       if (c.kind !== 'N' || !c.total) return;
       if (row.__noTotal) return; // a summary row of the report itself (a ledger's CLOSING BALANCE): shown, not added again

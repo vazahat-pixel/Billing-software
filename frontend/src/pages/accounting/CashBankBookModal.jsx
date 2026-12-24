@@ -518,6 +518,29 @@ const CashBankBookModal = ({
     });
   }, [viewList, findSearch]);
 
+  // JSM numbers each cash/bank book per financial year (SRAL_NO): a new entry is this book's last serial + 1
+  // in the year of its date. The server gives the saved voucher the same serial.
+  const nextBookSerial = useMemo(() => {
+    const ledgerId = String(header.bankLedgerId || '');
+    const name = String(header.bookName || selectedBook?.name || '').trim().toUpperCase();
+    if (!ledgerId && !name) return '';
+    const d = header.date ? new Date(header.date) : new Date();
+    if (Number.isNaN(d.getTime())) return '';
+    const y = d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
+    const from = Date.UTC(y, 3, 1);
+    const to = Date.UTC(y + 1, 3, 1);
+    let max = 0;
+    for (const v of vouchers || []) {
+      if (v.voucherType !== voucherType || !v.date) continue;
+      const t = new Date(v.date).getTime();
+      if (t < from || t >= to) continue;
+      const vLedger = String(v.bankLedgerId?._id || v.bankLedgerId || '');
+      const sameBook = (ledgerId && vLedger === ledgerId) || (name && String(v.bookName || '').trim().toUpperCase() === name);
+      if (sameBook) max = Math.max(max, voucherSerial(v) || 0);
+    }
+    return String(max + 1);
+  }, [vouchers, voucherType, header.bankLedgerId, header.bookName, header.date, selectedBook]);
+
   const resetNew = () => {
     const series = voucherType === 'Payment' ? 'payment' : 'receipt';
     peekBillNo(series).then((voucherNo) => {
@@ -983,6 +1006,7 @@ const CashBankBookModal = ({
       : storedLedgerId;
     setHeader({
       voucherNo: v.voucherNo || '',
+      jsmSralNo: v.jsmSralNo || '',
       intBillFlag: v.intBillFlag || 'N',
       intBillNo: v.intBillNo || '',
       slipNo: v.slipNo || '',
@@ -1394,7 +1418,7 @@ const CashBankBookModal = ({
                   <div className="classic-erp-field cb-f-voucher">
                     <span className="classic-erp-label">Voucher No:</span>
                     <div className="classic-erp-control">
-                      <input ref={voucherNoRef} type="text" data-enter-include className="classic-erp-input text-center" value={header.voucherNo} readOnly />
+                      <input ref={voucherNoRef} type="text" data-enter-include className="classic-erp-input text-center" value={mode === 'Add' && !selectedVoucherId ? (nextBookSerial || header.voucherNo) : (voucherSerial({ voucherNo: header.voucherNo, jsmSralNo: header.jsmSralNo }) ?? header.voucherNo)} readOnly />
                       <button type="button" className="classic-erp-btn" style={{ padding: '0 8px', minWidth: 28 }} title="Browse" onClick={handleFind} disabled={readOnly}>…</button>
                     </div>
                   </div>

@@ -88,3 +88,10 @@ test('renumber notice only when the server changed the bill number', () => {
     { entityType: 'jobs', from: '12', to: '13' }
   );
 });
+
+test('an LR typed offline replays as PUT /sales/lr-bulk and waits for a bill made offline', () => {
+  const item = { entityType: 'salesLr', action: 'create', endpoint: '/sales/lr-bulk', method: 'put', payload: { entries: [{ id: '6b2c0000000000000000000a', lrNo: 'LR1' }] } };
+  assert.deepEqual(resolveRequest(item), { method: 'put', url: '/sales/lr-bulk', data: { entries: [{ id: '6b2c0000000000000000000a', lrNo: 'LR1' }] } });
+  assert.deepEqual(pendingLocalRefs({ entries: [{ id: 'local-123', lrNo: 'LR2' }] }, undefined), ['local-123']);
+  assert.deepEqual(pendingLocalRefs(item.payload, undefined), []);
+});

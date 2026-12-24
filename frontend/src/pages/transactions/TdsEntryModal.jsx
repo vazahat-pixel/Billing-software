@@ -239,6 +239,19 @@ const TdsEntryModal = ({ isOpen, onClose }) => {
         if (mode === 'new') handleCancel(); else onClose();
         return;
       }
+      // Plain + / - (and the number-pad keys) walk the saved entries like every other JSM form,
+      // except while a box is being typed in.
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && mode !== 'new') {
+        const t = e.target;
+        const typing = t && ((/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.readOnly && !t.disabled) || t.isContentEditable);
+        const next = e.key === '+' || e.code === 'NumpadAdd' || e.key === 'PageDown';
+        const prev = e.key === '-' || e.code === 'NumpadSubtract' || e.key === 'PageUp';
+        if (!typing && (next || prev)) {
+          e.preventDefault(); e.stopPropagation();
+          show(pos < 0 ? sorted.length - 1 : pos + (next ? 1 : -1));
+          return;
+        }
+      }
       if (!e.altKey) return;
       const k = e.key.toLowerCase();
       const map = {

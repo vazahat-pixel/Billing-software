@@ -1549,14 +1549,24 @@ const Dashboard = () => {
       if (!row) return;
       const id = row.ENT_NO || row._id || row.id || '';
       const billNo = row.NCBILL_NO || row.SRAL_NO || row.INVOICE || row.billNo || row.invoiceNo || '';
-      const saleDoc = await resolveSaleDoc(sales, id, billNo);
+      // 2B Matching: a debit / credit note row opens the note itself
+      if (row.ENT_TYPE === 'note') {
+         const found = await resolveNoteDoc(notes, id, '', '');
+         if (!found) { toast.error('Note could not be opened'); return; }
+         setNoteInitialId(found._id || found.id);
+         setModals((prev) => ({ ...prev, note: true, noteType: found.noteType || prev.noteType, noteSide: found.noteSide || 'Purchase' }));
+         yieldOtherWindows('note');
+         setTimeout(() => focusErpWindow(`note-${found.noteSide || 'Purchase'}-${found.noteType || 'Debit'}`), 40);
+         return;
+      }
+      const saleDoc = row.ENT_TYPE ? null : await resolveSaleDoc(sales, id, billNo);
       if (saleDoc) {
          setSalesInitialData(saleDoc);
          openModalDirect('sales');
          setTimeout(() => focusErpWindow('sales'), 40);
          return;
       }
-      const purDoc = await resolvePurchaseDoc(purchases, id, billNo);
+      const purDoc = row.ENT_TYPE === 'job' ? null : await resolvePurchaseDoc(purchases, id, billNo);
       if (purDoc) {
          setPurchaseInitialData(purDoc);
          openModalDirect('purchase');
@@ -1564,7 +1574,9 @@ const Dashboard = () => {
          return;
       }
       const jobs = useStore.getState().jobWorkEntries || [];
-      const foundJob = jobs.find((j) => (id && idOf(j._id || j.id) === id) || (billNo && (String(j.billGpNo || '') === billNo || String(j.jobCardNo || '') === billNo)));
+      // a receipt-line row of a mill / job challan carries "<challan id>-<line>"
+      const jobId = String(id).replace(/-\d+$/, '');
+      const foundJob = jobs.find((j) => (id && [id, jobId].includes(idOf(j._id || j.id))) || (billNo && (String(j.billGpNo || '') === billNo || String(j.jobCardNo || '') === billNo)));
       if (foundJob) {
          const isJobWork = String(foundJob.processType || '') === 'Job Work';
          setJobInitialId(idOf(foundJob._id || foundJob.id));
@@ -1572,7 +1584,7 @@ const Dashboard = () => {
          setTimeout(() => focusErpWindow(isJobWork ? 'jobRec' : 'millRec'), 40);
          return;
       }
-      if (id) onOpenJobById(id);
+      if (id) onOpenJobById(row.ENT_TYPE === 'job' ? jobId : id);
    };
    const onOpenGstr1Invoice = async (invoiceNo) => {
       try {

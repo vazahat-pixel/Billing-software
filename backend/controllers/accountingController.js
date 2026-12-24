@@ -90,6 +90,47 @@ async function generateVoucherNo(companyId, type, session = null) {
   return allocated.number;
 }
 
+/** A voucher's serial in its book: JSM's SRAL_NO, else the part of the number before "/" ("351/26-27" -> 351). */
+const bookSerialOf = (v) => {
+  const n = Number(v?.jsmSralNo);
+  if (Number.isInteger(n) && n > 0) return n;
+  const m = parseInt(String(v?.voucherNo || '').split('/')[0].replace(/\D/g, ''), 10);
+  return Number.isNaN(m) ? 0 : m;
+};
+
+/**
+ * JSM numbers a cash/bank book's receipts and payments per book and per financial year (SRAL_NO):
+ * the next one is the last serial of that book in that year + 1. The company-wide counter ran on from
+ * the highest number of ALL imported years (a 4-year import made the next Kotak receipt 413 instead of 351).
+ * The serial is kept in jsmSralNo; voucherNo stays unique in the company, so when an older year already
+ * holds the plain number it gets the year after a "/" ("351/26-27"), like the imported ones ("1/132").
+ */
+async function nextBookVoucherNo(companyId, type, { date, bankLedgerId, bookName } = {}, session = null) {
+  const d = date ? new Date(date) : new Date();
+  if (Number.isNaN(d.getTime()) || (!bankLedgerId && !bookName)) return null;
+  const startYear = d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1;
+  const fyStart = new Date(Date.UTC(startYear, 3, 1));
+  const fyEnd = new Date(Date.UTC(startYear + 1, 3, 1));
+  const sameBook = [];
+  if (bankLedgerId) sameBook.push({ bankLedgerId });
+  if (bookName) sameBook.push({ bookName: new RegExp(`^${String(bookName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+  const q = PaymentVoucher.find({ companyId, voucherType: type, date: { $gte: fyStart, $lt: fyEnd }, $or: sameBook })
+    .select('voucherNo jsmSralNo').lean();
+  if (session) q.session(session);
+  const rows = await q;
+  const serial = rows.reduce((max, v) => Math.max(max, bookSerialOf(v)), 0) + 1;
+
+  const yearTag = `${String(startYear).slice(-2)}-${String(startYear + 1).slice(-2)}`;
+  const candidates = [String(serial), `${serial}/${yearTag}`];
+  for (let i = 2; i <= 50; i += 1) candidates.push(`${serial}/${yearTag}-${i}`);
+  for (const voucherNo of candidates) {
+    const taken = PaymentVoucher.exists({ companyId, voucherType: type, voucherNo });
+    if (session) taken.session(session);
+    if (!(await taken)) return { voucherNo, serial };
+  }
+  return null;
+}
+
 // Cash & Bank Book bill-adjustment columns (Tds/Discount/Rg/Claim/RD/Interest/Oth1/Oth2)
 // reduce a bill's outstanding without any cash moving — each needs its own ledger line
 // or the party ledger silently drifts from what the bills actually show as outstanding.
@@ -579,11 +620,15 @@ async function createCashBankVoucher(req, res, voucherType) {
       companyId, req.body, { posting }, session
     );
 
-    const voucherNo = await generateVoucherNo(companyId, voucherType, session);
+    const bookNo = await nextBookVoucherNo(companyId, voucherType, {
+      date, bankLedgerId: bankLedger._id, bookName: req.body.bookName,
+    }, session);
+    const voucherNo = bookNo ? bookNo.voucherNo : await generateVoucherNo(companyId, voucherType, session);
 
     const voucher = new PaymentVoucher({
       companyId,
       voucherNo,
+      ...(bookNo ? { jsmSralNo: String(bookNo.serial) } : {}),
       date,
       voucherType,
       partyLedgerId: partyLedger._id,
