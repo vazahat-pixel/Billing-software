@@ -198,4 +198,51 @@ describe('Admin module switch-off and company suspend (isolated DB)', () => {
       else process.env.CENTRAL_API_BASE_URL = prevBase;
     }
   });
+
+  it('desktop copy: the admin opened the company again — the lock goes even when the sync round itself fails', async () => {
+    const desktop = require('../../services/replication/desktopSync');
+    const db = mongoose.connection.db;
+    const realFetch = global.fetch;
+    const prevBase = process.env.CENTRAL_API_BASE_URL;
+    process.env.CENTRAL_API_BASE_URL = 'https://cloud.invalid/api';
+    const oid = new mongoose.Types.ObjectId(main.companyId);
+    const localStatus = async () => (await db.collection('companies').findOne({ _id: oid })).status;
+    const locked = { ok: false, status: 403, json: async () => ({ success: false, message: 'locked', errorCode: 'COMPANY_LOCKED', errors: [{ field: 'company', message: main.companyId }] }) };
+    const broken = { ok: false, status: 500, json: async () => ({ success: false, message: 'Download failed on one document' }) };
+    const okLock = { ok: true, status: 200, json: async () => ({ success: true, data: { desktopOnly: false } }) };
+    await db.collection('sync_state').updateOne(
+      { key: 'hybrid:agent' }, { $set: { key: 'hybrid:agent', value: { token: 'x', deviceId: 'd' } } }, { upsert: true }
+    );
+    await db.collection('sync_state').updateOne(
+      { key: 'mirror:snapshot' }, { $set: { key: 'mirror:snapshot', value: { state: 'pending' } } }, { upsert: true }
+    );
+    try {
+      // 1. admin suspended it: this PC locks itself
+      global.fetch = async () => locked;
+      await desktop.tick();
+      assert.equal(await localStatus(), 'suspended');
+
+      // 2. no internet: nothing is known, the lock stays
+      global.fetch = async () => { throw new TypeError('fetch failed'); };
+      await desktop.tick();
+      assert.equal(await localStatus(), 'suspended', 'offline keeps the lock');
+
+      // 3. cloud answers but the round fails on something else, and the company is still suspended there
+      global.fetch = async (url) => (String(url).endsWith('/sync/mirror/lock') ? locked : broken);
+      await desktop.tick();
+      assert.equal(await localStatus(), 'suspended', 'still suspended on the cloud');
+
+      // 4. admin opened it again; the round still fails on something else -> the lock goes here too
+      global.fetch = async (url) => (String(url).endsWith('/sync/mirror/lock') ? okLock : broken);
+      await desktop.tick();
+      assert.equal(await localStatus(), 'active', 'unlocked on this PC');
+      assert.equal((await request(app).get('/api/auth/me').set(main.h)).status, 200);
+      const state = await db.collection('sync_state').findOne({ key: 'mirror:tick' });
+      assert.ok(state?.value?.lastError, 'the other sync error is still shown');
+    } finally {
+      global.fetch = realFetch;
+      if (prevBase === undefined) delete process.env.CENTRAL_API_BASE_URL;
+      else process.env.CENTRAL_API_BASE_URL = prevBase;
+    }
+  });
 });

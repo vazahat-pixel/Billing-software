@@ -32,6 +32,7 @@ export default function CommandPalette() {
   const query = useUiStore((s) => s.globalSearchQuery);
   const setQuery = useUiStore((s) => s.setGlobalSearchQuery);
   const inputRef = useRef(null);
+  const hiddenScreens = useUiStore((s) => s.hiddenScreens);
 
   const parties = useStore((s) => s.parties);
   const items = useStore((s) => s.items);
@@ -182,6 +183,7 @@ export default function CommandPalette() {
   }, [query, fetchRemote]);
 
   const results = useMemo(() => {
+    const shown = (row) => !row.modal || !hiddenScreens.includes(row.modal);
     const q = query.trim();
     if (!q) {
       const pins = pinned.map((p) => ({
@@ -208,18 +210,18 @@ export default function CommandPalette() {
         modal: null,
         isSearchReplay: true,
       }));
-      return [...pins, ...recent, ...searches, ...staticActions].slice(0, 40);
+      return [...pins, ...recent, ...searches, ...staticActions].filter(shown).slice(0, 40);
     }
     const seen = new Set();
     const merged = [];
     for (const row of [...remote, ...localResults]) {
       const key = String(row.id);
-      if (seen.has(key)) continue;
+      if (seen.has(key) || !shown(row)) continue;
       seen.add(key);
       merged.push(row);
     }
     return merged.slice(0, 40);
-  }, [query, remote, localResults, pinned, recentDocs, recentSearches, staticActions]);
+  }, [query, remote, localResults, pinned, recentDocs, recentSearches, staticActions, hiddenScreens]);
 
   useEffect(() => {
     setActive(0);

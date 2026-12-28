@@ -177,7 +177,8 @@ const RecordsTable = ({ columns, rows, emptyText, onRowClick }) => (
   </div>
 );
 
-const DataRecordsHub = ({ isOpen, onClose, initialTab = 'accounts' }) => {
+/** isTabShown(id): false for a tab whose module the admin switched off. */
+const DataRecordsHub = ({ isOpen, onClose, initialTab = 'accounts', isTabShown = () => true }) => {
   const store = useStore();
   const { bundle } = useConfig();
   const {
@@ -204,7 +205,7 @@ const DataRecordsHub = ({ isOpen, onClose, initialTab = 'accounts' }) => {
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab(initialTab);
+      setActiveTab(isTabShown(initialTab) ? initialTab : RECORD_SECTIONS.find((s) => isTabShown(s.id))?.id || initialTab);
       setSearch('');
       refreshAllData();
     }
@@ -620,7 +621,7 @@ const DataRecordsHub = ({ isOpen, onClose, initialTab = 'accounts' }) => {
         {/* Left navigation */}
         <nav className="w-56 shrink-0 border-r border-[var(--border)] bg-[var(--bg-base)] overflow-y-auto no-scrollbar">
           {GROUPS.map(group => {
-            const items = RECORD_SECTIONS.filter(s => s.group === group);
+            const items = RECORD_SECTIONS.filter(s => s.group === group && isTabShown(s.id));
             if (!items.length) return null;
             return (
               <div key={group} className="py-2">

@@ -385,7 +385,7 @@ function TreeNode({ node, depth, expanded, selectedId, onToggle, onSelect }) {
   );
 }
 
-const ReportsHub = ({ isOpen, onClose, initialTab = 'summary', initialLeafId = null, onOpenExternal, popupOnly = false, onOpenDoc }) => {
+const ReportsHub = ({ isOpen, onClose, initialTab = 'summary', initialLeafId = null, onOpenExternal, popupOnly = false, onOpenDoc, isReportShown = null }) => {
   const { fetchReportsBundle, fetchTrialBalance, fetchParties, parties } = useStore();
   const [fromDate, setFromDate] = useState(firstOfMonth);
   const [toDate, setToDate] = useState(lastOfMonth);
@@ -419,9 +419,21 @@ const ReportsHub = ({ isOpen, onClose, initialTab = 'summary', initialLeafId = n
       .sort((a, b) => a.localeCompare(b));
   }, [parties]);
 
+  // isReportShown(labels): false for a report the admin switched off; an emptied folder goes too
+  const shownTree = useMemo(() => {
+    if (!isReportShown) return REPORT_TREE;
+    const keep = (nodes, path) => nodes.map((n) => {
+      const here = [...path, n.label];
+      if (!n.children?.length) return isReportShown(here) ? n : null;
+      const children = keep(n.children, here);
+      return children.length ? { ...n, children } : null;
+    }).filter(Boolean);
+    return keep(REPORT_TREE, []);
+  }, [isReportShown]);
+
   const filteredTree = useMemo(() => {
     const q = treeFilter.trim().toLowerCase();
-    if (!q) return REPORT_TREE;
+    if (!q) return shownTree;
     const filterNodes = (nodes) =>
       nodes
         .map((n) => {
@@ -435,8 +447,8 @@ const ReportsHub = ({ isOpen, onClose, initialTab = 'summary', initialLeafId = n
           return n.label.toLowerCase().includes(q) ? n : null;
         })
         .filter(Boolean);
-    return filterNodes(REPORT_TREE);
-  }, [treeFilter]);
+    return filterNodes(shownTree);
+  }, [treeFilter, shownTree]);
 
   const load = useCallback(async (fromOverride, toOverride) => {
     const from = fromOverride || fromDate;

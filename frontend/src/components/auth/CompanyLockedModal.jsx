@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Ban } from 'lucide-react';
 import { authApi } from '../../api';
+import api from '../../api/client';
+import { useLocalApiAsSourceOfTruth } from '../../utils/desktopMode';
 import { logoutWithSync } from '../../utils/safeLogout';
 import ErpTopLayer from '../erp/ErpTopLayer';
 
@@ -18,6 +20,7 @@ export default function CompanyLockedModal() {
   const [note, setNote] = useState('');
   const checkRef = useRef(null);
   const openRef = useRef(false);
+  const desktopLocal = useLocalApiAsSourceOfTruth();
 
   useEffect(() => {
     const onLocked = (e) => {
@@ -40,6 +43,9 @@ export default function CompanyLockedModal() {
     setBusy(true);
     setNote('');
     try {
+      // On the desktop the lock is this PC's copy: ask the cloud first, so an account the admin opened
+      // again opens here at once instead of at the next sync round.
+      if (desktopLocal) await api.post('/desktop/sync-now', {}, { timeout: 60000 }).catch(() => {});
       await authApi.me();
       window.__erpCompanyLocked = null;
       openRef.current = false;

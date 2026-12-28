@@ -31,8 +31,36 @@ const PERMISSIVE = {
   degraded: true,
 };
 
+/** How long the menus wait for the first answer when this computer has none remembered. */
+const FIRST_ANSWER_MS = 6000;
+
 let cached = null;
+let cachedFor = null;
 let inflight = null;
+
+/**
+ * The last answer is remembered per company, so a refresh opens with the right menus at once instead of
+ * showing everything until the server replies. Only what is shown or hidden is kept, never status or quota.
+ */
+const REMEMBER_KEY = 'erp_entitlements_seen';
+const companyNow = () => {
+  const user = useStore.getState().user;
+  return user?.companyId ? String(user.companyId?._id || user.companyId) : '';
+};
+const recall = (companyId) => {
+  if (!companyId) return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(REMEMBER_KEY) || 'null');
+    return saved?.companyId === companyId ? { ...PERMISSIVE, ...saved.shown } : null;
+  } catch { return null; }
+};
+const remember = (companyId, data) => {
+  if (!companyId || !data || data.degraded) return;
+  const { modules, entitledModules, enabledModules, menuOff } = data;
+  try {
+    localStorage.setItem(REMEMBER_KEY, JSON.stringify({ companyId, shown: { modules, entitledModules, enabledModules, menuOff } }));
+  } catch { /* storage full or blocked: the next refresh just waits for the server */ }
+};
 const listeners = new Set();
 
 const publish = (value) => {
@@ -43,22 +71,27 @@ const publish = (value) => {
 };
 
 export const fetchEntitlements = async ({ force = false } = {}) => {
-  if (isOffline()) return cached || PERMISSIVE;
+  const companyId = companyNow();
+  if (cachedFor !== companyId) { cached = null; cachedFor = companyId; inflight = null; }
+  if (isOffline()) return cached || recall(companyId) || PERMISSIVE;
   if (cached && !force) return cached;
   if (inflight) return inflight;
 
-  inflight = (async () => {
+  const run = (async () => {
     try {
       const data = await configApi.entitlements({ silent: true });
+      if (cachedFor !== companyId) return cached; // the company was changed meanwhile
+      remember(companyId, data);
       publish(data || PERMISSIVE);
       return cached;
     } catch {
-      publish(cached || PERMISSIVE);
+      if (cachedFor === companyId) publish(cached || recall(companyId) || PERMISSIVE);
       return cached;
     } finally {
-      inflight = null;
+      if (inflight === run) inflight = null;
     }
   })();
+  inflight = run;
 
   return inflight;
 };
@@ -70,23 +103,35 @@ export const invalidateEntitlements = () => {
 
 export const useEntitlements = () => {
   const token = useStore((s) => s.token);
-  const [entitlements, setEntitlements] = useState(cached || PERMISSIVE);
-  const [loading, setLoading] = useState(!cached);
+  const companyId = useStore((s) => String(s.user?.companyId?._id || s.user?.companyId || ''));
+  const known = () => (cachedFor === companyId ? cached : null) || recall(companyId);
+  const [entitlements, setEntitlements] = useState(() => known() || PERMISSIVE);
+  const [loading, setLoading] = useState(() => !(cachedFor === companyId && cached));
+  // False only while nothing is known yet about what this company may see.
+  const [ready, setReady] = useState(() => !token || isOffline() || !!known());
 
   useEffect(() => {
     if (!token) {
       cached = null;
       setEntitlements(PERMISSIVE);
       setLoading(false);
+      setReady(true);
       return undefined;
     }
 
     let alive = true;
+    const start = known();
+    if (start) setEntitlements(start);
+    setReady(!!start || isOffline());
     listeners.add(setEntitlements);
 
-    fetchEntitlements().then(() => {
-      if (alive) setLoading(false);
+    fetchEntitlements().then((value) => {
+      if (!alive) return;
+      if (value) setEntitlements(value);
+      setLoading(false);
+      setReady(true);
     });
+    const giveUp = setTimeout(() => { if (alive) setReady(true); }, FIRST_ANSWER_MS);
 
     const id = setInterval(() => fetchEntitlements({ force: true }), REFRESH_MS);
 
@@ -94,8 +139,10 @@ export const useEntitlements = () => {
       alive = false;
       listeners.delete(setEntitlements);
       clearInterval(id);
+      clearTimeout(giveUp);
     };
-  }, [token]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, companyId]);
 
   /** Is this module usable right now? Unknown keys default to yes. */
   const hasModule = useCallback(
@@ -117,6 +164,7 @@ export const useEntitlements = () => {
   return {
     entitlements,
     loading,
+    ready,
     hasModule,
     isUpsell,
     refresh,

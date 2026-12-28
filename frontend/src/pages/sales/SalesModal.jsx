@@ -31,6 +31,8 @@ import { resolveInvoiceSupplyType } from '../../utils/gstStateCodes';
 import PcsBreakdownModal from './PcsBreakdownModal';
 import { peekBillNo } from '../../utils/nextBillNo';
 import LrEntryModal from './LrEntryModal';
+import PurchasePickModal from './PurchasePickModal';
+import { findPurchasesByNo, purchaseLinesForSale, purchaseSerial, salesOfPurchase } from '../../utils/purchaseToSale';
 
 const SALES_KEYBOARD_HINTS = [
   { keys: '- / +', label: 'Prev/Next' },
@@ -85,6 +87,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     fetchItems,
     fetchSales,
     fetchInventory,
+    purchases,
+    fetchPurchases,
     plan,
     user,
   } = useStore();
@@ -394,6 +398,13 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     });
   };
 
+  /** A line copied from a purchase: worked out afresh (with its fold less), unless the purchase amount was typed by hand. */
+  const purchaseLine = (row) => {
+    const fresh = recalcLine({ ...row, amount: 0, gstAmt: 0 });
+    const bought = Number(row.amount || 0);
+    return !bought || Math.abs(fresh.amount - bought) < 0.02 ? fresh : recalcLine(row);
+  };
+
   const blankLine = () => ({
     id: Date.now(),
     itemId: '',
@@ -633,8 +644,59 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
     }
   }, [isOpen, selectedBook]);
 
+  // Purchase number typed in a new sale bill: that purchase's lines fill the bill, as Direct Sale does.
+  const [purNo, setPurNo] = useState('');
+  const [purPick, setPurPick] = useState(null);
+  const [purLoaded, setPurLoaded] = useState('');
+  // a number is typed and its items are not in the bill yet: Enter fetches them, else Enter goes to the next box
+  const purNoPending = !!purNo.trim() && purNo.trim() !== purLoaded;
+
+  const fillFromPurchase = async (pur) => {
+    setPurPick(null);
+    const hasLines = gridItems.some((i) => i.itemId || Number(i.mts) || Number(i.pcs));
+    if (hasLines && !(await erpConfirm({
+      title: 'Fill from Purchase',
+      message: 'This bill already has items. Replace them with the items of the purchase?',
+      confirmLabel: 'Replace',
+    }))) return;
+    const no = String(purchaseSerial(pur) || pur.invoiceNo || '');
+    setPurNo(no);
+    setPurLoaded(no);
+    setGridItems(purchaseLinesForSale(pur.items, items).map((line, idx) => purchaseLine({
+      ...blankLine(), ...line, id: idx + 1, srNo: idx + 1,
+    })));
+    setHeader((h) => ({ ...h, challanNo: !h.challanNo || /^PUR#/i.test(h.challanNo) ? `PUR#${no}` : h.challanNo }));
+    const supplier = pur.supplierId?.name || pur.supplierName || '';
+    const sold = salesOfPurchase(pur, sales).map((s) => s.invoiceNo);
+    if (sold.length) toast.warning(`Purchase ${no} (${supplier}) is already in sale bill ${sold.slice(0, 5).join(', ')}. Check the quantity.`);
+    else toast.success(`Purchase ${no} (${supplier}) items loaded`);
+    setTimeout(() => {
+      const box = modalContainerRef.current;
+      const next = header.party
+        ? box?.querySelector('.classic-erp-table tbody input[data-erp-combobox-input]')
+        : box?.querySelector('.classic-erp-header-party input[data-erp-combobox-input]');
+      next?.focus();
+      try { next?.select?.(); } catch { /* ignore */ }
+    }, 120);
+  };
+
+  const lookupPurchase = async () => {
+    const typed = purNo.trim();
+    let found = findPurchasesByNo(purchases, typed, header.billDate);
+    if (!found.length) {
+      await Promise.resolve(fetchPurchases()).catch(() => {});
+      found = findPurchasesByNo(useStore.getState().purchases, typed, header.billDate);
+    }
+    if (!found.length) toast.warning(`Purchase ${typed} not found`);
+    else if (found.length === 1) await fillFromPurchase(found[0]);
+    else setPurPick(found);
+  };
+
   const loadInvoiceData = (inv) => {
     const isFromPurchase = !!inv?.fromPurchase;
+    const fromPurNo = isFromPurchase ? String(inv.purchaseBillNo || '') : (/^PUR#(.+)$/i.exec(inv?.challanNo || '')?.[1] || '');
+    setPurNo(fromPurNo);
+    setPurLoaded(fromPurNo);
     const invId = isFromPurchase ? '' : (inv._id || inv.id || '');
     if (invId) setSelectedInvoiceId(invId);
     else if (isFromPurchase) setSelectedInvoiceId('');
@@ -677,8 +739,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
 
     setGridItems((Array.isArray(inv.items) ? inv.items : []).map((item, idx) => {
       const masterItem = items.find((it) => String(it._id || it.id) === String(item.itemId?._id || item.itemId));
-      const effectiveRate = Number(item.saleRate || masterItem?.salesRate || item.rate || 0);
-      return recalcLine({
+      const effectiveRate = isFromPurchase ? Number(item.saleRate || 0) : Number(item.saleRate || masterItem?.salesRate || item.rate || 0);
+      return (isFromPurchase ? purchaseLine : recalcLine)({
         id: idx + 1,
         srNo: idx + 1,
         itemId: item.itemId?._id || item.itemId || '',
@@ -984,6 +1046,8 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
 
   const handleNew = async () => {
     const billNo = await peekBillNo('sales');
+    setPurNo('');
+    setPurLoaded('');
     setSelectedInvoiceId('');
     setHeader({
       party: '',
@@ -1845,6 +1909,26 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
                     }}
                     disabled={locked}
                     placeholder="0"
+                  />
+                </div>
+                <div className="classic-erp-field">
+                  <span className="classic-erp-label">Pur. No:</span>
+                  <input
+                    type="text"
+                    className="classic-erp-input"
+                    data-sale-purchase-no
+                    data-enter-own={purNoPending ? 'true' : undefined}
+                    value={purNo}
+                    onChange={(e) => { setPurNo(e.target.value); setPurLoaded(''); }}
+                    onKeyDown={(e) => {
+                      if ((e.key !== 'Enter' && e.key !== 'Tab') || e.shiftKey || e.ctrlKey || e.altKey || !purNoPending) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      lookupPurchase();
+                    }}
+                    disabled={locked || mode !== 'Add'}
+                    placeholder="SrNo / Supp. Bill"
+                    title="Purchase SrNo or supplier bill no, then Enter: its items fill this bill"
                   />
                 </div>
               </div>
@@ -2902,6 +2986,15 @@ const SalesModal = ({ isOpen, onClose, initialData = null, selectedBook = null, 
       onSave={handlePcsBreakdownSave}
       locked={locked}
       initialCalcType={pcsBreakdown.calcType}
+      overlayZ={Math.max((win.z || 1200) + 80, 10080)}
+    />
+    <PurchasePickModal
+      list={purPick}
+      onPick={fillFromPurchase}
+      onClose={() => {
+        setPurPick(null);
+        modalContainerRef.current?.querySelector('[data-sale-purchase-no]')?.focus();
+      }}
       overlayZ={Math.max((win.z || 1200) + 80, 10080)}
     />
     <LrEntryModal

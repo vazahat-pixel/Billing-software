@@ -182,11 +182,19 @@ async function central(path, { method = 'GET', body } = {}) {
     err.code = json?.errorCode || json?.code;
     if (err.code === 'COMPANY_LOCKED') {
       err.lockedCompanyId = (json?.errors || []).find((e) => e?.field === 'company')?.message || null;
+      cloudAnswer.lockedAt = Date.now();
     }
     throw err;
   }
+  cloudAnswer.okAt = Date.now();
   return json?.data ?? json;
 }
+
+/**
+ * When the cloud last let this PC's login through, and when it last refused it as suspended. The cloud
+ * refuses every call of a suspended company, so one call let through means the company is open there.
+ */
+const cloudAnswer = { okAt: 0, lockedAt: 0 };
 
 // ---------------------------------------------------------------------------
 // snapshot
@@ -688,7 +696,28 @@ async function restoreSuspendedHere() {
 
 let ticking = null;
 
+/**
+ * The admin opened the company again but this round failed for another reason (one refused download,
+ * a snapshot error): the company must still open here. Asks the cloud once if no call got through yet.
+ */
+async function restoreIfCloudOpen(roundStart, err) {
+  if (err?.code === 'COMPANY_LOCKED' || cloudAnswer.lockedAt >= roundStart) return 0;
+  if (cloudAnswer.okAt < roundStart) {
+    if (err && !err.status) return 0; // no internet / no login: nothing is known
+    try {
+      await central('/sync/mirror/lock');
+    } catch (probeErr) {
+      if (probeErr?.code === 'COMPANY_LOCKED') {
+        await markSuspendedHere(probeErr.lockedCompanyId).catch(() => {});
+      }
+      return 0;
+    }
+  }
+  return restoreSuspendedHere();
+}
+
 async function tickOnce() {
+  const roundStart = Date.now();
   try {
     const snap = await snapshotState();
     if (snap.state !== 'done') {
@@ -707,11 +736,13 @@ async function tickOnce() {
       if (!pulled.lockRead) await getLock({ refresh: true });
     } catch (err) { firstErr = firstErr || err; }
     if (firstErr) throw firstErr;
-    await restoreSuspendedHere().catch((e) => console.warn('[mirror] could not restore company status:', e?.message));
+    await restoreIfCloudOpen(roundStart, null).catch((e) => console.warn('[mirror] could not restore company status:', e?.message));
     await setState('mirror:tick', { at: new Date().toISOString(), online: true, lastError: null });
   } catch (err) {
     if (err?.code === 'COMPANY_LOCKED') {
       await markSuspendedHere(err.lockedCompanyId).catch((e) => console.warn('[mirror] could not mark company suspended:', e?.message));
+    } else {
+      await restoreIfCloudOpen(roundStart, err).catch((e) => console.warn('[mirror] could not restore company status:', e?.message));
     }
     // Only a failed connection means "no internet"; anything else is shown as itself.
     const msg = `${err?.message || ''} ${err?.cause?.code || ''} ${err?.name || ''}`;

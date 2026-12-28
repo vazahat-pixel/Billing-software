@@ -4,6 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import useAdminStore from '../../store/useAdminStore';
 import { erpConfirm } from '../../utils/confirm';
 import { notifyError } from '../../utils/notify';
+import PlanMenuAccess from './PlanMenuAccess';
+import { moduleMenusAllOff, withModuleMenusOn } from '../dashboardMenu';
 
 /* ── Module Icon Map ── */
 const moduleIcons = {
@@ -169,14 +171,48 @@ const PlanBuilderModal = ({ plan, categories = [], onCreateCategory, onClose, on
         }));
     };
 
+    // Switching a module on also ticks its menus when all of them were off; a hand-made choice of menus stays.
     const toggleModule = (module) => {
+        setForm(prev => {
+            const modules = { ...prev.features.modules, [module]: !prev.features.modules[module] };
+            const menuOff = prev.features.menuOff || [];
+            return {
+                ...prev,
+                features: {
+                    ...prev.features,
+                    modules,
+                    menuOff: modules[module] && moduleMenusAllOff(menuOff, modules, module)
+                        ? withModuleMenusOn(menuOff, modules, module)
+                        : menuOff,
+                },
+            };
+        });
+    };
+
+    const turnModuleMenusOn = (module) => {
         setForm(prev => ({
             ...prev,
-            features: {
-                ...prev.features,
-                modules: { ...prev.features.modules, [module]: !prev.features.modules[module] }
-            }
+            features: { ...prev.features, menuOff: withModuleMenusOn(prev.features.menuOff, prev.features.modules, module) },
         }));
+    };
+
+    // Saving with a module on and all its menus off hides that module from the client: ask first.
+    const submitPlan = async (e) => {
+        e.preventDefault();
+        const { modules = {}, menuOff = [] } = form.features || {};
+        const hidden = Object.keys(modules).filter((m) => modules[m] && moduleMenusAllOff(menuOff, modules, m));
+        if (!hidden.length) { onSave(form); return; }
+        const names = hidden.map((m) => m.charAt(0).toUpperCase() + m.slice(1)).join(', ');
+        const turnOn = await erpConfirm({
+            title: 'Module on hai, menu band hai',
+            message: `${names} on hai, par Menu Access me inke menu band hain, isliye client ko ye nahi dikhenge. Inke menu bhi on kar dein?`,
+            confirmLabel: 'Menu on karke save karo',
+            cancelLabel: 'Band hi rakho, save karo',
+            defaultFocus: 'confirm',
+        });
+        onSave(turnOn
+            ? { ...form, features: { ...form.features, menuOff: hidden.reduce((off, m) => withModuleMenusOn(off, modules, m), menuOff) } }
+            : form);
     };
 
     const toggleField = (module, field) => {
@@ -218,7 +254,7 @@ const PlanBuilderModal = ({ plan, categories = [], onCreateCategory, onClose, on
                     </button>
                 </div>
 
-                <form onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="flex flex-col" style={{ maxHeight: 'calc(90vh - 80px)' }}>
+                <form onSubmit={submitPlan} className="flex flex-col" style={{ maxHeight: 'calc(90vh - 80px)' }}>
                     <div className="plan-builder__body">
                         {/* Left: Basics & Limits */}
                         <div className="space-y-5">
@@ -369,6 +405,7 @@ const PlanBuilderModal = ({ plan, categories = [], onCreateCategory, onClose, on
                                     const color = moduleColors[module] || 'from-slate-500 to-gray-600';
                                     const hasFields = form.features?.fields?.[module] && Object.keys(form.features.fields[module]).length > 0;
                                     const isExpanded = expandedModule === module;
+                                    const menusOff = active && moduleMenusAllOff(form.features?.menuOff, form.features?.modules, module);
 
                                     return (
                                         <div key={module} className={`module-row ${active ? 'module-row--on' : ''}`}>
@@ -391,6 +428,18 @@ const PlanBuilderModal = ({ plan, categories = [], onCreateCategory, onClose, on
                                                 )}
                                                 <Toggle checked={active} onChange={() => toggleModule(module)} />
                                             </div>
+                                            {menusOff && (
+                                                <div className="flex items-center justify-between gap-2 mt-2" data-module-menus-off={module}>
+                                                    <p className="text-[10px] font-bold text-amber-700">Module on hai, par iske saare menu band hain. Client ko nahi dikhega.</p>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => turnModuleMenusOn(module)}
+                                                        className="h-6 px-2 text-[10px] font-bold rounded border border-emerald-700 text-emerald-800 hover:bg-emerald-600/20 shrink-0"
+                                                    >
+                                                        Menu on karo
+                                                    </button>
+                                                </div>
+                                            )}
 
                                             <AnimatePresence>
                                                 {active && hasFields && isExpanded && (
@@ -422,6 +471,12 @@ const PlanBuilderModal = ({ plan, categories = [], onCreateCategory, onClose, on
                                 })}
                             </div>
                         </div>
+
+                        <PlanMenuAccess
+                            value={form.features?.menuOff || []}
+                            modules={form.features?.modules}
+                            onChange={(menuOff) => setForm((prev) => ({ ...prev, features: { ...prev.features, menuOff } }))}
+                        />
                     </div>
 
                     {/* Footer */}

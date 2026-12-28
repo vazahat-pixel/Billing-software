@@ -55,7 +55,10 @@ import { useConfig } from '../context/ConfigContext';
 import { isFlagEnabled } from '../utils/configHelpers';
 import { toast } from '../store/useToastStore';
 import { CardGridLoader, InlineLoader, TopProgressBar } from '../components/ui/loaders';
-import { buildReportsMenuItems, JSM_OTHERS_TREE } from '../utils/reportTree';
+import {
+   buildMenuData, JSM_TOOLBAR, DESK_ICONS, menuOffFilter, blockedScreenKeys, toolbarId, deskIconId, menuPathId,
+   SCREEN_MODULES, RECORD_TAB_MODULES, moduleOffFilter, reportPathModules, ALL_MENU_IDS,
+} from './dashboardMenu';
 
 // Daily-path modals — eager so click → form is instant (no blank Suspense wait)
 import SalesModal from './sales/SalesModal';
@@ -340,7 +343,19 @@ const Dashboard = () => {
       return gaps;
    }, [companySettings, companyMeta]);
    const { bundle, moduleConfig: liveModuleConfig, lastSynced } = useConfig();
-   const { hasModule } = useEntitlements();
+   const { hasModule, entitlements, ready: entitlementsReady } = useEntitlements();
+   // First sign-in on this computer: nothing is shown until it is known what this company may see.
+   const menusReady = entitlementsReady || user?.role === 'super_admin';
+   // Menu entries, toolbar buttons and desk icons the company's plan leaves out (admin > Plans > Menu Access).
+   const planMenuOffList = user?.role === 'super_admin' ? null : entitlements?.menuOff;
+   const planMenuOffKey = Array.isArray(planMenuOffList) ? planMenuOffList.join('|') : '';
+   const planMenuOff = useMemo(
+      () => new Set(!menusReady ? ALL_MENU_IDS : planMenuOffKey ? planMenuOffKey.split('|') : []),
+      [planMenuOffKey, menusReady],
+   );
+   const planBlockedScreens = useMemo(() => blockedScreenKeys(planMenuOff), [planMenuOff]);
+   const notInPlan = () => toast.info('This option is not in your plan. Contact your administrator.');
+   const setHiddenScreens = useUiStore((s) => s.setHiddenScreens);
    const openCommandPalette = useUiStore((s) => s.openCommandPalette);
    const openNotificationCenter = useUiStore((s) => s.openNotificationCenter);
    const notificationUnread = useUiStore((s) => s.notificationUnread);
@@ -361,6 +376,7 @@ const Dashboard = () => {
    const isParentModuleEnabled = (parentKey) => {
       if (!parentKey) return true;
       if (user?.role === 'super_admin') return true;
+      if (!menusReady) return false;
       // Entitlements = plan.features.modules ∩ company moduleConfig (backend truth)
       if (!hasModule(parentKey)) return false;
       if (moduleConfig?.modules?.[parentKey] === false) return false;
@@ -386,6 +402,16 @@ const Dashboard = () => {
       const subMenuLabel = MODULE_SUBMENU_MAP[moduleKey];
       return isSubMenuItemEnabled(parentModule, subMenuLabel);
    };
+
+   /** Is this screen's module on? What is off is not shown at all: no button, menu entry, icon or shortcut. */
+   const isScreenOn = (key) => (SCREEN_MODULES[key] || []).every(isParentModuleEnabled) && isModuleAllowed(key);
+   const isScreenShown = (key) => isScreenOn(key) && !planBlockedScreens.has(key);
+   const isScreenShownRef = useRef(isScreenShown);
+   isScreenShownRef.current = isScreenShown;
+   const shownToolbar = JSM_TOOLBAR
+      .filter((t) => t.sep || (!planMenuOff.has(toolbarId(t.id)) && isScreenOn(t.id)))
+      .filter((t, i, list) => !t.sep || (i > 0 && i < list.length - 1));
+   const isRecordTabShown = (tab) => (RECORD_TAB_MODULES[tab] || []).every(isParentModuleEnabled);
 
    const isMenuItemAllowed = (item) => {
       if (user?.role === 'super_admin') return true;
@@ -446,7 +472,9 @@ const Dashboard = () => {
       }
 
       if (parentModule) {
-         if (!isParentModuleEnabled(parentModule)) return false;
+         // Whether the module is on is decided by what the entry opens (moduleOffFilter), not by its name:
+         // "Item Group" and "Unit" are masters, not inventory. The name only finds its own sub-menu switch.
+         if (parentModule === 'utilities' && !isParentModuleEnabled(parentModule)) return false;
          if (isFolder) return true;
          return isSubMenuItemEnabled(parentModule, subMenuLabel);
       }
@@ -737,6 +765,10 @@ const Dashboard = () => {
          toast.info('This screen is switched off for your company. Contact your administrator.');
          return;
       }
+      if (val === true && key && planBlockedScreens.has(key)) {
+         notInPlan();
+         return;
+      }
       if (val === true && CORE_MODULES_WITH_BOOKS.includes(key)) {
          const available = getAvailableBooksForModule(key);
 
@@ -932,6 +964,7 @@ const Dashboard = () => {
          const ctrl = e.ctrlKey || e.metaKey;
          if (ctrl && !e.altKey && !e.shiftKey && key === 's') {
             e.preventDefault();
+            if (!isScreenShownRef.current('sales')) return;
             toggleModal('sales', true, { askBook: true });
             return;
          }
@@ -963,6 +996,8 @@ const Dashboard = () => {
          }[key];
          if (!open) return;
          e.preventDefault();
+         const screen = { s: 'sales', p: 'purchase', r: 'reportsHub', l: 'ledger', b: 'receipt', y: 'payment', m: 'millIssue', g: 'gstr1', o: 'outstanding' }[key];
+         if (!isScreenShownRef.current(screen)) return;
          open();
       };
       window.addEventListener('keydown', onKey, true);
@@ -1195,12 +1230,14 @@ const Dashboard = () => {
       // Sort chronologically descending
       acts.sort((a, b) => b.timestamp - a.timestamp);
       
-      return acts.slice(0, 6).map(act => ({
+      // entries of a module that is off are left out
+      const moduleOf = { sales: 'sales', purchase: 'purchase', job: 'jobWork' };
+      return acts.filter((a) => !moduleOf[a.type] || isParentModuleEnabled(moduleOf[a.type])).slice(0, 6).map(act => ({
         text: act.text,
         time: act.timeStr,
         type: act.type
       }));
-   }, [sales, purchases, jobWorkEntries]);
+   }, [sales, purchases, jobWorkEntries, moduleConfig, bundle, user?.role, hasModule]);
 
    const handleMenuItemClick = (item) => {
       const key = item.key || item.label;
@@ -1214,223 +1251,9 @@ const Dashboard = () => {
       }
    };
 
-   const menuData = {
-      // Same order, groups (separatorBefore) and sub-menus as JSM's Master menu; masters JSM does not
-      // have, and Bulk Import, sit at the end of OtherMaster.
-      Master: [
-         { label: 'Account', key: 'accountMaster' },
-         { label: 'Account Main Group', action: () => toggleModal('accountGroupMaster', true) },
-         { label: 'Account Head', action: () => toggleModal('accountGroupMaster', true) },
-         { label: 'Book Master', key: 'bookMaster' },
-         { label: 'Book Type', action: () => openGenericMaster('BookType') },
-         { label: 'Item', key: 'itemMaster', separatorBefore: true },
-         { label: 'Item Group', action: () => openGenericMaster('ItemGroup') },
-         { label: 'Unit', action: () => openGenericMaster('Unit') },
-         { label: 'Item TaxSlab', action: () => openGenericMaster('ItemTaxSlab') },
-         { label: 'Station', action: () => openGenericMaster('City'), separatorBefore: true },
-         { label: 'Transport', action: () => openGenericMaster('Transport') },
-         { label: 'Type', action: () => openGenericMaster('Type') },
-         {
-            label: 'OtherMaster',
-            children: [
-               { label: 'Party Bank', action: () => openGenericMaster('PartyBank') },
-               { label: 'Online Key List', action: () => openGenericMaster('OnlineKeys') },
-               { label: 'AreaMaster', action: () => openGenericMaster('Area') },
-               { label: 'Colour Master', action: () => openGenericMaster('Color') },
-               { label: 'Size Master', action: () => openGenericMaster('Size') },
-               { label: 'Party+Station Master', action: () => openGenericMaster('City') },
-               { label: 'Date+Item Rate Master', action: () => toggleModal('itemMaster', true) },
-               {
-                  label: 'More Masters',
-                  separatorBefore: true,
-                  children: [
-               { label: 'Design', action: () => openGenericMaster('Design') },
-               { label: 'Quality', action: () => openGenericMaster('Quality') },
-               { label: 'Pattern', action: () => openGenericMaster('Pattern') },
-               { label: 'Brand', action: () => openGenericMaster('Brand') },
-               { label: 'Shade', action: () => openGenericMaster('Shade') },
-               { label: 'Process', action: () => openGenericMaster('Process') },
-               { label: 'Machine', action: () => openGenericMaster('Machine') },
-               { label: 'Department', action: () => openGenericMaster('Department') },
-               { label: 'Payment Terms', action: () => openGenericMaster('PaymentTerms') },
-               { label: 'Currency', action: () => openGenericMaster('Currency') },
-               { label: 'Warehouse', action: () => setModals(prev => ({ ...prev, warehouseMaster: true })) },
-               { label: 'Job Worker', action: () => setModals(prev => ({ ...prev, jobWorker: true })) },
-               { label: 'Other Master', action: () => openGenericMaster('OtherMaster') },
-               { label: 'Bulk Import (Excel / CSV)', action: () => setModals(prev => ({ ...prev, dataImport: true, dataImportEntity: 'auto' })), separatorBefore: true },
-                  ],
-               },
-            ],
-         },
-         {
-            label: 'Lastyear BillEntry',
-            separatorBefore: true,
-            children: [
-               { label: 'Sales', key: 'sales' },
-               { label: 'Purchase', key: 'purchase' },
-               { label: 'Process', key: 'millRec' },
-               { label: 'JobWork', key: 'jobIssue' },
-               { label: 'Jv Expense', action: () => openJournal() },
-               { label: 'Mill Issue Lot', key: 'millIssue' },
-               { label: 'JobWork Issue Lot', key: 'jobIssue' },
-               { label: 'Grey Purchase Lot', key: 'purchase' },
-               { label: 'UnAdjust Entry Status', action: () => setModals(prev => ({ ...prev, outstanding: true })) },
-               { label: 'Old Bills (List)', action: () => openRecordsHub('sales'), separatorBefore: true },
-            ],
-         },
-         { label: 'Opening Balance', action: () => setModals(prev => ({ ...prev, openingBalance: true })) },
-         { label: 'Opening StockEntry', action: () => setModals(prev => ({ ...prev, openingStock: true })) },
-         {
-            label: 'Merge Event',
-            separatorBefore: true,
-            children: [
-               { label: 'Merge Account', action: () => setModals(prev => ({ ...prev, mergeMaster: true, mergeEntity: 'party' })) },
-               { label: 'Merge Item', action: () => setModals(prev => ({ ...prev, mergeMaster: true, mergeEntity: 'item' })) },
-               { label: 'Merge Station', action: () => setModals(prev => ({ ...prev, mergeMaster: true, mergeEntity: 'station' })) },
-               { label: 'Merge Transport', action: () => setModals(prev => ({ ...prev, mergeMaster: true, mergeEntity: 'transport' })) },
-               { label: 'Party Bank', action: () => openGenericMaster('PartyBank') },
-            ],
-         },
-         { label: 'Item Rate Master', action: () => toggleModal('itemMaster', true) },
-         { label: 'Import Data (JSM / Excel)', action: () => setModals(prev => ({ ...prev, dataImport: true, dataImportEntity: 'auto' })), separatorBefore: true },
-      ],
-      Transaction: [
-         { label: 'Sales', key: 'sales' },
-         { label: 'Purchase', key: 'purchase' },
-         { label: 'Cash Book', action: () => toggleModal('cashBook', true) },
-         { label: 'Bank Book', action: () => toggleModal('bankBook', true) },
-         { label: 'Bank Receipt', action: () => toggleModal('receipt', true) },
-         { label: 'Bank Payment', action: () => toggleModal('payment', true) },
-         { label: 'Cash Receipt', action: () => toggleModal('cashReceipt', true) },
-         { label: 'Cash Payment', action: () => toggleModal('cashPayment', true) },
-         { label: 'Voucher Entry', action: () => setModals(prev => ({ ...prev, contraVoucher: true })) },
-         { label: 'Journal (GST)', action: () => openJournal() },
-         { label: 'Debit Note On Purchase - GSTR2', action: () => openNote('Debit', 'Purchase') },
-         { label: 'Credit Note On Purchase - GSTR2', action: () => openNote('Credit', 'Purchase') },
-         { label: 'Debit Note On Sales - GSTR1', action: () => openNote('Debit', 'Sales') },
-         { label: 'Credit Note On Sales - GSTR1', action: () => openNote('Credit', 'Sales') },
-         { label: 'Tds Entry', action: () => setModals(prev => ({ ...prev, tdsEntry: true })) },
-         { label: 'Sales Return', action: () => openReturn('Sales') },
-         { label: 'Purchase Return', action: () => openReturn('Purchase') },
-         // JSM: after the returns — Purchase Order, Sales Order (Order / Challan / Order Report), Stock Tansfer (Jv)
-         { label: 'Purchase Order', action: () => openOrder('Purchase'), separatorBefore: true },
-         {
-            label: 'Sales Order',
-            children: [
-               { label: 'Order', action: () => openOrder('Sales') },
-               { label: 'Challan', action: () => setModals(prev => ({ ...prev, salesEngine: true, salesEngineTab: 'Challan' })) },
-               { label: 'Order Report', action: () => setJsmReportForm('Rpt_Sales_Order_Detail_Report') },
-            ],
-         },
-         { label: 'Stock Tansfer (Jv)', action: () => setModals(prev => ({ ...prev, inventoryEngine: true, inventoryEngineTab: 'Transfer' })) },
-      ],
-      Inventory: [
-         { label: 'Issue', key: 'millIssue' },
-         { label: 'Issue Multiple', action: () => setModals(prev => ({ ...prev, issueMultiple: true })) },
-         { label: 'Receipt', key: 'millRec' },
-         { label: 'LotNo Entry', action: () => setModals(prev => ({ ...prev, lotNoEntry: true })) },
-         { label: 'Work Process', action: () => { setProductionEngineTab('Mapping'); setModals(prev => ({ ...prev, productionEngine: true })); } },
-         { label: 'Job Issue', key: 'jobIssue' },
-         { label: 'Job Receive', key: 'jobRec' },
-         { label: 'Update Job', key: 'updateJob' },
-         { label: 'Production', action: () => { setProductionEngineTab('Board'); setModals(prev => ({ ...prev, productionEngine: true })); } },
-         { label: 'Cutting Entry', action: () => setModals(prev => ({ ...prev, cuttingEntry: true })) },
-         { label: 'Beam Entry', action: () => setModals(prev => ({ ...prev, beamEntry: true })) },
-         { label: 'Stock Ledger', key: 'inventoryPage' },
-      ],
-      // As JSM: GST returns sit under Reports > Gst Reports (no separate GST menu), and the
-      // outstanding / daily / master-list reports under Others Reports.
-      Reports: [
-         ...buildReportsMenuItems({
-            openLeaf: openReportLeaf,
-            openHub: openReportsHub,
-            openExternal: openReportExternal,
-         }).filter((i) => i.label !== 'All Reports Hub'),
-      ],
-      // JSM's own Others Reports menu, entry for entry (utils/jsmMenuTree.js), with this
-      // software's own two extras after it.
-      'Others Reports': [
-         ...buildReportsMenuItems({
-            nodes: JSM_OTHERS_TREE,
-            hub: false,
-            openLeaf: openReportLeaf,
-            openHub: openReportsHub,
-            openExternal: openReportExternal,
-         }),
-         { label: 'All Reports Hub', action: () => openReportsHub('summary'), separatorBefore: true },
-         { label: 'CA Desk', key: 'caDashboard' },
-      ],
-      Advanced: [
-         { label: 'Purchase Order / GRN', action: () => setModals(prev => ({ ...prev, purchaseEngine: true })) },
-         { label: 'Sales Order / Challan', action: () => setModals(prev => ({ ...prev, salesEngine: true, salesEngineTab: null })) },
-         { label: 'Inventory Engine', action: () => setModals(prev => ({ ...prev, inventoryEngine: true, inventoryEngineTab: null })) },
-         { label: 'Production Engine', action: () => setModals(prev => ({ ...prev, productionEngine: true })) },
-         { label: 'Business Automation', action: () => setModals(prev => ({ ...prev, automationEngine: true })) },
-         { label: 'Enterprise Platform', action: () => setModals(prev => ({ ...prev, enterprisePlatform: true })) },
-         { label: 'Infrastructure & Security', action: () => setModals(prev => ({ ...prev, infrastructure: true })) },
-         { label: 'Welcome Wizard', action: () => setModals(prev => ({ ...prev, onboardingWizard: true })) },
-         { label: 'Stage 2 Ops', action: () => setModals(prev => ({ ...prev, stage2Ops: true })) },
-         { label: 'Refresh All Data', action: () => refreshAllData().then(() => toast.success('All data refreshed.')) },
-      ],
-      Utilities: [
-         {
-            label: 'Backup',
-            action: () => {
-               if (showDevTools()) {
-                  setModals(prev => ({ ...prev, infrastructure: true }));
-               } else {
-                  toast.info('Backup is managed by your admin or the desktop installer — not from this screen.');
-               }
-            },
-         },
-         { label: 'Closing / UnClosing Year', action: () => setModals(prev => ({ ...prev, systemUtilities: true, utilitiesTab: 'yearClose' })) },
-         { label: 'New A/c. Year ( Manual )', action: () => setModals(prev => ({ ...prev, systemUtilities: true, utilitiesTab: 'newYear' })) },
-         { label: 'MisMatch Data Scanner', action: () => setModals(prev => ({ ...prev, systemUtilities: true, utilitiesTab: 'mismatch' })) },
-         { label: 'Missing Series', action: () => setJsmReportForm('Stp_Missing_Sl_Cb_Entry') },
-         { label: 'Update Main Account Master', action: () => toggleModal('accountMaster', true) },
-         { label: 'Gst Updation', action: () => toggleModal('caDashboard', true) },
-         { label: 'Data Import & Migration Assistant', action: () => setModals(prev => ({ ...prev, dataImport: true, dataImportEntity: 'auto' })) },
-         { label: 'Download Desktop App (.exe)', action: () => setModals(prev => ({ ...prev, downloadDesktop: true })) },
-         { label: 'Application Sync', action: () => refreshAllData().then(() => toast.success('All data refreshed.')) },
-      ],
-      'Setup System': [
-         {
-            label: 'Setting',
-            children: [
-               { label: 'Menu Setup', action: () => openSettings('modules') },
-               { label: 'Customize Settings', action: () => openSettings('features') },
-               { label: 'Add/Less Setup', action: () => openSettings('custom') },
-               { label: 'Printer Setting', action: () => openSettings('print') },
-               { label: 'Terms & Condition', action: () => openSettings('vouchers') },
-               { label: 'Add Column In Reports', action: () => openSettings('reports') },
-               { label: 'Sp Find Column Setting', action: () => openSettings('columns') },
-               { label: 'Change PassWord', action: () => openSettings('users'), separatorBefore: true },
-               { label: 'App Lock (PIN)', action: () => openSettings('appLock') },
-               { label: 'Desktop-only Entries', action: () => openSettings('desktopOnly') },
-               { label: 'Theme', action: () => openSettings('appearance') },
-            ],
-         },
-         { label: 'Extra Event', action: () => openSettings('notificationRules') },
-         { label: 'Extra Event DetailData', action: () => openSettings('notificationRules') },
-         { label: 'User Setup', action: () => openSettings('users') },
-         { label: 'Company Info', action: () => openSettings('companyInfo'), separatorBefore: true },
-         { label: 'CA Access', action: () => openSettings('caAccess') },
-      ],
-      Records: showRecordsHub ? [
-         { label: 'All Records Hub', action: () => openRecordsHub('accounts') },
-         { label: 'Sales Records', action: () => openRecordsHub('sales') },
-         { label: 'Purchase Records', action: () => openRecordsHub('purchases') },
-         { label: 'Job Work Records', action: () => openRecordsHub('jobs') },
-         { label: 'Party Records', action: () => openRecordsHub('parties') },
-         { label: 'Item Records', action: () => openRecordsHub('items') }
-      ] : [],
-      Company: [
-         { label: 'Change Company -F3', action: () => openCompanyPanel('list') },
-         { label: 'Change Year -F2', action: () => openCompanyPanel('year') },
-         { label: 'Company Master', action: () => openCompanyPanel('master') },
-         { label: 'Information', action: () => openCompanyPanel('info') },
-      ]
-   };
+   const menuData = buildMenuData({
+      toggleModal, setModals, openGenericMaster, openJournal, openNote, openReturn, openOrder, setJsmReportForm, setProductionEngineTab, openReportLeaf, openReportsHub, openReportExternal, refreshAllData, openSettings, openRecordsHub, openCompanyPanel, showRecordsHub, toast,
+   });
 
    // A sub-menu that would run past the bottom of the window opens higher up, as in Windows.
    const keepFlyoutOnScreen = (el) => {
@@ -1460,6 +1283,10 @@ const Dashboard = () => {
             if (!showDevTools()) {
                allowedItems = allowedItems.filter((i) => !DEV_ONLY_MENU_LABELS.has(i.label));
             }
+            if (user?.role !== 'super_admin') {
+               allowedItems = moduleOffFilter(allowedItems, [section], isParentModuleEnabled, isModuleAllowed);
+            }
+            allowedItems = menuOffFilter(allowedItems, [section], planMenuOff);
             if (allowedItems.length > 0) {
                filtered[section] = allowedItems;
             }
@@ -1468,7 +1295,20 @@ const Dashboard = () => {
       const companyItems = (menuData.Company || []).filter(isMenuItemAllowed);
       if (companyItems.length) filtered.Company = companyItems;
       return filtered;
-   }, [permissions, moduleConfig, bundle, user?.role, showRecordsHub, hasModule]);
+   }, [permissions, moduleConfig, bundle, user?.role, showRecordsHub, hasModule, planMenuOff, menusReady]);
+
+   const showSettings = !!visibleMenuData['Setup System'] || shownToolbar.some((t) => t.id === 'settings');
+   const showReports = !!(visibleMenuData.Reports || visibleMenuData['Others Reports']);
+   const hiddenScreensKey = [
+      ...Object.keys(SCREEN_MODULES).filter((k) => !isScreenShown(k)),
+      ...(showSettings ? [] : ['companySettings']),
+      ...(showReports ? [] : ['reportsHub']),
+   ].join('|');
+   useEffect(() => { setHiddenScreens(hiddenScreensKey ? hiddenScreensKey.split('|') : []); }, [hiddenScreensKey, setHiddenScreens]);
+   const isReportShown = useCallback((labels) => {
+      const ids = labels.map((_, i) => menuPathId(['Reports', ...labels.slice(0, i + 1)]));
+      return reportPathModules(labels).every(isParentModuleEnabled) && !ids.some((id) => planMenuOff.has(id));
+   }, [moduleConfig, bundle, user?.role, hasModule, planMenuOff, menusReady]);
 
    // JSM's menu bar order; Records (MERN only) comes last, before Exit.
    const JSM_MENU_ORDER = ['Master', 'Transaction', 'Inventory', 'Reports', 'Others Reports', 'Utilities', 'Setup System', 'Company', 'Records'];
@@ -1515,26 +1355,6 @@ const Dashboard = () => {
 
    // JSM's black quick toolbar: "1 Sales | 2 Pur | 3 Rec | 4 Pay | Ledger | Z Trail | 5 M.Iss | 6 M.Rec |
    // 7 J.Iss | 8 J.Rec || 9 Debt O/s | F10 Help". The digit / letter keys work on the desktop like in JSM.
-   const JSM_TOOLBAR = [
-      { id: 'sales', hotkey: '1', label: 'Sales', title: 'Sales Invoice' },
-      { id: 'purchase', hotkey: '2', label: 'Pur', title: 'Purchase Invoice' },
-      { id: 'receipt', hotkey: '3', label: 'Rec', title: 'Bank / Cash Receipt' },
-      { id: 'payment', hotkey: '4', label: 'Pay', title: 'Bank / Cash Payment' },
-      { id: 'ledger', label: 'Ledger', title: 'Account Ledger' },
-      { id: 'zTrial', hotkey: 'Z', label: 'Trail', title: 'Trial Balance' },
-      { id: 'millIssue', hotkey: '5', label: 'M.Iss', title: 'Mill Issue' },
-      { id: 'millRec', hotkey: '6', label: 'M.Rec', title: 'Mill Receipt' },
-      { id: 'jobIssue', hotkey: '7', label: 'J.Iss', title: 'Job Issue' },
-      { id: 'jobRec', hotkey: '8', label: 'J.Rec', title: 'Job Receipt' },
-      { sep: 'sep1' },
-      { id: 'outstanding', hotkey: '9', label: 'Debt O/s', title: 'Debtors Outstanding' },
-      { id: 'help', hotkey: 'F10', label: 'Help', title: 'Keyboard help' },
-      { id: 'update', label: 'Update', title: 'Refresh all data', small: true },
-      { id: 'helpKeys', label: 'Help', title: 'Keyboard help', small: true },
-      { id: 'eway', label: 'E-Way', title: 'E-Way Bill', small: true },
-      { id: 'desk', label: 'Desk', title: 'CA Desk', small: true },
-      { id: 'settings', label: 'Settings', title: 'Company Settings (Setup System)', small: true },
-   ];
    const showKeyHelp = () => toast.info('1 Sales · 2 Pur · 3 Rec · 4 Pay · Z Trail · 5 M.Iss · 6 M.Rec · 7 J.Iss · 8 J.Rec · 9 Debt O/s · Alt menu · F9 toolbar · F2 year · F3 company. Inside a bill: Enter next field, Ctrl+Enter save, Esc close.');
    const onOpenJobById = (id) => {
       const jobs = useStore.getState().jobWorkEntries || [];
@@ -1652,11 +1472,8 @@ const Dashboard = () => {
    };
 
    const runToolbarItem = (t) => {
+      if (t.id && (planMenuOff.has(toolbarId(t.id)) || !isScreenOn(t.id))) return; // not on the side bar: its key does nothing
       setActiveMenuKey(t.id);
-      if (t.id === 'outstanding' && !isModuleAllowed('outstanding')) {
-         toast.info('This screen is switched off for your company. Contact your administrator.');
-         return;
-      }
       if (t.id === 'zTrial') setModals(prev => ({ ...prev, zTrial: true }));
       else if (t.id === 'outstanding') {
          yieldOtherWindows('outstanding');
@@ -1761,7 +1578,7 @@ const Dashboard = () => {
          {!isCaUser && (
             <nav className="erp-jsm-toolbar erp-jsm-toolbar--side select-none" aria-label="Quick toolbar (F9)">
                <span className="erp-jsm-toolbar__user" aria-hidden>{(user?.name || 'U').charAt(0).toUpperCase()}</span>
-               {JSM_TOOLBAR.map((t) => (t.sep ? (
+               {shownToolbar.map((t) => (t.sep ? (
                   <span key={t.sep} className="erp-jsm-toolbar__sep" aria-hidden />
                ) : (
                   <button
@@ -2082,6 +1899,7 @@ const Dashboard = () => {
                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2 erp-motion-stagger">
                    {[
                       { 
+                         module: 'sales',
                          label: `Sales FY ${dashboardSummary?.currentFy || ''} (Taxable)`, 
                          value: dashboardSummary?.salesFy?.amount, 
                          sub: dashboardSummary?.salesFy?.count != null ? `${dashboardSummary.salesFy.count} bills` : null,
@@ -2094,6 +1912,7 @@ const Dashboard = () => {
                          )
                       },
                       { 
+                         module: 'sales',
                          label: 'Sales Today', 
                          value: dashboardSummary?.salesToday?.amount, 
                          sub: dashboardSummary?.salesToday?.count != null ? `${dashboardSummary.salesToday.count} bills` : null,
@@ -2106,6 +1925,7 @@ const Dashboard = () => {
                          )
                       },
                       { 
+                         module: 'purchase',
                          label: 'Purchase Today', 
                          value: dashboardSummary?.purchaseToday?.amount, 
                          sub: dashboardSummary?.purchaseToday?.count != null ? `${dashboardSummary.purchaseToday.count} bills` : null,
@@ -2119,6 +1939,7 @@ const Dashboard = () => {
                          )
                       },
                       { 
+                         module: 'accounting',
                          label: 'Cash / Receipts', 
                          value: dashboardSummary?.cashToday,
                          iconBg: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20',
@@ -2131,6 +1952,7 @@ const Dashboard = () => {
                          )
                       },
                       { 
+                         module: 'sales',
                          label: 'Receivable', 
                          value: dashboardSummary?.receivable,
                          iconBg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20',
@@ -2141,6 +1963,7 @@ const Dashboard = () => {
                          )
                       },
                       { 
+                         module: 'purchase',
                          label: 'Payable', 
                          value: dashboardSummary?.payable,
                          iconBg: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20',
@@ -2155,6 +1978,7 @@ const Dashboard = () => {
                          )
                       },
                       { 
+                         module: 'inventory',
                          label: 'Low Stock Lots', 
                          value: dashboardSummary?.lowStockLots, 
                          raw: true,
@@ -2167,7 +1991,7 @@ const Dashboard = () => {
                             </svg>
                          )
                       },
-                   ].map((card) => (
+                   ].filter((card) => isParentModuleEnabled(card.module)).map((card) => (
                       <div key={card.label} className="erp-card p-2 sm:p-2.5 flex items-center justify-between gap-2 group hover:border-slate-300 dark:hover:border-slate-600 transition-all hover:shadow-xs">
                          <div className="min-w-0 flex-1">
                             <p className="text-[9px] uppercase tracking-wide text-[var(--text-muted)] font-semibold">{card.label}</p>
@@ -2247,7 +2071,7 @@ const Dashboard = () => {
                          )}
                       </div>
 
-                      {showRecordsHub && (
+                      {visibleMenuData.Records && (
                          <div className="pt-2 mt-2 border-t border-slate-200/60 dark:border-[var(--border)]">
                             <button
                                type="button"
@@ -2270,13 +2094,7 @@ const Dashboard = () => {
                          {lastSynced && <p className="erp-jsm-desk__backup">LAST SYNC DATE : {formatDeskStamp(lastSynced)}</p>}
                       </div>
                       <div className="erp-jsm-desk__icons">
-                         {[
-                            { id: 'gst3bMonthly', label: '3B MONTHLY', glyph: '₹' },
-                            { id: 'gstr1', label: 'GSTR-1', glyph: '🧾' },
-                            { id: 'gst2bMatching', label: '2B MATCHING', glyph: '⚖' },
-                            { id: 'gst3bDetail', label: '3B DETAIL', glyph: '📋' },
-                            { id: 'gstr1Errorchek', label: 'R-1 ERRORCHEK', glyph: '🔍' },
-                         ].map((ic) => (
+                         {DESK_ICONS.filter((ic) => !planMenuOff.has(deskIconId(ic.id)) && isScreenOn(ic.id)).map((ic) => (
                             <button
                                key={ic.id}
                                type="button"
@@ -3040,6 +2858,7 @@ const Dashboard = () => {
             isOpen={modals.recordsHub}
             onClose={() => setModals(prev => ({ ...prev, recordsHub: false }))}
             initialTab={modals.recordsTab}
+            isTabShown={isRecordTabShown}
          />
          {jsmGstr1Form && (
             <Suspense fallback={null}>
@@ -3084,6 +2903,7 @@ const Dashboard = () => {
             onClose={() => setModals(prev => ({ ...prev, reportsHub: false, reportsLeafId: null }))}
             initialTab={modals.reportsTab}
             initialLeafId={modals.reportsLeafId}
+            isReportShown={isReportShown}
             popupOnly={Boolean(modals.reportsLeafId)}
             onOpenDoc={async ({ id, type }) => {
                try {

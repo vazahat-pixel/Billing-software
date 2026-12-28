@@ -57,6 +57,16 @@ const planSchema = new mongoose.Schema({
         challan: { type: Boolean, default: false },
       },
     },
+    /**
+     * Menu entries this plan leaves out, by id: the path of labels ("Transaction > Sales"), or
+     * "Quick Toolbar > <id>" / "Desk Icons > <id>". Anything not listed is on, so a menu entry added
+     * later is on in every plan. The list comes from frontend/src/pages/dashboardMenu.js.
+     */
+    menuOff: {
+      type: [{ type: String, trim: true, maxlength: 300 }],
+      default: [],
+      validate: { validator: (v) => !v || v.length <= 2000, message: 'Too many menu entries' },
+    },
   },
   limits: {
     users: { type: Number, default: 1 },

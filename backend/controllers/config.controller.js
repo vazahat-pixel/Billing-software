@@ -326,6 +326,7 @@ exports.getEntitlements = async (req, res) => {
         enabledModules: ent.enabledModules,
         subMenus: ent.subMenus,
         fields: ent.fields,
+        menuOff: ent.menuOff || [],
         status: ent.status,
         daysLeft: ent.daysLeft,
         statusReason: ent.statusReason,

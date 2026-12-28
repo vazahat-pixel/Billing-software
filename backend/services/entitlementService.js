@@ -280,6 +280,7 @@ function fallbackEntitlements(reason) {
     enabledModules: allOn,
     subMenus: {},
     fields: {},
+    menuOff: [],
     plan: null,
     limits: { users: 1, invoicesPerMonth: null, storageMb: null },
     license: null,
@@ -344,6 +345,8 @@ async function resolve(companyId, { fresh = false } = {}) {
       enabledModules: enabled,     // what config switches on
       subMenus,
       fields,
+      // Menu entries the plan leaves out (ids from frontend/src/pages/dashboardMenu.js).
+      menuOff: Array.isArray(plan?.features?.menuOff) ? plan.features.menuOff.filter((x) => typeof x === 'string') : [],
 
       plan: plan
         ? { id: String(plan._id), name: plan.name, limits: plan.limits || {} }

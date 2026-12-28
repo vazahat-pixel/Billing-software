@@ -12,6 +12,10 @@ const useUiStore = create((set) => ({
   globalSearchQuery: '',
   setGlobalSearchQuery: (q) => set({ globalSearchQuery: String(q || '') }),
 
+  // Screens the company may not use (admin's plan / Module Control): the search leaves them out.
+  hiddenScreens: [],
+  setHiddenScreens: (list) => set({ hiddenScreens: list }),
+
   notificationCenterOpen: false,
   openNotificationCenter: () => set({ notificationCenterOpen: true }),
   closeNotificationCenter: () => set({ notificationCenterOpen: false }),

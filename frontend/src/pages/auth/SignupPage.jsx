@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { LayoutDashboard, Lock, Mail, Loader2, Building, User, Phone, KeyRound, Check, ShieldCheck, Sparkles } from 'lucide-react';
+import { LayoutDashboard, Lock, Mail, Loader2, Building, User, Phone, KeyRound, Check, ShieldCheck, Sparkles, Eye, EyeOff } from 'lucide-react';
 import { authApi } from '../../api';
 import { billingApi } from '../../api/billing.api';
 import useStore from '../../store/useStore';
@@ -36,6 +36,21 @@ async function cloudRegistrationApi() {
 
 const registrationApi = async () => (await cloudRegistrationApi()) || authApi;
 
+/** Shows / hides what is typed in a password box. Tab skips it, so typing order stays as it was. */
+const EyeButton = ({ shown, onToggle }) => (
+    <button
+        type="button"
+        onClick={onToggle}
+        tabIndex={-1}
+        aria-label={shown ? 'Hide password' : 'Show password'}
+        aria-pressed={shown}
+        title={shown ? 'Hide password' : 'Show password'}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer transition-colors"
+    >
+        {shown ? <EyeOff size={17} /> : <Eye size={17} />}
+    </button>
+);
+
 const SignupPage = () => {
     const [formData, setFormData] = useState({
         customerName: '',
@@ -59,6 +74,8 @@ const SignupPage = () => {
     const [resendCooldown, setResendCooldown] = useState(0);
     const [error, setError] = useState('');
     const [infoMsg, setInfoMsg] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
+    const [showConfirm, setShowConfirm] = useState(false);
 
     const timerRef = useRef(null);
     const navigate = useNavigate();
@@ -221,7 +238,18 @@ const SignupPage = () => {
             await setAuth({ token, user });
             navigate('/');
         } catch (err) {
-            setError(err.response?.data?.message || err.message || 'Registration failed. Please try again.');
+            const message = err.response?.data?.message || err.message || 'Registration failed. Please try again.';
+            if (/email verification (expired|is required)/i.test(message)) {
+                // A verification works once and for 10 minutes. Without this the form stayed on "Verified"
+                // with no way to verify again, and every further try failed the same way.
+                setOtpVerified(false);
+                setVerificationToken('');
+                setOtpSent(false);
+                setFormData((prev) => ({ ...prev, otp: '' }));
+                setError('Email verification has expired. Press "Send OTP" and verify your email again; the rest of the form is kept.');
+            } else {
+                setError(message);
+            }
         } finally {
             setLoading(false);
         }
@@ -418,15 +446,17 @@ const SignupPage = () => {
                                 <div className="relative">
                                     <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
                                     <input
-                                        type="password"
+                                        type={showPassword ? 'text' : 'password'}
                                         name="password"
                                         required
                                         minLength={8}
                                         value={formData.password}
                                         onChange={handleChange}
-                                        className="w-full bg-slate-800/60 border border-slate-700 text-white pl-10 pr-3.5 py-2.5 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                        className="w-full bg-slate-800/60 border border-slate-700 text-white pl-10 pr-10 py-2.5 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
                                         placeholder="Min 8 characters"
+                                        autoComplete="new-password"
                                     />
+                                    <EyeButton shown={showPassword} onToggle={() => setShowPassword((v) => !v)} />
                                 </div>
                             </div>
                             <div className="space-y-1">
@@ -434,15 +464,17 @@ const SignupPage = () => {
                                 <div className="relative">
                                     <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
                                     <input
-                                        type="password"
+                                        type={showConfirm ? 'text' : 'password'}
                                         name="confirmPassword"
                                         required
                                         minLength={8}
                                         value={formData.confirmPassword}
                                         onChange={handleChange}
-                                        className="w-full bg-slate-800/60 border border-slate-700 text-white pl-10 pr-3.5 py-2.5 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                        className="w-full bg-slate-800/60 border border-slate-700 text-white pl-10 pr-10 py-2.5 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
                                         placeholder="Repeat password"
+                                        autoComplete="new-password"
                                     />
+                                    <EyeButton shown={showConfirm} onToggle={() => setShowConfirm((v) => !v)} />
                                 </div>
                             </div>
                         </div>

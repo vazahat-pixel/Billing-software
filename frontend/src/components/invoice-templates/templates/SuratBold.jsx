@@ -137,7 +137,7 @@ export default function SuratBold({ data }) {
               {data.docTitle}
             </div>
             <div style={{ fontSize: '6.5pt', color: '#5a3000', fontWeight: 700, marginTop: '0.5mm' }}>
-              ORIGINAL / BUYER COPY
+              {({ ORIGINAL: 'ORIGINAL / BUYER COPY', DUPLICATE: 'DUPLICATE / TRANSPORTER COPY', TRIPLICATE: 'TRIPLICATE / SUPPLIER COPY' })[data.copyLabel] || data.copyLabel || 'ORIGINAL / BUYER COPY'}
             </div>
           </div>
         </div>

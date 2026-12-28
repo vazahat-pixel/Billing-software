@@ -1,3 +1,4 @@
+import { purchaseSerial, purchaseLinesForSale } from '../../utils/purchaseToSale';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import ErpTopLayer from '../../components/erp/ErpTopLayer';
 import { createPortal } from 'react-dom';
@@ -69,13 +70,6 @@ const blankLine = () => ({
   lotNo: '',
   weaverName: '',
 });
-
-/** The bill's serial in its book: JSM's SRAL_NO, else the part of the number before "/" ("31/1105" -> 31). */
-const purchaseSerial = (p) => {
-  if (Number(p?.jsmSralNo) > 0) return Number(p.jsmSralNo);
-  const n = parseInt(String(p?.vNo || p?.invoiceNo || '').replace(/-OFF.*$/i, '').split('/')[0].replace(/\D/g, ''), 10);
-  return Number.isNaN(n) ? 0 : n;
-};
 
 /** One book's bills of the current financial year, in JSM serial order (Find / Prev / Next / opening bill). */
 const purchasesOfBook = (allIn, book) => {
@@ -1627,25 +1621,7 @@ const PurchaseModal = ({
       purchaseBillNo: header.vNo || header.billNo || inv?.invoiceNo,
       brokerId: header.broker || undefined,
       type: header.type || 'INVOICE IN STATE',
-      items: validItems.map((item) => {
-        const itemObj = items.find((it) => String(it._id || it.id) === String(item.itemId?._id || item.itemId));
-        return {
-          itemId: item.itemId?._id || item.itemId || '',
-          itemName: item.itemName || item.itemId?.itemName || item.itemId?.name || itemObj?.name || '',
-          desc: item.desc || '',
-          fold: Number(item.fold || 0),
-          cut: Number(item.cut || 0),
-          pcs: Number(item.pcs || 0),
-          mts: Number(item.mts || 0),
-          rate: Number(item.saleRate || itemObj?.salesRate || item.rate || 0),
-          saleRate: Number(item.saleRate || itemObj?.salesRate || item.rate || 0),
-          unit: String(item.unit || item.itemId?.unit || itemObj?.unit || 'MTRS').toUpperCase(),
-          amount: Number(item.amount || 0),
-          gstPer: Number(item.gstPer ?? itemObj?.gstRate ?? 0),
-          gstAmt: Number(item.gstAmt || 0),
-          pcsDetails: Array.isArray(item.pcsDetails) ? item.pcsDetails : [],
-        };
-      }),
+      items: purchaseLinesForSale(validItems, items),
     };
     onOpenSales?.(salesData);
   };

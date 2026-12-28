@@ -1,3 +1,12 @@
+- v1.0.32:
+  - Menus follow what the admin switches on: Admin > Plans > Menu Access decides every menu of a plan, and a menu that is off is not shown on the web or on the desktop. An open desktop picks up a change in about a minute.
+  - Sale bill: type a purchase bill number and the bill fills from that purchase. The Purchase form takes the next serial of its own book.
+  - Sale bill print asks the number of copies first (Original, Duplicate, Triplicate), as JSM.
+  - New company sign-up: an eye button shows the password. When the email verification has expired, Send OTP comes back and the form is kept. Sign-up from the desktop no longer says "Selected plan is not available".
+  - A company the admin has unlocked opens again on the desktop.
+  - Bank payment / receipt take the next serial of the same book; TDS Entry steps with + / - and PgUp / PgDn.
+  - GSTR-1 DOCS as JSM; 2B Matching shows party names and green / red / yellow rows, and a click opens the entry.
+  - Debit / Credit Note lists all parties; LR numbers typed offline are uploaded when the internet is back.
 - v1.0.31:
   - Job Receive and Mill Receipt: Add / Less / Other Less, TDS, Round Off and Remark are saved with the bill and posted to the ledger as JSM (TDS to TDS ON JOBWORK / TDS ACCOUNT, rounded to the rupee). Reopening a bill shows the same footer.
   - Receiving a challan imported from JSM no longer posts a one-sided stock or wastage entry.
